@@ -26,7 +26,7 @@ import { toast } from "sonner";
 import type { InventoryItem } from "@/lib/types";
 
 export const Route = createFileRoute("/inventory")({
-  component: Inventory;
+  component: Inventory,
 });
 
 function Inventory() {

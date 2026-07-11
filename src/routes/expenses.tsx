@@ -25,7 +25,7 @@ import {
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/expenses")({
-  component: Expenses;
+  component: Expenses,
 });
 
 function Expenses() {
