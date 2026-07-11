@@ -1,0 +1,253 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { Plus, Trash2, Edit2 } from "lucide-react";
+import { useStore, setState, uid } from "@/lib/store";
+import { useT } from "@/lib/i18n";
+import { fmtMoney } from "@/lib/format";
+import { PageHeader, EmptyState } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { toast } from "sonner";
+import type { Customer } from "@/lib/types";
+
+export const Route = createFileRoute("/customers")({
+  component: Customers,
+});
+
+function Customers() {
+  const t = useT();
+  const customers = useStore((s) => s.customers);
+  const orders = useStore((s) => s.orders);
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Customer | null>(null);
+
+  const filtered = useMemo(
+    () =>
+      customers.filter((c) =>
+        [c.name, c.mobile, c.address].join(" ").toLowerCase().includes(q.toLowerCase()),
+      ),
+    [customers, q],
+  );
+
+  const stats = (id: string) => {
+    const os = orders.filter((o) => o.customerId === id && o.status !== "cancelled");
+    const total = os.reduce((a, o) => a + o.total, 0);
+    const paid = os.reduce((a, o) => a + o.paid, 0);
+    return { count: os.length, total, paid, remaining: total - paid };
+  };
+
+  const remove = (id: string) => {
+    if (!confirm(t("areYouSure"))) return;
+    setState((s) => ({ ...s, customers: s.customers.filter((c) => c.id !== id) }));
+    toast.success(t("delete"));
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title={t("customers")}
+        action={
+          <Button
+            onClick={() => {
+              setEditing(null);
+              setOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4 me-1" /> {t("addCustomer")}
+          </Button>
+        }
+      />
+      <div className="mb-3">
+        <Input
+          placeholder={t("search")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          className="max-w-md"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card-surface">
+          <EmptyState>{t("empty")}</EmptyState>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {filtered.map((c) => {
+            const st = stats(c.id);
+            return (
+              <div key={c.id} className="card-surface p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{c.name}</div>
+                    <div className="text-xs text-muted-foreground truncate">
+                      {c.mobile} • {c.address}
+                    </div>
+                  </div>
+                  <div className="flex gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        setEditing(c);
+                        setOpen(true);
+                      }}
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => remove(c.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-2 mt-4 text-xs">
+                  <div>
+                    <div className="text-muted-foreground">{t("totalOrders")}</div>
+                    <div className="font-semibold text-sm">{st.count}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">{t("total")}</div>
+                    <div className="font-semibold text-sm">{fmtMoney(st.total)}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">{t("paid")}</div>
+                    <div className="font-semibold text-sm text-success">
+                      {fmtMoney(st.paid)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">{t("remaining")}</div>
+                    <div className="font-semibold text-sm text-destructive">
+                      {fmtMoney(st.remaining)}
+                    </div>
+                  </div>
+                </div>
+                {c.notes && (
+                  <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2">
+                    {c.notes}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <CustomerDialog open={open} setOpen={setOpen} editing={editing} />
+    </div>
+  );
+}
+
+function CustomerDialog({
+  open,
+  setOpen,
+  editing,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+  editing: Customer | null;
+}) {
+  const t = useT();
+  const [form, setForm] = useState<Omit<Customer, "id" | "createdAt">>({
+    name: "",
+    mobile: "",
+    address: "",
+    notes: "",
+  });
+
+  useMemo(() => {
+    if (editing)
+      setForm({
+        name: editing.name,
+        mobile: editing.mobile,
+        address: editing.address,
+        notes: editing.notes,
+      });
+    else setForm({ name: "", mobile: "", address: "", notes: "" });
+  }, [editing, open]);
+
+  const submit = () => {
+    if (!form.name.trim()) {
+      toast.error(t("name"));
+      return;
+    }
+    if (editing) {
+      setState((s) => ({
+        ...s,
+        customers: s.customers.map((c) =>
+          c.id === editing.id ? { ...c, ...form } : c,
+        ),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        customers: [
+          ...s.customers,
+          { id: uid(), createdAt: new Date().toISOString(), ...form },
+        ],
+      }));
+    }
+    setOpen(false);
+    toast.success(t("save"));
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{editing ? t("edit") : t("addCustomer")}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <Label>{t("name")}</Label>
+            <Input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("mobile")}</Label>
+            <Input
+              value={form.mobile}
+              onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("address")}</Label>
+            <Input
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("notes")}</Label>
+            <Textarea
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={submit}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

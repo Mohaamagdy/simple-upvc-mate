@@ -1,0 +1,177 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { useStore, setState, uid } from "@/lib/store";
+import { useT } from "@/lib/i18n";
+import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { PageHeader, EmptyState } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/expenses")({
+  component: Expenses,
+});
+
+function Expenses() {
+  const t = useT();
+  const expenses = useStore((s) => s.expenses);
+  const cats = useStore((s) => s.expenseCategories);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({
+    date: todayISO(),
+    category: cats[0] ?? "",
+    amount: 0,
+    description: "",
+  });
+
+  const total = useMemo(
+    () => expenses.reduce((a, e) => a + e.amount, 0),
+    [expenses],
+  );
+
+  const submit = () => {
+    if (!form.amount || !form.category) return;
+    setState((s) => ({
+      ...s,
+      expenses: [...s.expenses, { id: uid(), ...form }],
+    }));
+    setOpen(false);
+    setForm({ date: todayISO(), category: cats[0] ?? "", amount: 0, description: "" });
+    toast.success(t("save"));
+  };
+
+  const remove = (id: string) => {
+    if (!confirm(t("areYouSure"))) return;
+    setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }));
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title={t("expenses")}
+        action={
+          <Button onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4 me-1" /> {t("addExpense")}
+          </Button>
+        }
+      />
+
+      <div className="card-surface p-4 mb-4">
+        <div className="text-xs text-muted-foreground">{t("totalExpenses")}</div>
+        <div className="text-2xl font-bold mt-1">{fmtMoney(total)}</div>
+      </div>
+
+      {expenses.length === 0 ? (
+        <div className="card-surface">
+          <EmptyState>{t("empty")}</EmptyState>
+        </div>
+      ) : (
+        <div className="card-surface overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground bg-muted/50">
+              <tr>
+                <th className="text-start p-3">{t("date")}</th>
+                <th className="text-start p-3">{t("category")}</th>
+                <th className="text-start p-3">{t("description")}</th>
+                <th className="text-start p-3">{t("amount")}</th>
+                <th className="text-start p-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...expenses]
+                .sort((a, b) => (a.date < b.date ? 1 : -1))
+                .map((e) => (
+                  <tr key={e.id} className="border-t border-border">
+                    <td className="p-3 text-muted-foreground">{fmtDate(e.date)}</td>
+                    <td className="p-3">{e.category}</td>
+                    <td className="p-3">{e.description}</td>
+                    <td className="p-3 font-medium">{fmtMoney(e.amount)}</td>
+                    <td className="p-3">
+                      <Button variant="ghost" size="icon" onClick={() => remove(e.id)}>
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("addExpense")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>{t("date")}</Label>
+              <Input
+                type="date"
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>{t("category")}</Label>
+              <Select
+                value={form.category}
+                onValueChange={(v) => setForm({ ...form, category: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {cats.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("amount")}</Label>
+              <Input
+                type="number"
+                value={form.amount}
+                onChange={(e) =>
+                  setForm({ ...form, amount: Number(e.target.value) })
+                }
+              />
+            </div>
+            <div>
+              <Label>{t("description")}</Label>
+              <Input
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={submit}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
