@@ -1,0 +1,254 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { useStore, setState, uid } from "@/lib/store";
+import { useT } from "@/lib/i18n";
+import { fmtMoney, monthISO } from "@/lib/format";
+import { PageHeader, EmptyState } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/payroll")({
+  component: Payroll,
+});
+
+function Payroll() {
+  const t = useT();
+  const employees = useStore((s) => s.employees);
+  const payroll = useStore((s) => s.payroll);
+  const [month, setMonth] = useState(monthISO());
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({
+    employeeId: employees[0]?.id ?? "",
+    salary: employees[0]?.baseSalary ?? 0,
+    bonus: 0,
+    deduction: 0,
+  });
+
+  const rows = useMemo(
+    () => payroll.filter((p) => p.month === month),
+    [payroll, month],
+  );
+
+  const empName = (id: string) =>
+    employees.find((e) => e.id === id)?.name ?? "-";
+
+  const submit = () => {
+    if (!form.employeeId) return;
+    setState((s) => ({
+      ...s,
+      payroll: [
+        ...s.payroll,
+        {
+          id: uid(),
+          employeeId: form.employeeId,
+          month,
+          salary: form.salary,
+          bonus: form.bonus,
+          deduction: form.deduction,
+        },
+      ],
+    }));
+    setOpen(false);
+    toast.success(t("save"));
+  };
+
+  const remove = (id: string) => {
+    if (!confirm(t("areYouSure"))) return;
+    setState((s) => ({ ...s, payroll: s.payroll.filter((p) => p.id !== id) }));
+  };
+
+  const totalNet = rows.reduce(
+    (a, r) => a + r.salary + r.bonus - r.deduction,
+    0,
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title={t("payroll")}
+        action={
+          <Button
+            onClick={() => {
+              const first = employees[0];
+              if (first)
+                setForm({
+                  employeeId: first.id,
+                  salary: first.baseSalary,
+                  bonus: 0,
+                  deduction: 0,
+                });
+              setOpen(true);
+            }}
+            disabled={employees.length === 0}
+          >
+            <Plus className="h-4 w-4 me-1" /> {t("addPayroll")}
+          </Button>
+        }
+      />
+
+      <div className="flex flex-wrap gap-3 items-end mb-4">
+        <div>
+          <Label>{t("month")}</Label>
+          <Input
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+          />
+        </div>
+        <div className="card-surface px-4 py-2">
+          <div className="text-xs text-muted-foreground">
+            {t("total")} {t("netSalary")}
+          </div>
+          <div className="font-bold">{fmtMoney(totalNet)}</div>
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="card-surface">
+          <EmptyState>{t("empty")}</EmptyState>
+        </div>
+      ) : (
+        <div className="card-surface overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground bg-muted/50">
+              <tr>
+                <th className="text-start p-3">{t("employee")}</th>
+                <th className="text-start p-3">{t("salary")}</th>
+                <th className="text-start p-3">{t("bonus")}</th>
+                <th className="text-start p-3">{t("deduction")}</th>
+                <th className="text-start p-3">{t("netSalary")}</th>
+                <th className="text-start p-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-border">
+                  <td className="p-3 font-medium">{empName(r.employeeId)}</td>
+                  <td className="p-3">{fmtMoney(r.salary)}</td>
+                  <td className="p-3 text-success">{fmtMoney(r.bonus)}</td>
+                  <td className="p-3 text-destructive">
+                    {fmtMoney(r.deduction)}
+                  </td>
+                  <td className="p-3 font-semibold">
+                    {fmtMoney(r.salary + r.bonus - r.deduction)}
+                  </td>
+                  <td className="p-3">
+                    <Button variant="ghost" size="icon" onClick={() => remove(r.id)}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("addPayroll")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>{t("employee")}</Label>
+              <Select
+                value={form.employeeId}
+                onValueChange={(v) => {
+                  const e = employees.find((x) => x.id === v);
+                  setForm({
+                    ...form,
+                    employeeId: v,
+                    salary: e?.baseSalary ?? form.salary,
+                  });
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {employees.map((e) => (
+                    <SelectItem key={e.id} value={e.id}>
+                      {e.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("month")}</Label>
+              <Input
+                type="month"
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <Label>{t("salary")}</Label>
+                <Input
+                  type="number"
+                  value={form.salary}
+                  onChange={(e) =>
+                    setForm({ ...form, salary: Number(e.target.value) })
+                  }
+                />
+              </div>
+              <div>
+                <Label>{t("bonus")}</Label>
+                <Input
+                  type="number"
+                  value={form.bonus}
+                  onChange={(e) =>
+                    setForm({ ...form, bonus: Number(e.target.value) })
+                  }
+                />
+              </div>
+              <div>
+                <Label>{t("deduction")}</Label>
+                <Input
+                  type="number"
+                  value={form.deduction}
+                  onChange={(e) =>
+                    setForm({ ...form, deduction: Number(e.target.value) })
+                  }
+                />
+              </div>
+            </div>
+            <div className="card-surface p-3">
+              <div className="text-xs text-muted-foreground">
+                {t("netSalary")}
+              </div>
+              <div className="font-bold text-lg">
+                {fmtMoney(form.salary + form.bonus - form.deduction)}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={submit}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
