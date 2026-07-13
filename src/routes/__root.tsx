@@ -67,19 +67,23 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "إدارة ورشة uPVC — نظام إدارة الأعمال" },
+      { title: "Art Windows" },
       {
         name: "description",
         content:
-          "نظام إدارة بسيط لورش تصنيع uPVC: طلبات، عملاء، موردون، مخزون، مصروفات، ورواتب مع رؤية مالية كاملة.",
+          "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances.",
       },
-      { property: "og:title", content: "إدارة ورشة uPVC" },
+      { property: "og:title", content: "Art Windows" },
       {
         property: "og:description",
-        content: "إدارة سهلة للمبيعات والمشتريات والمخزون والمصروفات.",
+        content: "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "Art Windows" },
+      { name: "twitter:description", content: "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances." },
+      { property: "og:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/uNLxOWH5saO1Ml0i6jNoHxhRoRo2/social-images/social-1783950566606-ChatGPT_Image_Jun_4,_2026,_03_59_48_M.webp" },
+      { name: "twitter:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/uNLxOWH5saO1Ml0i6jNoHxhRoRo2/social-images/social-1783950566606-ChatGPT_Image_Jun_4,_2026,_03_59_48_M.webp" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
