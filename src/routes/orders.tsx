@@ -394,11 +394,46 @@ function DocumentUploader({
 function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const order = useStore((state) => state.orders.find((item) => item.id === id) ?? null);
   const customer = useStore((state) => state.customers.find((item) => item.id === order?.customerId));
+  const orderPayments = useStore((state) => state.payments.filter((p) => p.orderId === id));
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
+  const [payAmount, setPayAmount] = useState(0);
+  const [payDate, setPayDate] = useState(todayISO());
+  const [payNote, setPayNote] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   if (!order) return null;
   const attachments = order.attachments ?? [];
+  const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0);
+  const remaining = order.total - paidTotal;
+
+  const addPayment = () => {
+    if (!Number.isFinite(payAmount) || payAmount <= 0) {
+      toast.error("Enter an amount greater than zero.");
+      return;
+    }
+    setState((state) => ({
+      ...state,
+      payments: [
+        ...state.payments,
+        { id: uid(), orderId: order.id, amount: payAmount, date: payDate, note: payNote },
+      ],
+      orders: state.orders.map((o) => o.id === order.id ? { ...o, paid: (o.paid || 0) + payAmount } : o),
+    }));
+    setPayAmount(0);
+    setPayNote("");
+    setPayDate(todayISO());
+    toast.success("Payment recorded.");
+  };
+
+  const removePayment = (paymentId: string) => {
+    const p = orderPayments.find((x) => x.id === paymentId);
+    if (!p) return;
+    setState((state) => ({
+      ...state,
+      payments: state.payments.filter((x) => x.id !== paymentId),
+      orders: state.orders.map((o) => o.id === order.id ? { ...o, paid: Math.max(0, (o.paid || 0) - p.amount) } : o),
+    }));
+  };
 
   const addFiles = async (files: FileList | null) => {
     if (!files) return;
