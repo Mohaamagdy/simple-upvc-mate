@@ -1,11 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Plus, Trash2, Eye } from "lucide-react";
+import { useMemo, useRef, useState, type RefObject } from "react";
+import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { useStore, setState, uid } from "@/lib/store";
 import { useT } from "@/lib/i18n";
-import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
-import { PageHeader, EmptyState } from "@/components/ui-bits";
-import { StatusBadge } from "@/components/StatusBadge";
+import { fmtDate, todayISO } from "@/lib/format";
+import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,21 +24,41 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import type { Order, OrderItem, OrderStatus } from "@/lib/types";
+import type { OrderAttachment } from "@/lib/types";
 
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
 });
 
-const flow: Record<OrderStatus, { next?: OrderStatus; labelKey: string }> = {
-  quotation: { next: "approved", labelKey: "approveOrder" },
-  approved: { next: "in_production", labelKey: "startProduction" },
-  in_production: { next: "ready_for_installation", labelKey: "finishProduction" },
-  ready_for_installation: { next: "installing", labelKey: "startInstallation" },
-  installing: { next: "completed", labelKey: "finishInstallation" },
-  completed: { labelKey: "" },
-  cancelled: { labelKey: "" },
-};
+// Attachments are persisted in localStorage in V1, where base64 expansion leaves
+// limited reliable room for other workshop data.
+const MAX_FILE_SIZE = 2 * 1024 * 1024;
+const MAX_DOCUMENTS_SIZE = 3 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
+
+type DraftAttachment = Omit<OrderAttachment, "id" | "uploadedAt">;
+
+function isSupported(file: File) {
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  return extension !== undefined && ACCEPTED_EXTENSIONS.includes(extension);
+}
+
+function readAsDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function documentLabel(kind: OrderAttachment["kind"]) {
+  return kind === "quotation" ? "Quotation" : "Drawing";
+}
+
+function fileSize(size: number) {
+  return `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
+}
 
 function OrdersPage() {
   const t = useT();
@@ -47,545 +66,338 @@ function OrdersPage() {
   const customers = useStore((s) => s.customers);
   const [open, setOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<OrderStatus | "all">("all");
 
-  const filtered = useMemo(
-    () =>
-      [...orders]
-        .filter((o) => filter === "all" || o.status === filter)
-        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
-    [orders, filter],
+  const sortedOrders = useMemo(
+    () => [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [orders],
   );
-
-  const custName = (id: string) =>
-    customers.find((c) => c.id === id)?.name ?? "-";
+  const customerName = (customerId: string) =>
+    customers.find((customer) => customer.id === customerId)?.name ?? "—";
 
   return (
     <div>
       <PageHeader
         title={t("orders")}
         action={
-          <Button
-            onClick={() => setOpen(true)}
-            disabled={customers.length === 0}
-          >
-            <Plus className="h-4 w-4 me-1" /> {t("addOrder")}
+          <Button onClick={() => setOpen(true)} disabled={customers.length === 0}>
+            <Plus className="h-4 w-4 me-1" /> New document set
           </Button>
         }
       />
 
-      <div className="flex flex-wrap gap-2 mb-3">
-        {(
-          [
-            "all",
-            "quotation",
-            "approved",
-            "in_production",
-            "ready_for_installation",
-            "installing",
-            "completed",
-            "cancelled",
-          ] as const
-        ).map((f) => (
-          <Button
-            key={f}
-            size="sm"
-            variant={filter === f ? "default" : "outline"}
-            onClick={() => setFilter(f as any)}
-          >
-            {f === "all" ? t("all") : t(f as any)}
-          </Button>
-        ))}
-      </div>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Keep each client's quotation and drawing together. PDF, XLS, and XLSX files
+        are stored on this device for V1.
+      </p>
 
-      {filtered.length === 0 ? (
+      {customers.length === 0 && (
+        <div className="card-surface mb-4 p-3 text-sm text-muted-foreground">
+          Add a customer before creating a document set.
+        </div>
+      )}
+
+      {sortedOrders.length === 0 ? (
         <div className="card-surface">
-          <EmptyState>{t("empty")}</EmptyState>
+          <EmptyState>No client documents yet.</EmptyState>
         </div>
       ) : (
         <div className="card-surface overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground bg-muted/50">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
-                <th className="text-start p-3">{t("orderNumber")}</th>
-                <th className="text-start p-3">{t("customer")}</th>
-                <th className="text-start p-3">{t("date")}</th>
-                <th className="text-start p-3">{t("total")}</th>
-                <th className="text-start p-3">{t("paid")}</th>
-                <th className="text-start p-3">{t("remaining")}</th>
-                <th className="text-start p-3">{t("status")}</th>
-                <th className="text-start p-3"></th>
+                <th className="p-3 text-start">Reference</th>
+                <th className="p-3 text-start">Client</th>
+                <th className="p-3 text-start">Mobile</th>
+                <th className="p-3 text-start">Date</th>
+                <th className="p-3 text-start">Documents</th>
+                <th className="p-3 text-start" />
               </tr>
             </thead>
             <tbody>
-              {filtered.map((o) => (
-                <tr key={o.id} className="border-t border-border">
-                  <td className="p-3 font-semibold">{o.number}</td>
-                  <td className="p-3">{custName(o.customerId)}</td>
-                  <td className="p-3 text-muted-foreground">{fmtDate(o.date)}</td>
-                  <td className="p-3">{fmtMoney(o.total)}</td>
-                  <td className="p-3 text-success">{fmtMoney(o.paid)}</td>
-                  <td className="p-3 text-destructive">
-                    {fmtMoney(o.total - o.paid)}
-                  </td>
-                  <td className="p-3">
-                    <StatusBadge status={o.status} />
-                  </td>
-                  <td className="p-3">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setViewId(o.id)}
-                    >
-                      <Eye className="h-4 w-4" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+              {sortedOrders.map((order) => {
+                const customer = customers.find((item) => item.id === order.customerId);
+                const attachments = order.attachments ?? [];
+                return (
+                  <tr key={order.id} className="border-t border-border">
+                    <td className="p-3 font-semibold">{order.number}</td>
+                    <td className="p-3">{customerName(order.customerId)}</td>
+                    <td className="p-3 text-muted-foreground">{customer?.mobile || "—"}</td>
+                    <td className="p-3 text-muted-foreground">{fmtDate(order.date)}</td>
+                    <td className="p-3">
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <FileText className="h-3.5 w-3.5" /> {attachments.length}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                        <Eye className="h-4 w-4 me-1" /> {t("view")}
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
-      <NewOrderDialog open={open} setOpen={setOpen} />
-      <OrderDetail id={viewId} onClose={() => setViewId(null)} />
+      <NewDocumentSetDialog open={open} setOpen={setOpen} />
+      <DocumentSetDetail id={viewId} onClose={() => setViewId(null)} />
     </div>
   );
 }
 
-function NewOrderDialog({
-  open,
-  setOpen,
-}: {
-  open: boolean;
-  setOpen: (v: boolean) => void;
-}) {
-  const t = useT();
+function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const customers = useStore((s) => s.customers);
-  const orders = useStore((s) => s.orders);
-  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
-  const [paid, setPaid] = useState(0);
   const [notes, setNotes] = useState("");
-  const [items, setItems] = useState<OrderItem[]>([
-    { description: "", quantity: 1, price: 0 },
-  ]);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const total = items.reduce((a, i) => a + i.quantity * i.price, 0);
+  const reset = () => {
+    setCustomerId(customers[0]?.id ?? "");
+    setDate(todayISO());
+    setNotes("");
+    setAttachments([]);
+    setKind("quotation");
+  };
 
-  const nextNumber = () => {
-    const n = orders.length + 1;
-    return `ORD-${String(n).padStart(4, "0")}`;
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) reset();
+  };
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files) return;
+    const selected = Array.from(files);
+    if (selected.some((file) => !isSupported(file))) {
+      toast.error("Only PDF, XLS, and XLSX documents can be attached.");
+      return;
+    }
+    if (selected.some((file) => file.size > MAX_FILE_SIZE)) {
+      toast.error("Each document must be 2 MB or smaller.");
+      return;
+    }
+    const selectedSize = selected.reduce((total, file) => total + file.size, 0);
+    const currentSize = attachments.reduce((total, file) => total + file.size, 0);
+    if (currentSize + selectedSize > MAX_DOCUMENTS_SIZE) {
+      toast.error("A document set can contain up to 3 MB of files.");
+      return;
+    }
+    try {
+      const next = await Promise.all(
+        selected.map(async (file) => ({
+          name: file.name,
+          dataUrl: await readAsDataUrl(file),
+          size: file.size,
+          type: file.type,
+          kind,
+        })),
+      );
+      setAttachments((current) => [...current, ...next]);
+    } catch {
+      toast.error("The selected document could not be read.");
+    } finally {
+      if (inputRef.current) inputRef.current.value = "";
+    }
   };
 
   const submit = () => {
-    if (!customerId || items.length === 0) {
-      toast.error(t("customer"));
+    if (!customerId) {
+      toast.error("Choose a client first.");
       return;
     }
     const now = new Date().toISOString();
-    setState((s) => ({
-      ...s,
+    const id = uid();
+    setState((state) => ({
+      ...state,
       orders: [
-        ...s.orders,
+        ...state.orders,
         {
-          id: uid(),
-          number: nextNumber(),
+          id,
+          number: `DOC-${String(state.orders.length + 1).padStart(4, "0")}`,
           customerId,
           date,
-          items,
-          total,
-          paid,
+          items: [],
+          total: 0,
+          paid: 0,
           status: "quotation",
           notes,
           createdAt: now,
           statusHistory: [{ status: "quotation", at: now }],
+          attachments: attachments.map((attachment) => ({
+            ...attachment,
+            id: uid(),
+            uploadedAt: now,
+          })),
         },
       ],
-      payments:
-        paid > 0
-          ? [
-              ...s.payments,
-              {
-                id: uid(),
-                orderId: "temp",
-                amount: paid,
-                date,
-                note: "دفعة أولى / Initial",
-              },
-            ]
-          : s.payments,
     }));
     setOpen(false);
-    setCustomerId(customers[0]?.id ?? "");
-    setDate(todayISO());
-    setPaid(0);
-    setNotes("");
-    setItems([{ description: "", quantity: 1, price: 0 }]);
-    toast.success(t("save"));
+    reset();
+    toast.success("Client documents saved.");
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-2xl">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t("addOrder")}</DialogTitle>
+          <DialogTitle>New client document set</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Label>{t("customer")}</Label>
+              <Label>Client</Label>
               <Select value={customerId} onValueChange={setCustomerId}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
+                <SelectTrigger><SelectValue placeholder="Choose client" /></SelectTrigger>
                 <SelectContent>
-                  {customers.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
+                  {customers.map((customer) => (
+                    <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label>{t("date")}</Label>
-              <Input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
+              <Label>Date</Label>
+              <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <Label>{t("items")}</Label>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setItems([...items, { description: "", quantity: 1, price: 0 }])
-                }
-              >
-                <Plus className="h-3 w-3 me-1" /> {t("addItem")}
-              </Button>
-            </div>
-            <div className="space-y-2">
-              {items.map((it, i) => (
-                <div key={i} className="grid grid-cols-[1fr_70px_100px_auto] gap-2">
-                  <Input
-                    placeholder={t("description")}
-                    value={it.description}
-                    onChange={(e) => {
-                      const cp = [...items];
-                      cp[i] = { ...it, description: e.target.value };
-                      setItems(cp);
-                    }}
-                  />
-                  <Input
-                    type="number"
-                    value={it.quantity}
-                    onChange={(e) => {
-                      const cp = [...items];
-                      cp[i] = { ...it, quantity: Number(e.target.value) };
-                      setItems(cp);
-                    }}
-                  />
-                  <Input
-                    type="number"
-                    placeholder={t("price")}
-                    value={it.price}
-                    onChange={(e) => {
-                      const cp = [...items];
-                      cp[i] = { ...it, price: Number(e.target.value) };
-                      setItems(cp);
-                    }}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setItems(items.filter((_, idx) => idx !== i))}
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
+          <DocumentUploader
+            attachments={attachments}
+            kind={kind}
+            inputRef={inputRef}
+            onKindChange={setKind}
+            onFiles={addFiles}
+            onRemove={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+          />
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label>{t("total")}</Label>
-              <Input value={fmtMoney(total)} disabled />
-            </div>
-            <div>
-              <Label>{t("paid")}</Label>
-              <Input
-                type="number"
-                value={paid}
-                onChange={(e) => setPaid(Number(e.target.value))}
-              />
-            </div>
-          </div>
           <div>
-            <Label>{t("notes")}</Label>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <Label>Notes</Label>
+            <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            {t("cancel")}
-          </Button>
-          <Button onClick={submit}>{t("save")}</Button>
+          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button onClick={submit}>Save documents</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function OrderDetail({
-  id,
-  onClose,
+function DocumentUploader({
+  attachments,
+  kind,
+  inputRef,
+  onKindChange,
+  onFiles,
+  onRemove,
 }: {
-  id: string | null;
-  onClose: () => void;
+  attachments: DraftAttachment[];
+  kind: OrderAttachment["kind"];
+  inputRef: RefObject<HTMLInputElement | null>;
+  onKindChange: (kind: OrderAttachment["kind"]) => void;
+  onFiles: (files: FileList | null) => void;
+  onRemove: (index: number) => void;
 }) {
-  const t = useT();
-  const order = useStore((s) => s.orders.find((o) => o.id === id) ?? null);
-  const customers = useStore((s) => s.customers);
-  const inventory = useStore((s) => s.inventory);
-  const payments = useStore((s) => s.payments.filter((p) => p.orderId === id));
-  const [payAmount, setPayAmount] = useState(0);
-  const [deductItem, setDeductItem] = useState<string>(inventory[0]?.id ?? "");
-  const [deductQty, setDeductQty] = useState(1);
+  return (
+    <div className="rounded-lg border border-dashed border-border p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <Label>Document type</Label>
+          <Select
+            value={kind}
+            onValueChange={(value) =>
+              onKindChange(value as OrderAttachment["kind"])
+            }
+          >
+            <SelectTrigger className="mt-1 w-44"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="quotation">Quotation</SelectItem>
+              <SelectItem value="drawing">Drawing</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <input
+            ref={inputRef}
+            className="hidden"
+            type="file"
+            accept=".pdf,.xls,.xlsx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            multiple
+            onChange={(event) => void onFiles(event.target.files)}
+          />
+          <Button type="button" variant="outline" onClick={() => inputRef.current?.click()}>
+            <Upload className="me-1 h-4 w-4" /> Attach {documentLabel(kind)}
+          </Button>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">PDF, XLS, or XLSX. Up to 2 MB each and 3 MB per client document set.</p>
+      {attachments.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {attachments.map((attachment, index) => (
+            <li key={`${attachment.name}-${index}`} className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm">
+              <span className="min-w-0 truncate"><FileText className="me-2 inline h-4 w-4" />{attachment.name} <span className="text-muted-foreground">· {documentLabel(attachment.kind)} · {fileSize(attachment.size)}</span></span>
+              <Button type="button" size="icon" variant="ghost" onClick={() => onRemove(index)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const order = useStore((state) => state.orders.find((item) => item.id === id) ?? null);
+  const customer = useStore((state) => state.customers.find((item) => item.id === order?.customerId));
+  const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
+  const inputRef = useRef<HTMLInputElement>(null);
 
   if (!order) return null;
-  const customer = customers.find((c) => c.id === order.customerId);
-  const next = flow[order.status].next;
-  const nextLabel = flow[order.status].labelKey;
+  const attachments = order.attachments ?? [];
 
-  const advance = () => {
-    if (!next) return;
-    if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({
-      ...s,
-      orders: s.orders.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              status: next,
-              statusHistory: [
-                ...o.statusHistory,
-                { status: next, at: new Date().toISOString() },
-              ],
-            }
-          : o,
-      ),
-    }));
-    toast.success(t(next as any));
+  const addFiles = async (files: FileList | null) => {
+    if (!files) return;
+    const selected = Array.from(files);
+    const totalSize = attachments.reduce((total, file) => total + file.size, 0) + selected.reduce((total, file) => total + file.size, 0);
+    if (selected.some((file) => !isSupported(file)) || selected.some((file) => file.size > MAX_FILE_SIZE) || totalSize > MAX_DOCUMENTS_SIZE) {
+      toast.error("Use PDF, XLS, or XLSX files up to 2 MB each (3 MB total). ");
+      return;
+    }
+    try {
+      const now = new Date().toISOString();
+      const newAttachments = await Promise.all(selected.map(async (file) => ({ id: uid(), name: file.name, dataUrl: await readAsDataUrl(file), size: file.size, type: file.type, kind, uploadedAt: now })));
+      setState((state) => ({ ...state, orders: state.orders.map((item) => item.id === order.id ? { ...item, attachments: [...(item.attachments ?? []), ...newAttachments] } : item) }));
+    } catch {
+      toast.error("The selected document could not be read.");
+    } finally {
+      if (inputRef.current) inputRef.current.value = "";
+    }
   };
 
-  const cancel = () => {
-    if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({
-      ...s,
-      orders: s.orders.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              status: "cancelled",
-              statusHistory: [
-                ...o.statusHistory,
-                { status: "cancelled", at: new Date().toISOString() },
-              ],
-            }
-          : o,
-      ),
-    }));
-  };
-
-  const addPayment = () => {
-    if (!payAmount) return;
-    setState((s) => ({
-      ...s,
-      orders: s.orders.map((o) =>
-        o.id === order.id ? { ...o, paid: o.paid + payAmount } : o,
-      ),
-      payments: [
-        ...s.payments,
-        {
-          id: uid(),
-          orderId: order.id,
-          amount: payAmount,
-          date: todayISO(),
-          note: "",
-        },
-      ],
-    }));
-    setPayAmount(0);
-    toast.success(t("addPayment"));
-  };
-
-  const doDeduct = () => {
-    if (!deductItem || !deductQty) return;
-    setState((s) => ({
-      ...s,
-      inventory: s.inventory.map((i) =>
-        i.id === deductItem ? { ...i, quantity: i.quantity - deductQty } : i,
-      ),
-    }));
-    toast.success(t("deductInventory"));
+  const removeAttachment = (attachmentId: string) => {
+    setState((state) => ({ ...state, orders: state.orders.map((item) => item.id === order.id ? { ...item, attachments: (item.attachments ?? []).filter((attachment) => attachment.id !== attachmentId) } : item) }));
   };
 
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-3">
-            {order.number} <StatusBadge status={order.status} />
-          </DialogTitle>
-        </DialogHeader>
-
-        <div className="grid md:grid-cols-3 gap-3 text-sm">
-          <div className="card-surface p-3">
-            <div className="text-xs text-muted-foreground">{t("customer")}</div>
-            <div className="font-medium mt-1">{customer?.name}</div>
-            <div className="text-xs text-muted-foreground">{customer?.mobile}</div>
-          </div>
-          <div className="card-surface p-3">
-            <div className="text-xs text-muted-foreground">{t("date")}</div>
-            <div className="font-medium mt-1">{fmtDate(order.date)}</div>
-          </div>
-          <div className="card-surface p-3">
-            <div className="text-xs text-muted-foreground">{t("total")}</div>
-            <div className="font-bold mt-1">{fmtMoney(order.total)}</div>
-            <div className="text-xs mt-1">
-              <span className="text-success">{fmtMoney(order.paid)}</span>
-              {" / "}
-              <span className="text-destructive">
-                {fmtMoney(order.total - order.paid)}
-              </span>
-            </div>
-          </div>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader><DialogTitle>{order.number}</DialogTitle></DialogHeader>
+        <div className="grid gap-3 text-sm sm:grid-cols-2">
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Client</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || "No mobile"}</div><div className="text-muted-foreground">{customer?.address}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Document date</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
         </div>
 
-        <div className="card-surface p-3 mt-3">
-          <div className="font-semibold text-sm mb-2">{t("items")}</div>
-          <table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="text-start py-1">{t("description")}</th>
-                <th className="text-start py-1">{t("quantity")}</th>
-                <th className="text-start py-1">{t("price")}</th>
-                <th className="text-start py-1">{t("total")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {order.items.map((it, i) => (
-                <tr key={i} className="border-t border-border">
-                  <td className="py-1">{it.description}</td>
-                  <td className="py-1">{it.quantity}</td>
-                  <td className="py-1">{fmtMoney(it.price)}</td>
-                  <td className="py-1">{fmtMoney(it.quantity * it.price)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="mt-4">
+          <h2 className="mb-2 font-semibold">Attached documents</h2>
+          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No documents attached yet.</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{documentLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} target="_blank" rel="noreferrer" aria-label={`Open ${attachment.name}`}><Eye className="h-4 w-4" /></a></Button><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} download={attachment.name} aria-label={`Download ${attachment.name}`}><Download className="h-4 w-4" /></a></Button><Button size="icon" variant="ghost" onClick={() => removeAttachment(attachment.id)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
         </div>
 
-        <div className="card-surface p-3 mt-3">
-          <div className="font-semibold text-sm mb-2">{t("timeline")}</div>
-          <ol className="space-y-1 text-xs">
-            {order.statusHistory.map((h, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                <StatusBadge status={h.status} />
-                <span className="text-muted-foreground">
-                  {new Date(h.at).toLocaleString()}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </div>
-
-        <div className="flex flex-wrap gap-2 mt-3">
-          {next && order.status !== "cancelled" && order.status !== "completed" && (
-            <Button onClick={advance}>{t(nextLabel as any)}</Button>
-          )}
-          {order.status !== "cancelled" && order.status !== "completed" && (
-            <Button variant="destructive" onClick={cancel}>
-              {t("cancelOrder")}
-            </Button>
-          )}
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-3 mt-3">
-          <div className="card-surface p-3">
-            <div className="font-semibold text-sm mb-2">{t("addPayment")}</div>
-            <div className="flex gap-2">
-              <Input
-                type="number"
-                value={payAmount}
-                onChange={(e) => setPayAmount(Number(e.target.value))}
-                placeholder={t("amount")}
-              />
-              <Button onClick={addPayment}>{t("save")}</Button>
-            </div>
-            {payments.length > 0 && (
-              <ul className="mt-3 text-xs space-y-1">
-                {payments.map((p) => (
-                  <li key={p.id} className="flex justify-between">
-                    <span className="text-muted-foreground">{fmtDate(p.date)}</span>
-                    <span className="text-success font-medium">
-                      {fmtMoney(p.amount)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="card-surface p-3">
-            <div className="font-semibold text-sm mb-2">{t("autoDeduct")}</div>
-            {inventory.length === 0 ? (
-              <div className="text-xs text-muted-foreground">{t("empty")}</div>
-            ) : (
-              <div className="grid grid-cols-[1fr_80px_auto] gap-2">
-                <Select value={deductItem} onValueChange={setDeductItem}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {inventory.map((i) => (
-                      <SelectItem key={i.id} value={i.id}>
-                        {i.name} ({i.quantity})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  type="number"
-                  value={deductQty}
-                  onChange={(e) => setDeductQty(Number(e.target.value))}
-                />
-                <Button onClick={doDeduct}>{t("save")}</Button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {order.notes && (
-          <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2">
-            {order.notes}
-          </div>
-        )}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("close")}
-          </Button>
-        </DialogFooter>
+        <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

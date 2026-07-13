@@ -31,6 +31,17 @@ export interface OrderItem {
   price: number;
 }
 
+export interface OrderAttachment {
+  id: string;
+  name: string;
+  /** Data URL keeps V1 documents available in the browser's local storage. */
+  dataUrl: string;
+  size: number;
+  type: string;
+  kind: "quotation" | "drawing";
+  uploadedAt: string;
+}
+
 export interface Order {
   id: string;
   number: string;
@@ -43,6 +54,7 @@ export interface Order {
   notes: string;
   createdAt: string;
   statusHistory: { status: OrderStatus; at: string }[];
+  attachments?: OrderAttachment[];
 }
 
 export interface Payment {
