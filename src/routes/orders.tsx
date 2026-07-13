@@ -474,6 +474,52 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
         <div className="mt-4">
+          <h2 className="mb-2 font-semibold">Payments</h2>
+          <div className="grid grid-cols-3 gap-3 text-sm mb-3">
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Paid</div><div className="mt-1 text-lg font-bold text-green-600">{fmtMoney(paidTotal)}</div></div>
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Remaining</div><div className={`mt-1 text-lg font-bold ${remaining > 0 ? "text-orange-600" : "text-green-600"}`}>{fmtMoney(remaining)}</div></div>
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
+          </div>
+
+          <div className="rounded-lg border p-3 mb-3">
+            <div className="grid gap-2 sm:grid-cols-4">
+              <div className="sm:col-span-1">
+                <Label>Amount</Label>
+                <Input type="number" min="0" step="0.01" value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
+              </div>
+              <div className="sm:col-span-1">
+                <Label>Date</Label>
+                <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+              </div>
+              <div className="sm:col-span-2">
+                <Label>Note</Label>
+                <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Cash, transfer, etc." />
+              </div>
+            </div>
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" onClick={addPayment}><Plus className="h-4 w-4 me-1" /> Record payment</Button>
+            </div>
+          </div>
+
+          {orderPayments.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">No payments recorded yet.</div>
+          ) : (
+            <ul className="space-y-2">
+              {orderPayments.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="font-medium">{fmtMoney(p.amount)}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{fmtDate(p.date)}{p.note ? ` · ${p.note}` : ""}</div>
+                  </div>
+                  <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label="Remove payment"><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+
+        <div className="mt-4">
           <h2 className="mb-2 font-semibold">Attached documents</h2>
           {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No documents attached yet.</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{documentLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} target="_blank" rel="noreferrer" aria-label={`Open ${attachment.name}`}><Eye className="h-4 w-4" /></a></Button><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} download={attachment.name} aria-label={`Download ${attachment.name}`}><Download className="h-4 w-4" /></a></Button><Button size="icon" variant="ghost" onClick={() => removeAttachment(attachment.id)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
         </div>
