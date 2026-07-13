@@ -283,18 +283,26 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <Label>Total number of items</Label>
-              <Input type="number" min="0" value={itemCount} onChange={(event) => setItemCount(Number(event.target.value))} />
+          <div className="rounded-lg border bg-muted/20 p-4">
+            <div className="mb-3">
+              <h2 className="font-semibold">Job totals</h2>
+              <p className="text-xs text-muted-foreground">
+                These figures apply to this one job and its attached quotation and drawings.
+              </p>
             </div>
-            <div>
-              <Label>Total area (m²)</Label>
-              <Input type="number" min="0" step="0.01" value={totalArea} onChange={(event) => setTotalArea(Number(event.target.value))} />
-            </div>
-            <div>
-              <Label>Total amount</Label>
-              <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(event) => setTotalAmount(Number(event.target.value))} />
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <Label>Total number of items</Label>
+                <Input type="number" min="0" value={itemCount} onChange={(event) => setItemCount(Number(event.target.value))} />
+              </div>
+              <div>
+                <Label>Total area (m²)</Label>
+                <Input type="number" min="0" step="0.01" value={totalArea} onChange={(event) => setTotalArea(Number(event.target.value))} />
+              </div>
+              <div>
+                <Label>Total amount</Label>
+                <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(event) => setTotalAmount(Number(event.target.value))} />
+              </div>
             </div>
           </div>
 
