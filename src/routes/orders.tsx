@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type RefObject } from "react";
 import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { useStore, setState, uid } from "@/lib/store";
 import { useT } from "@/lib/i18n";
-import { fmtDate, todayISO } from "@/lib/format";
+import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -80,25 +80,25 @@ function OrdersPage() {
         title={t("orders")}
         action={
           <Button onClick={() => setOpen(true)} disabled={customers.length === 0}>
-            <Plus className="h-4 w-4 me-1" /> New document set
+            <Plus className="h-4 w-4 me-1" /> New job
           </Button>
         }
       />
 
       <p className="mb-4 text-sm text-muted-foreground">
-        Keep each client's quotation and drawing together. PDF, XLS, and XLSX files
-        are stored on this device for V1.
+        One order represents one job. Keep its client details, quotation, and drawings
+        together. PDF, XLS, and XLSX files are stored on this device for V1.
       </p>
 
       {customers.length === 0 && (
         <div className="card-surface mb-4 p-3 text-sm text-muted-foreground">
-          Add a customer before creating a document set.
+          Add a customer before creating a job.
         </div>
       )}
 
       {sortedOrders.length === 0 ? (
         <div className="card-surface">
-          <EmptyState>No client documents yet.</EmptyState>
+          <EmptyState>No jobs yet.</EmptyState>
         </div>
       ) : (
         <div className="card-surface overflow-x-auto">
@@ -109,6 +109,9 @@ function OrdersPage() {
                 <th className="p-3 text-start">Client</th>
                 <th className="p-3 text-start">Mobile</th>
                 <th className="p-3 text-start">Date</th>
+                <th className="p-3 text-start">Items</th>
+                <th className="p-3 text-start">Area</th>
+                <th className="p-3 text-start">Amount</th>
                 <th className="p-3 text-start">Documents</th>
                 <th className="p-3 text-start" />
               </tr>
@@ -123,6 +126,9 @@ function OrdersPage() {
                     <td className="p-3">{customerName(order.customerId)}</td>
                     <td className="p-3 text-muted-foreground">{customer?.mobile || "—"}</td>
                     <td className="p-3 text-muted-foreground">{fmtDate(order.date)}</td>
+                    <td className="p-3">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</td>
+                    <td className="p-3">{order.totalArea ?? 0} m²</td>
+                    <td className="p-3 font-medium">{fmtMoney(order.total)}</td>
                     <td className="p-3">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
                         <FileText className="h-3.5 w-3.5" /> {attachments.length}
@@ -151,6 +157,9 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const customers = useStore((s) => s.customers);
   const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
+  const [itemCount, setItemCount] = useState(0);
+  const [totalArea, setTotalArea] = useState(0);
+  const [totalAmount, setTotalAmount] = useState(0);
   const [notes, setNotes] = useState("");
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
@@ -159,6 +168,9 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const reset = () => {
     setCustomerId(customers[0]?.id ?? "");
     setDate(todayISO());
+    setItemCount(0);
+    setTotalArea(0);
+    setTotalAmount(0);
     setNotes("");
     setAttachments([]);
     setKind("quotation");
@@ -209,6 +221,10 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       toast.error("Choose a client first.");
       return;
     }
+    if ([itemCount, totalArea, totalAmount].some((value) => !Number.isFinite(value) || value < 0)) {
+      toast.error("Job totals must be zero or greater.");
+      return;
+    }
     const now = new Date().toISOString();
     const id = uid();
     setState((state) => ({
@@ -221,7 +237,9 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
           customerId,
           date,
           items: [],
-          total: 0,
+          itemCount,
+          totalArea,
+          total: totalAmount,
           paid: 0,
           status: "quotation",
           notes,
@@ -237,14 +255,14 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
     }));
     setOpen(false);
     reset();
-    toast.success("Client documents saved.");
+    toast.success("Job saved.");
   };
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>New client document set</DialogTitle>
+          <DialogTitle>New job</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -262,6 +280,21 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
             <div>
               <Label>Date</Label>
               <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label>Total number of items</Label>
+              <Input type="number" min="0" value={itemCount} onChange={(event) => setItemCount(Number(event.target.value))} />
+            </div>
+            <div>
+              <Label>Total area (m²)</Label>
+              <Input type="number" min="0" step="0.01" value={totalArea} onChange={(event) => setTotalArea(Number(event.target.value))} />
+            </div>
+            <div>
+              <Label>Total amount</Label>
+              <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(event) => setTotalAmount(Number(event.target.value))} />
             </div>
           </div>
 
@@ -388,7 +421,13 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         <DialogHeader><DialogTitle>{order.number}</DialogTitle></DialogHeader>
         <div className="grid gap-3 text-sm sm:grid-cols-2">
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Client</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || "No mobile"}</div><div className="text-muted-foreground">{customer?.address}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Document date</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Job date</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total items</div><div className="mt-1 text-lg font-bold">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total area</div><div className="mt-1 text-lg font-bold">{order.totalArea ?? 0} m²</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total amount</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
         </div>
 
         <div className="mt-4">

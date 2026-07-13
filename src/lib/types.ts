@@ -48,6 +48,9 @@ export interface Order {
   customerId: string;
   date: string;
   items: OrderItem[];
+  /** Job summary fields for the quotation/drawing workflow. */
+  itemCount?: number;
+  totalArea?: number;
   total: number;
   paid: number;
   status: OrderStatus;
