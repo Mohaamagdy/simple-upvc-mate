@@ -1,0 +1,233 @@
+import type { AppState } from "./types";
+
+/**
+ * Treasury maths (Phase 1).
+ *
+ * Everything here is PURE: give it the app state, get back balances and a
+ * single unified ledger of every money movement in the business. No queries,
+ * no side effects — so the same numbers can be reused by reports later.
+ */
+
+export type LedgerKind =
+  | "payment" // customer paid us
+  | "supplier_payment" // we paid a supplier
+  | "expense"
+  | "salary"
+  | "transfer_in"
+  | "transfer_out"
+  | "transfer_fee"
+  | "capital_in" // partner put money in
+  | "drawing"; // partner took money out
+
+export interface LedgerEntry {
+  id: string;
+  date: string;
+  kind: LedgerKind;
+  direction: "in" | "out";
+  amount: number;
+  /** Null means the movement was never tagged with an account. */
+  accountId: string | null;
+  label: string;
+  note: string;
+}
+
+export interface AccountBalance {
+  accountId: string;
+  opening: number;
+  in: number;
+  out: number;
+  balance: number;
+}
+
+const byId = <T extends { id: string }>(list: T[]) =>
+  new Map(list.map((x) => [x.id, x]));
+
+/** Every money movement in the business, newest first. */
+export function buildLedger(s: AppState): LedgerEntry[] {
+  const customers = byId(s.customers);
+  const suppliers = byId(s.suppliers);
+  const orders = byId(s.orders);
+  const purchases = byId(s.purchases);
+  const employees = byId(s.employees);
+  const entries: LedgerEntry[] = [];
+
+  for (const p of s.payments) {
+    const order = orders.get(p.orderId);
+    const customer = order ? customers.get(order.customerId) : undefined;
+    entries.push({
+      id: `pay-${p.id}`,
+      date: p.date,
+      kind: "payment",
+      direction: "in",
+      amount: p.amount,
+      accountId: p.accountId ?? null,
+      label: `${customer?.name ?? "—"}${order ? ` · ${order.number}` : ""}`,
+      note: p.note,
+    });
+  }
+
+  for (const sp of s.supplierPayments) {
+    const purchase = purchases.get(sp.purchaseId);
+    const supplier = purchase ? suppliers.get(purchase.supplierId) : undefined;
+    entries.push({
+      id: `spay-${sp.id}`,
+      date: sp.date,
+      kind: "supplier_payment",
+      direction: "out",
+      amount: sp.amount,
+      accountId: sp.accountId ?? null,
+      label: supplier?.name ?? "—",
+      note: sp.note,
+    });
+  }
+
+  for (const e of s.expenses) {
+    entries.push({
+      id: `exp-${e.id}`,
+      date: e.date,
+      kind: "expense",
+      direction: "out",
+      amount: e.amount,
+      accountId: e.accountId ?? null,
+      label: e.category,
+      note: e.description,
+    });
+  }
+
+  // Salaries only move money once they are actually paid.
+  for (const r of s.payroll) {
+    if (!r.paidAt) continue;
+    const net = r.salary + r.bonus - r.deduction;
+    if (net <= 0) continue;
+    entries.push({
+      id: `sal-${r.id}`,
+      date: r.paidAt.slice(0, 10),
+      kind: "salary",
+      direction: "out",
+      amount: net,
+      accountId: r.accountId ?? null,
+      label: employees.get(r.employeeId)?.name ?? "—",
+      note: r.month,
+    });
+  }
+
+  for (const tr of s.transfers) {
+    entries.push({
+      id: `trf-out-${tr.id}`,
+      date: tr.date,
+      kind: "transfer_out",
+      direction: "out",
+      amount: tr.amount,
+      accountId: tr.fromAccountId,
+      label: accountName(s, tr.toAccountId),
+      note: tr.note,
+    });
+    entries.push({
+      id: `trf-in-${tr.id}`,
+      date: tr.date,
+      kind: "transfer_in",
+      direction: "in",
+      amount: tr.amount,
+      accountId: tr.toAccountId,
+      label: accountName(s, tr.fromAccountId),
+      note: tr.note,
+    });
+    if (tr.fee > 0) {
+      entries.push({
+        id: `trf-fee-${tr.id}`,
+        date: tr.date,
+        kind: "transfer_fee",
+        direction: "out",
+        amount: tr.fee,
+        accountId: tr.fromAccountId,
+        label: accountName(s, tr.toAccountId),
+        note: tr.note,
+      });
+    }
+  }
+
+  for (const c of s.capitalMovements) {
+    entries.push({
+      id: `cap-${c.id}`,
+      date: c.date,
+      kind: c.direction === "in" ? "capital_in" : "drawing",
+      direction: c.direction,
+      amount: c.amount,
+      accountId: c.accountId,
+      label: c.partnerName || "—",
+      note: c.note,
+    });
+  }
+
+  return entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+export function accountName(s: AppState, id: string | null): string {
+  if (!id) return "";
+  return s.accounts.find((a) => a.id === id)?.name ?? "—";
+}
+
+/** Opening balance + everything in − everything out, per account. */
+export function accountBalances(
+  s: AppState,
+  ledger = buildLedger(s),
+): Map<string, AccountBalance> {
+  const result = new Map<string, AccountBalance>();
+  for (const a of s.accounts) {
+    result.set(a.id, {
+      accountId: a.id,
+      opening: a.openingBalance,
+      in: 0,
+      out: 0,
+      balance: a.openingBalance,
+    });
+  }
+  for (const e of ledger) {
+    if (!e.accountId) continue;
+    const row = result.get(e.accountId);
+    if (!row) continue;
+    if (e.direction === "in") {
+      row.in += e.amount;
+      row.balance += e.amount;
+    } else {
+      row.out += e.amount;
+      row.balance -= e.amount;
+    }
+  }
+  return result;
+}
+
+/** Total money the business is holding right now, across all active accounts. */
+export function totalPosition(
+  s: AppState,
+  balances = accountBalances(s),
+): number {
+  let total = 0;
+  for (const a of s.accounts) {
+    if (!a.active) continue;
+    total += balances.get(a.id)?.balance ?? 0;
+  }
+  return total;
+}
+
+/** Movements that were never tagged with an account — the honesty check. */
+export function unassigned(ledger: LedgerEntry[]): LedgerEntry[] {
+  return ledger.filter((e) => e.accountId === null);
+}
+
+/** Money in / money out over a date window (inclusive, ISO yyyy-mm-dd). */
+export function flow(
+  ledger: LedgerEntry[],
+  fromISO: string,
+): { in: number; out: number } {
+  let inSum = 0;
+  let outSum = 0;
+  for (const e of ledger) {
+    if (e.date < fromISO) continue;
+    // Transfers move money between our own pots — they are not real in/out.
+    if (e.kind === "transfer_in" || e.kind === "transfer_out") continue;
+    if (e.direction === "in") inSum += e.amount;
+    else outSum += e.amount;
+  }
+  return { in: inSum, out: outSum };
+}

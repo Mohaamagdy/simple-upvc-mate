@@ -1,6 +1,9 @@
 import { supabase } from "./supabase";
 import { replaceState, getState } from "./store";
 import type {
+  Account,
+  AccountTransfer,
+  CapitalMovement,
   Customer,
   Supplier,
   Order,
@@ -44,6 +47,38 @@ const mapPayment = (r: any): Payment => ({
   amount: Number(r.amount),
   date: r.date,
   note: r.note,
+  accountId: r.account_id ?? null,
+});
+
+const mapAccount = (r: any): Account => ({
+  id: r.id,
+  name: r.name,
+  kind: r.kind,
+  holder: r.holder,
+  openingBalance: Number(r.opening_balance),
+  openingDate: r.opening_date,
+  active: r.active,
+  notes: r.notes,
+});
+
+const mapTransfer = (r: any): AccountTransfer => ({
+  id: r.id,
+  fromAccountId: r.from_account_id,
+  toAccountId: r.to_account_id,
+  amount: Number(r.amount),
+  fee: Number(r.fee),
+  date: r.date,
+  note: r.note,
+});
+
+const mapCapital = (r: any): CapitalMovement => ({
+  id: r.id,
+  accountId: r.account_id,
+  partnerName: r.partner_name,
+  direction: r.direction,
+  amount: Number(r.amount),
+  date: r.date,
+  note: r.note,
 });
 
 const mapAttachment = (r: any): OrderAttachment => ({
@@ -72,6 +107,7 @@ const mapSupplierPayment = (r: any): SupplierPayment => ({
   amount: Number(r.amount),
   date: r.date,
   note: r.note,
+  accountId: r.account_id ?? null,
 });
 
 const mapExpense = (r: any): Expense => ({
@@ -80,6 +116,7 @@ const mapExpense = (r: any): Expense => ({
   category: r.category,
   amount: Number(r.amount),
   description: r.description,
+  accountId: r.account_id ?? null,
 });
 
 const mapEmployee = (r: any): Employee => ({
@@ -97,6 +134,7 @@ const mapPayroll = (r: any): PayrollEntry => ({
   bonus: Number(r.bonus),
   deduction: Number(r.deduction),
   paidAt: r.paid_at ?? undefined,
+  accountId: r.account_id ?? null,
 });
 
 // ---------- load everything from the shared database ----------
@@ -105,6 +143,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
+    accs, trfs, caps,
   ] = await Promise.all([
     supabase.from("customers").select("*").order("created_at"),
     supabase.from("suppliers").select("*").order("created_at"),
@@ -121,9 +160,12 @@ export async function refreshAll(): Promise<void> {
     supabase.from("payroll_entries").select("*").order("month"),
     supabase.from("company_settings").select("*").limit(1),
     supabase.from("categories").select("*"),
+    supabase.from("accounts").select("*").order("created_at"),
+    supabase.from("account_transfers").select("*").order("date"),
+    supabase.from("capital_movements").select("*").order("date"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -215,6 +257,9 @@ export async function refreshAll(): Promise<void> {
     suppliers: (supp.data ?? []).map(mapSupplier),
     orders,
     payments,
+    accounts: (accs.data ?? []).map(mapAccount),
+    transfers: (trfs.data ?? []).map(mapTransfer),
+    capitalMovements: (caps.data ?? []).map(mapCapital),
     inventory: (inv.data ?? []).map(mapInventory),
     purchases,
     supplierPayments,
@@ -408,6 +453,7 @@ export async function getAttachmentUrl(
 export async function addPayment(p: Omit<Payment, "id">) {
   const { error } = await supabase.from("payments").insert({
     order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
+    account_id: p.accountId ?? null,
   });
   fail(error);
   await refreshAll();
@@ -496,6 +542,7 @@ export async function deletePurchase(id: string) {
 export async function addSupplierPayment(p: Omit<SupplierPayment, "id">) {
   const { error } = await supabase.from("supplier_payments").insert({
     purchase_id: p.purchaseId, amount: p.amount, date: p.date, note: p.note,
+    account_id: p.accountId ?? null,
   });
   fail(error);
   await refreshAll();
@@ -512,6 +559,7 @@ export async function deleteSupplierPayment(id: string) {
 export async function addExpense(e: Omit<Expense, "id">) {
   const { error } = await supabase.from("expenses").insert({
     date: e.date, category: e.category, amount: e.amount, description: e.description,
+    account_id: e.accountId ?? null,
   });
   fail(error);
   await refreshAll();
@@ -553,6 +601,7 @@ export async function addPayrollEntry(p: Omit<PayrollEntry, "id">) {
   const { error } = await supabase.from("payroll_entries").insert({
     employee_id: p.employeeId, month: p.month, salary: p.salary,
     bonus: p.bonus, deduction: p.deduction, paid_at: p.paidAt ?? null,
+    account_id: p.accountId ?? null,
   });
   fail(error);
   await refreshAll();
@@ -564,6 +613,7 @@ export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
   if (p.bonus !== undefined) patch.bonus = p.bonus;
   if (p.deduction !== undefined) patch.deduction = p.deduction;
   if ("paidAt" in p) patch.paid_at = p.paidAt ?? null;
+  if ("accountId" in p) patch.account_id = p.accountId ?? null;
   const { error } = await supabase.from("payroll_entries").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
@@ -599,5 +649,99 @@ export async function deleteCategory(kind: "expense" | "inventory", name: string
   const { error } = await supabase
     .from("categories").delete().eq("kind", kind).eq("name", name);
   fail(error);
+  await refreshAll();
+}
+
+// ---------- PHASE 1: accounts, transfers, partner capital ----------
+
+export async function addAccount(a: Omit<Account, "id">) {
+  const { error } = await supabase.from("accounts").insert({
+    name: a.name,
+    kind: a.kind,
+    holder: a.holder,
+    opening_balance: a.openingBalance,
+    opening_date: a.openingDate,
+    active: a.active,
+    notes: a.notes,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateAccount(id: string, a: Partial<Account>) {
+  const patch: Record<string, unknown> = {};
+  if (a.name !== undefined) patch.name = a.name;
+  if (a.kind !== undefined) patch.kind = a.kind;
+  if (a.holder !== undefined) patch.holder = a.holder;
+  if (a.openingBalance !== undefined) patch.opening_balance = a.openingBalance;
+  if (a.openingDate !== undefined) patch.opening_date = a.openingDate;
+  if (a.active !== undefined) patch.active = a.active;
+  if (a.notes !== undefined) patch.notes = a.notes;
+  const { error } = await supabase.from("accounts").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteAccount(id: string) {
+  const { error } = await supabase.from("accounts").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function addTransfer(t: Omit<AccountTransfer, "id">) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("account_transfers").insert({
+    from_account_id: t.fromAccountId,
+    to_account_id: t.toAccountId,
+    amount: t.amount,
+    fee: t.fee,
+    date: t.date,
+    note: t.note,
+    created_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteTransfer(id: string) {
+  const { error } = await supabase.from("account_transfers").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function addCapitalMovement(c: Omit<CapitalMovement, "id">) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("capital_movements").insert({
+    account_id: c.accountId,
+    partner_name: c.partnerName,
+    direction: c.direction,
+    amount: c.amount,
+    date: c.date,
+    note: c.note,
+    created_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteCapitalMovement(id: string) {
+  const { error } = await supabase.from("capital_movements").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/**
+ * Money movements recorded before Phase 1 have no account. This tags every one
+ * of them at once, so the treasury adds up instead of quietly leaking.
+ */
+export async function assignUnassignedTo(accountId: string) {
+  const tables = ["payments", "supplier_payments", "expenses", "payroll_entries"];
+  for (const table of tables) {
+    const { error } = await supabase
+      .from(table)
+      .update({ account_id: accountId })
+      .is("account_id", null);
+    fail(error);
+  }
   await refreshAll();
 }

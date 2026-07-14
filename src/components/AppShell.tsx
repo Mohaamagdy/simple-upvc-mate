@@ -8,6 +8,7 @@ import {
   Package,
   Receipt,
   Wallet,
+  Landmark,
   BarChart3,
   Settings,
   ShoppingBag,
@@ -25,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 const navItems = [
   { to: "/", key: "dashboard" as const, icon: LayoutDashboard, exact: true },
+  { to: "/treasury", key: "treasury" as const, icon: Landmark },
   { to: "/orders", key: "orders" as const, icon: ShoppingCart },
   { to: "/customers", key: "customers" as const, icon: Users },
   { to: "/suppliers", key: "suppliers" as const, icon: Truck },

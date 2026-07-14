@@ -2,6 +2,7 @@
 
 > Context file for continuing work in a new chat. Last updated: 2026-07-14.
 > Phase 0 is COMPLETE and verified working on Lovable preview.
+> Phase 1 (treasury) code is WRITTEN — migration 0004 still needs to be run.
 
 ## The business & purpose
 
@@ -97,6 +98,12 @@ final quotation file + drawings are attached to an order with a few fields
 - `0003_seed_categories.sql` — default expense/inventory categories.
   **STATUS UNCONFIRMED — verify it was run** (Settings screen needs it to
   manage categories properly; app falls back to hardcoded defaults if empty).
+- `0004_phase1_accounts.sql` — **NOT RUN YET.** Phase 1 treasury: `accounts`,
+  `account_transfers`, `capital_movements`; adds nullable `account_id` to
+  payments / supplier_payments / expenses / payroll_entries; RLS + grants +
+  indexes; seeds 3 accounts (Cash–Amir, Vodafone wallet–Amir, Bank #1).
+  Run it in the Supabase SQL editor BEFORE deploying the Phase 1 code, or the
+  app will error on the missing tables.
 
 ## Phase 0 — DONE ✔ (working on Lovable preview, 2026-07-14)
 
@@ -107,7 +114,32 @@ Also fixed on the way: infinite re-render crash on /orders (unstable
 `useStore` selector using `.filter` — pattern to avoid; select stable array,
 derive with useMemo).
 
+## Phase 1 — Money visibility (code written 2026-07-14, not yet deployed)
+
+- `supabase/migrations/0004_phase1_accounts.sql` — schema (see above).
+- `src/lib/treasury.ts` — PURE maths: `buildLedger()` merges payments,
+  supplier payments, expenses, paid salaries, transfers (+fees) and partner
+  capital into one ledger; `accountBalances()`, `totalPosition()`, `flow()`,
+  `unassigned()`. Reuse these in Phase 2 reports — don't recompute money
+  anywhere else.
+- `src/components/AccountSelect.tsx` — shared "which pot?" picker.
+- `src/routes/treasury.tsx` — new screen: total position + month in/out/net,
+  per-account balance cards (add/edit accounts), unified ledger with account
+  filter, transfer dialog, partner capital-in / drawings dialog, and a
+  bulk "assign unassigned movements to account X" fixer.
+- Every money form now asks for the account: order payment (received into),
+  purchase payment + expense + salary (paid from). Salary is only a cash
+  movement once `paid_at` is set — unpaid rows show a "not paid yet" button.
+- Dashboard gained a "total cash position" card; nav gained Treasury.
+- Rule enforced in UI: if any account exists, a money movement cannot be saved
+  without one.
+
 ## Immediate TODOs (next session start here)
+
+0. **Phase 1 rollout**: run `0004_phase1_accounts.sql` in the Supabase SQL
+   editor → commit + push the code → check Lovable preview → set the real
+   opening balances on the 3 seeded accounts → assign any pre-Phase-1
+   movements to an account from the treasury warning card.
 
 1. Verify preview test passed fully; then **Publish** to production
    (user clicks Publish, or `Lovable:deploy_project`).
@@ -124,12 +156,8 @@ derive with useMemo).
 
 ## Roadmap (agreed phases)
 
-- **Phase 1 — Money visibility (THE core pain)**: `accounts` table
-  (Cash–Amir, Vodafone–Amir, bank accounts added as discovered incl.
-  "unknown #1"); every payment/supplier payment/expense/salary tagged to an
-  account; transfers between accounts; opening balances; partner capital
-  in/drawings out; treasury dashboard (balance per account, total position,
-  in/out per week/month). Rule: no money moves without same-day logging.
+- **Phase 1 — Money visibility (THE core pain)**: DONE in code, see section
+  above. Pending: run migration 0004, deploy, enter real opening balances.
 - **Phase 2 — Honest numbers**: revenue counts orders from `approved` onward
   (quotations shown as pipeline); COGS/material cost in profit; equity
   snapshot = cash + inventory value + receivables − payables ± capital.

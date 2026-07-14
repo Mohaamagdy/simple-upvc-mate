@@ -5,6 +5,7 @@ import { useStore } from "@/lib/store";
 import { addPurchase, addSupplierPayment, deletePurchase } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +42,7 @@ function Purchases() {
   const purchases = useStore((s) => s.purchases);
   const suppliers = useStore((s) => s.suppliers);
   const inventory = useStore((s) => s.inventory);
+  const accounts = useStore((s) => s.accounts);
   const [open, setOpen] = useState(false);
 
   const emptyForm = {
@@ -48,6 +50,7 @@ function Purchases() {
     date: todayISO(),
     paid: 0,
     notes: "",
+    accountId: null as string | null,
   };
   const [form, setForm] = useState(emptyForm);
   const [rows, setRows] = useState<Row[]>([
@@ -67,6 +70,11 @@ function Purchases() {
       toast.error("Missing data");
       return;
     }
+    // If we are paying now, the money has to come out of a real account.
+    if (form.paid > 0 && !form.accountId && accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
     try {
       const purchaseId = await addPurchase({
         supplierId: form.supplierId,
@@ -81,6 +89,7 @@ function Purchases() {
           amount: form.paid,
           date: form.date,
           note: "",
+          accountId: form.accountId,
         });
       }
       setOpen(false);
@@ -265,7 +274,7 @@ function Purchases() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <Label>{t("total")}</Label>
                 <Input value={fmtMoney(total)} disabled />
@@ -280,6 +289,11 @@ function Purchases() {
                   }
                 />
               </div>
+              <AccountSelect
+                label={t("paidFrom")}
+                value={form.accountId}
+                onChange={(accountId) => setForm({ ...form, accountId })}
+              />
             </div>
             <div>
               <Label>{t("notes")}</Label>

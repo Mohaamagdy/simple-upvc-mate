@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Banknote, Plus, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { addPayrollEntry, deletePayrollEntry } from "@/lib/db";
+import {
+  addPayrollEntry,
+  deletePayrollEntry,
+  updatePayrollEntry,
+} from "@/lib/db";
 import { useT } from "@/lib/i18n";
-import { fmtMoney, monthISO } from "@/lib/format";
+import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
+import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,14 +38,27 @@ function Payroll() {
   const t = useT();
   const employees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
+  const accounts = useStore((s) => s.accounts);
   const [month, setMonth] = useState(monthISO());
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const [payAccount, setPayAccount] = useState<string | null>(null);
+  const [form, setForm] = useState<{
+    employeeId: string;
+    salary: number;
+    bonus: number;
+    deduction: number;
+    accountId: string | null;
+  }>({
     employeeId: employees[0]?.id ?? "",
     salary: employees[0]?.baseSalary ?? 0,
     bonus: 0,
     deduction: 0,
+    accountId: null,
   });
+
+  const accountName = (id?: string | null) =>
+    id ? (accounts.find((a) => a.id === id)?.name ?? "—") : "—";
 
   const rows = useMemo(
     () => payroll.filter((p) => p.month === month),
@@ -53,14 +71,33 @@ function Payroll() {
   const submit = async () => {
     if (!form.employeeId) return;
     try {
+      // An account means the salary was actually handed over today; without one
+      // the entry is recorded but still owed to the employee.
       await addPayrollEntry({
         employeeId: form.employeeId,
         month,
         salary: form.salary,
         bonus: form.bonus,
         deduction: form.deduction,
+        accountId: form.accountId,
+        paidAt: form.accountId ? new Date().toISOString() : undefined,
       });
       setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const markPaid = async () => {
+    if (!payingId || !payAccount) return;
+    try {
+      await updatePayrollEntry(payingId, {
+        accountId: payAccount,
+        paidAt: new Date().toISOString(),
+      });
+      setPayingId(null);
+      setPayAccount(null);
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -95,6 +132,7 @@ function Payroll() {
                   salary: first.baseSalary,
                   bonus: 0,
                   deduction: 0,
+                  accountId: null,
                 });
               setOpen(true);
             }}
@@ -136,6 +174,7 @@ function Payroll() {
                 <th className="text-start p-3">{t("bonus")}</th>
                 <th className="text-start p-3">{t("deduction")}</th>
                 <th className="text-start p-3">{t("netSalary")}</th>
+                <th className="text-start p-3">{t("paidFrom")}</th>
                 <th className="text-start p-3"></th>
               </tr>
             </thead>
@@ -150,6 +189,25 @@ function Payroll() {
                   </td>
                   <td className="p-3 font-semibold">
                     {fmtMoney(r.salary + r.bonus - r.deduction)}
+                  </td>
+                  <td className="p-3 text-muted-foreground">
+                    {r.paidAt ? (
+                      <>
+                        {accountName(r.accountId)}
+                        <span className="block text-xs">{fmtDate(r.paidAt)}</span>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setPayingId(r.id);
+                          setPayAccount(null);
+                        }}
+                      >
+                        <Banknote className="h-4 w-4 me-1" /> {t("notPaidYet")}
+                      </Button>
+                    )}
                   </td>
                   <td className="p-3">
                     <Button variant="ghost" size="icon" onClick={() => remove(r.id)}>
@@ -234,6 +292,13 @@ function Payroll() {
                 />
               </div>
             </div>
+            <AccountSelect
+              label={t("paidFrom")}
+              value={form.accountId}
+              onChange={(accountId) => setForm({ ...form, accountId })}
+              allowNone
+              noneLabel={t("notPaidYet")}
+            />
             <div className="card-surface p-3">
               <div className="text-xs text-muted-foreground">
                 {t("netSalary")}
@@ -248,6 +313,33 @@ function Payroll() {
               {t("cancel")}
             </Button>
             <Button onClick={submit}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pay a salary that was recorded but not handed over yet */}
+      <Dialog open={payingId !== null} onOpenChange={(v) => !v && setPayingId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("salary")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <AccountSelect
+              label={t("paidFrom")}
+              value={payAccount}
+              onChange={setPayAccount}
+            />
+            <p className="text-xs text-muted-foreground">
+              {todayISO()}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPayingId(null)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={markPaid} disabled={!payAccount}>
+              {t("save")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

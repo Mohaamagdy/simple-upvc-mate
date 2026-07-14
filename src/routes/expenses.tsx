@@ -5,6 +5,7 @@ import { useStore } from "@/lib/store";
 import { addExpense, deleteExpense } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,13 +34,24 @@ function Expenses() {
   const t = useT();
   const expenses = useStore((s) => s.expenses);
   const cats = useStore((s) => s.expenseCategories);
+  const accounts = useStore((s) => s.accounts);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    date: string;
+    category: string;
+    amount: number;
+    description: string;
+    accountId: string | null;
+  }>({
     date: todayISO(),
     category: cats[0] ?? "",
     amount: 0,
     description: "",
+    accountId: null,
   });
+
+  const accountName = (id?: string | null) =>
+    id ? (accounts.find((a) => a.id === id)?.name ?? "—") : t("noAccount");
 
   const total = useMemo(
     () => expenses.reduce((a, e) => a + e.amount, 0),
@@ -48,10 +60,20 @@ function Expenses() {
 
   const submit = async () => {
     if (!form.amount || !form.category) return;
+    if (!form.accountId && accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
     try {
       await addExpense(form);
       setOpen(false);
-      setForm({ date: todayISO(), category: cats[0] ?? "", amount: 0, description: "" });
+      setForm({
+        date: todayISO(),
+        category: cats[0] ?? "",
+        amount: 0,
+        description: "",
+        accountId: form.accountId,
+      });
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -95,6 +117,7 @@ function Expenses() {
                 <th className="text-start p-3">{t("date")}</th>
                 <th className="text-start p-3">{t("category")}</th>
                 <th className="text-start p-3">{t("description")}</th>
+                <th className="text-start p-3">{t("paidFrom")}</th>
                 <th className="text-start p-3">{t("amount")}</th>
                 <th className="text-start p-3"></th>
               </tr>
@@ -107,6 +130,9 @@ function Expenses() {
                     <td className="p-3 text-muted-foreground">{fmtDate(e.date)}</td>
                     <td className="p-3">{e.category}</td>
                     <td className="p-3">{e.description}</td>
+                    <td className="p-3 text-muted-foreground">
+                      {accountName(e.accountId)}
+                    </td>
                     <td className="p-3 font-medium">{fmtMoney(e.amount)}</td>
                     <td className="p-3">
                       <Button variant="ghost" size="icon" onClick={() => remove(e.id)}>
@@ -162,6 +188,11 @@ function Expenses() {
                 }
               />
             </div>
+            <AccountSelect
+              label={t("paidFrom")}
+              value={form.accountId}
+              onChange={(accountId) => setForm({ ...form, accountId })}
+            />
             <div>
               <Label>{t("description")}</Label>
               <Input

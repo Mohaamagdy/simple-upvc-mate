@@ -12,6 +12,7 @@ import {
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { AccountSelect } from "@/components/AccountSelect";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -374,8 +375,10 @@ function DocumentUploader({
 }
 
 function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const t = useT();
   const order = useStore((state) => state.orders.find((item) => item.id === id) ?? null);
   const customer = useStore((state) => state.customers.find((item) => item.id === order?.customerId));
+  const accounts = useStore((state) => state.accounts);
   const allPayments = useStore((state) => state.payments);
   const orderPayments = useMemo(
     () => allPayments.filter((p) => p.orderId === id),
@@ -385,6 +388,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
   const [payNote, setPayNote] = useState("");
+  const [payAccount, setPayAccount] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   if (!order) return null;
@@ -397,8 +401,19 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       toast.error("Enter an amount greater than zero.");
       return;
     }
+    // Money must land somewhere: cash, wallet or bank.
+    if (!payAccount && accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
     try {
-      await savePayment({ orderId: order.id, amount: payAmount, date: payDate, note: payNote });
+      await savePayment({
+        orderId: order.id,
+        amount: payAmount,
+        date: payDate,
+        note: payNote,
+        accountId: payAccount,
+      });
       setPayAmount(0);
       setPayNote("");
       setPayDate(todayISO());
@@ -484,7 +499,14 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                 <Label>Date</Label>
                 <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-1">
+                <AccountSelect
+                  label={t("receivedIn")}
+                  value={payAccount}
+                  onChange={setPayAccount}
+                />
+              </div>
+              <div className="sm:col-span-1">
                 <Label>Note</Label>
                 <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Cash, transfer, etc." />
               </div>
@@ -502,7 +524,14 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                 <li key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
                   <div className="min-w-0">
                     <div className="font-medium">{fmtMoney(p.amount)}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">{fmtDate(p.date)}{p.note ? ` · ${p.note}` : ""}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {fmtDate(p.date)}
+                      {" · "}
+                      {p.accountId
+                        ? (accounts.find((a) => a.id === p.accountId)?.name ?? "—")
+                        : t("noAccount")}
+                      {p.note ? ` · ${p.note}` : ""}
+                    </div>
                   </div>
                   <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label="Remove payment"><Trash2 className="h-4 w-4 text-destructive" /></Button>
                 </li>

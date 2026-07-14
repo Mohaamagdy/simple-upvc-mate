@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, startOfMonth } from "@/lib/format";
+import { totalPosition } from "@/lib/treasury";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -45,6 +46,8 @@ function Dashboard() {
     (a, i) => a + i.quantity * i.purchasePrice,
     0,
   );
+  // Phase 1: how much money the workshop is actually holding right now.
+  const cashPosition = totalPosition(s);
   const ordersInProduction = s.orders.filter(
     (o) => o.status === "in_production",
   ).length;
@@ -68,6 +71,12 @@ function Dashboard() {
       <PageHeader title={t("dashboard")} />
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+        <StatCard
+          label={t("totalPosition")}
+          value={fmtMoney(cashPosition)}
+          hint={t("treasury")}
+          tone="primary"
+        />
         <StatCard
           label={t("totalSales")}
           value={fmtMoney(totalSales)}
