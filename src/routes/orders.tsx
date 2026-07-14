@@ -5,13 +5,16 @@ import { useStore, getState } from "@/lib/store";
 import {
   addOrder,
   addOrderAttachment,
+  addOrderMaterial,
   deleteOrderAttachment,
+  deleteOrderMaterial,
   addPayment as savePayment,
   deletePayment,
   getAttachmentUrl,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { orderCost } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -164,6 +167,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const [itemCount, setItemCount] = useState(0);
   const [totalArea, setTotalArea] = useState(0);
   const [totalAmount, setTotalAmount] = useState(0);
+  const [materialBudget, setMaterialBudget] = useState(0);
   const [notes, setNotes] = useState("");
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
@@ -175,6 +179,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
     setItemCount(0);
     setTotalArea(0);
     setTotalAmount(0);
+    setMaterialBudget(0);
     setNotes("");
     setAttachments([]);
     setKind("quotation");
@@ -227,6 +232,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
         itemCount,
         totalArea,
         total: totalAmount,
+        materialBudget,
         status: "quotation",
         notes,
       });
@@ -286,6 +292,20 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
                 <Label>Total amount</Label>
                 <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(event) => setTotalAmount(Number(event.target.value))} />
               </div>
+            </div>
+            <div className="mt-3">
+              <Label>Expected material cost</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={materialBudget}
+                onChange={(event) => setMaterialBudget(Number(event.target.value))}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                From the quotation breakdown. Used to forecast cash — leave it at 0
+                and this job is excluded from the material side of the forecast.
+              </p>
             </div>
           </div>
 
@@ -376,22 +396,31 @@ function DocumentUploader({
 
 function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const t = useT();
-  const order = useStore((state) => state.orders.find((item) => item.id === id) ?? null);
-  const customer = useStore((state) => state.customers.find((item) => item.id === order?.customerId));
-  const accounts = useStore((state) => state.accounts);
-  const allPayments = useStore((state) => state.payments);
+  const s = useStore((state) => state);
+  const order = s.orders.find((item) => item.id === id) ?? null;
+  const customer = s.customers.find((item) => item.id === order?.customerId);
+  const accounts = s.accounts;
+  const allPayments = s.payments;
+  const inventory = s.inventory;
   const orderPayments = useMemo(
     () => allPayments.filter((p) => p.orderId === id),
     [allPayments, id],
+  );
+  const cost = useMemo(
+    () => (id ? orderCost(s, id) : null),
+    [s, id],
   );
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
   const [payNote, setPayNote] = useState("");
   const [payAccount, setPayAccount] = useState<string | null>(null);
+  const [matItem, setMatItem] = useState("");
+  const [matQty, setMatQty] = useState(0);
+  const [matNote, setMatNote] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  if (!order) return null;
+  if (!order || !cost) return null;
   const attachments = order.attachments ?? [];
   const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0);
   const remaining = order.total - paidTotal;
@@ -426,6 +455,41 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const removePayment = async (paymentId: string) => {
     try {
       await deletePayment(paymentId);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const issueMaterial = async () => {
+    const item = inventory.find((i) => i.id === matItem);
+    if (!item || matQty <= 0) {
+      toast.error("Choose a material and a quantity greater than zero.");
+      return;
+    }
+    if (matQty > item.quantity) {
+      toast.error(`Only ${item.quantity} left in stock.`);
+      return;
+    }
+    try {
+      await addOrderMaterial({
+        orderId: order.id,
+        itemId: matItem,
+        quantity: matQty,
+        date: todayISO(),
+        note: matNote,
+      });
+      setMatQty(0);
+      setMatNote("");
+      toast.success("Material issued to this job.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const removeMaterial = async (materialId: string) => {
+    if (!confirm(t("areYouSure"))) return;
+    try {
+      await deleteOrderMaterial(materialId);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -540,6 +604,124 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           )}
         </div>
 
+
+        <div className="mt-4">
+          <h2 className="mb-2 font-semibold">Materials used on this job</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
+            <div className="card-surface p-3">
+              <div className="text-xs text-muted-foreground">Material cost</div>
+              <div className="mt-1 text-lg font-bold">{fmtMoney(cost.spent)}</div>
+            </div>
+            <div className="card-surface p-3">
+              <div className="text-xs text-muted-foreground">Expected</div>
+              <div className="mt-1 text-lg font-bold">
+                {cost.budget > 0 ? fmtMoney(cost.budget) : "—"}
+              </div>
+            </div>
+            <div className="card-surface p-3">
+              <div className="text-xs text-muted-foreground">Gross profit</div>
+              <div
+                className={`mt-1 text-lg font-bold ${
+                  cost.grossProfit >= 0 ? "text-success" : "text-destructive"
+                }`}
+              >
+                {fmtMoney(cost.grossProfit)}
+              </div>
+            </div>
+            <div className="card-surface p-3">
+              <div className="text-xs text-muted-foreground">Margin</div>
+              <div className="mt-1 text-lg font-bold">
+                {(cost.grossMargin * 100).toFixed(0)}%
+              </div>
+            </div>
+          </div>
+
+          {cost.overBudget && (
+            <div className="card-surface border-warning/40 p-3 mb-3 text-sm">
+              This job has consumed more material than the quotation expected
+              ({fmtMoney(cost.spent)} vs {fmtMoney(cost.budget)}).
+            </div>
+          )}
+
+          {inventory.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              Add items to the warehouse before issuing material.
+            </div>
+          ) : (
+            <div className="rounded-lg border p-3 mb-3">
+              <div className="grid gap-2 sm:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <Label>Material</Label>
+                  <Select value={matItem} onValueChange={setMatItem}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Choose material" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {inventory.map((i) => (
+                        <SelectItem key={i.id} value={i.id}>
+                          {i.name} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Quantity</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={matQty}
+                    onChange={(e) => setMatQty(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <Label>Note</Label>
+                  <Input value={matNote} onChange={(e) => setMatNote(e.target.value)} />
+                </div>
+              </div>
+              <div className="mt-3 flex justify-end">
+                <Button size="sm" onClick={issueMaterial}>
+                  <Plus className="h-4 w-4 me-1" /> Issue to job
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {cost.materials.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              No material issued to this job yet.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {cost.materials.map((m) => {
+                const item = inventory.find((i) => i.id === m.itemId);
+                return (
+                  <li key={m.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+                    <div className="min-w-0">
+                      <div className="font-medium">
+                        {item?.name ?? "—"} · {m.quantity}
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        {fmtDate(m.date)} · {fmtMoney(m.unitCost)} each ·{" "}
+                        {fmtMoney(m.quantity * m.unitCost)}
+                        {m.note ? ` · ${m.note}` : ""}
+                      </div>
+                    </div>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => void removeMaterial(m.id)}
+                      aria-label="Return material to stock"
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
 
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">Attached documents</h2>

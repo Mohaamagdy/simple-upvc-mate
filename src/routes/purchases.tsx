@@ -1,8 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { addPurchase, addSupplierPayment, deletePurchase } from "@/lib/db";
+import {
+  addPurchase,
+  addPurchaseAttachment,
+  addSupplierPayment,
+  deletePurchase,
+  deletePurchaseAttachment,
+  deleteSupplierPayment,
+  getAttachmentUrl,
+} from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -26,12 +34,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import type { PurchaseAttachment } from "@/lib/types";
 
 export const Route = createFileRoute("/purchases")({
   component: Purchases,
 });
 
-interface Row {
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
+
+const isSupported = (file: File) => {
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  return ext !== undefined && ACCEPTED_EXTENSIONS.includes(ext);
+};
+
+const fileSize = (size: number) =>
+  `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
+
+/** Optional warehouse line: only for materials we actually track in stock. */
+interface StockRow {
   itemId: string;
   quantity: number;
   price: number;
@@ -41,65 +62,11 @@ function Purchases() {
   const t = useT();
   const purchases = useStore((s) => s.purchases);
   const suppliers = useStore((s) => s.suppliers);
-  const inventory = useStore((s) => s.inventory);
-  const accounts = useStore((s) => s.accounts);
   const [open, setOpen] = useState(false);
-
-  const emptyForm = {
-    supplierId: suppliers[0]?.id ?? "",
-    date: todayISO(),
-    paid: 0,
-    notes: "",
-    accountId: null as string | null,
-  };
-  const [form, setForm] = useState(emptyForm);
-  const [rows, setRows] = useState<Row[]>([
-    { itemId: inventory[0]?.id ?? "", quantity: 1, price: 0 },
-  ]);
-
-  const total = useMemo(
-    () => rows.reduce((a, r) => a + r.quantity * r.price, 0),
-    [rows],
-  );
+  const [viewId, setViewId] = useState<string | null>(null);
 
   const supplierName = (id: string) =>
-    suppliers.find((s) => s.id === id)?.name ?? "-";
-
-  const submit = async () => {
-    if (!form.supplierId || rows.length === 0 || inventory.length === 0) {
-      toast.error("Missing data");
-      return;
-    }
-    // If we are paying now, the money has to come out of a real account.
-    if (form.paid > 0 && !form.accountId && accounts.length > 0) {
-      toast.error(t("chooseAccount"));
-      return;
-    }
-    try {
-      const purchaseId = await addPurchase({
-        supplierId: form.supplierId,
-        date: form.date,
-        total,
-        notes: form.notes,
-        items: rows,
-      });
-      if (form.paid > 0) {
-        await addSupplierPayment({
-          purchaseId,
-          amount: form.paid,
-          date: form.date,
-          note: "",
-          accountId: form.accountId,
-        });
-      }
-      setOpen(false);
-      setForm(emptyForm);
-      setRows([{ itemId: inventory[0]?.id ?? "", quantity: 1, price: 0 }]);
-      toast.success(t("save"));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
-  };
+    suppliers.find((s) => s.id === id)?.name ?? "—";
 
   const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
@@ -110,26 +77,33 @@ function Purchases() {
     }
   };
 
+  const sorted = useMemo(
+    () => [...purchases].sort((a, b) => (a.date < b.date ? 1 : -1)),
+    [purchases],
+  );
+
   return (
     <div>
       <PageHeader
         title={t("purchases")}
         action={
-          <Button
-            onClick={() => setOpen(true)}
-            disabled={suppliers.length === 0 || inventory.length === 0}
-          >
+          <Button onClick={() => setOpen(true)} disabled={suppliers.length === 0}>
             <Plus className="h-4 w-4 me-1" /> {t("addPurchase")}
           </Button>
         }
       />
-      {suppliers.length === 0 || inventory.length === 0 ? (
-        <div className="card-surface p-4 text-sm text-muted-foreground">
-          {t("addSupplier")} / {t("addInventoryItem")}
-        </div>
-      ) : null}
 
-      {purchases.length === 0 ? (
+      <p className="mb-4 text-sm text-muted-foreground">
+        {t("purchaseHint")}
+      </p>
+
+      {suppliers.length === 0 && (
+        <div className="card-surface p-4 text-sm text-muted-foreground">
+          {t("addSupplier")}
+        </div>
+      )}
+
+      {sorted.length === 0 ? (
         <div className="card-surface mt-3">
           <EmptyState>{t("empty")}</EmptyState>
         </div>
@@ -143,71 +117,269 @@ function Purchases() {
                 <th className="text-start p-3">{t("total")}</th>
                 <th className="text-start p-3">{t("paid")}</th>
                 <th className="text-start p-3">{t("remaining")}</th>
+                <th className="text-start p-3">{t("breakdown")}</th>
                 <th className="text-start p-3"></th>
               </tr>
             </thead>
             <tbody>
-              {[...purchases]
-                .sort((a, b) => (a.date < b.date ? 1 : -1))
-                .map((p) => (
-                  <tr key={p.id} className="border-t border-border">
-                    <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
-                    <td className="p-3">{supplierName(p.supplierId)}</td>
-                    <td className="p-3 font-medium">{fmtMoney(p.total)}</td>
-                    <td className="p-3 text-success">{fmtMoney(p.paid)}</td>
-                    <td className="p-3 text-destructive">
-                      {fmtMoney(p.total - p.paid)}
-                    </td>
-                    <td className="p-3">
+              {sorted.map((p) => (
+                <tr key={p.id} className="border-t border-border">
+                  <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
+                  <td className="p-3">{supplierName(p.supplierId)}</td>
+                  <td className="p-3 font-medium">{fmtMoney(p.total)}</td>
+                  <td className="p-3 text-success">{fmtMoney(p.paid)}</td>
+                  <td className="p-3 text-destructive">
+                    {fmtMoney(p.total - p.paid)}
+                  </td>
+                  <td className="p-3">
+                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                      <FileText className="h-3.5 w-3.5" />{" "}
+                      {(p.attachments ?? []).length}
+                    </span>
+                  </td>
+                  <td className="p-3">
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="outline" onClick={() => setViewId(p.id)}>
+                        <Eye className="h-4 w-4 me-1" /> {t("view")}
+                      </Button>
                       <Button variant="ghost" size="icon" onClick={() => remove(p.id)}>
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
-                    </td>
-                  </tr>
-                ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t("addPurchase")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+      <NewPurchaseDialog open={open} setOpen={setOpen} />
+      <PurchaseDetail id={viewId} onClose={() => setViewId(null)} />
+    </div>
+  );
+}
+
+function NewPurchaseDialog({
+  open,
+  setOpen,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const suppliers = useStore((s) => s.suppliers);
+  const inventory = useStore((s) => s.inventory);
+  const accounts = useStore((s) => s.accounts);
+
+  const [supplierId, setSupplierId] = useState("");
+  const [date, setDate] = useState(todayISO());
+  const [total, setTotal] = useState(0);
+  const [paid, setPaid] = useState(0);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [notes, setNotes] = useState("");
+  const [rows, setRows] = useState<StockRow[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const linesTotal = useMemo(
+    () => rows.reduce((a, r) => a + r.quantity * r.price, 0),
+    [rows],
+  );
+
+  const reset = () => {
+    setSupplierId(suppliers[0]?.id ?? "");
+    setDate(todayISO());
+    setTotal(0);
+    setPaid(0);
+    setNotes("");
+    setRows([]);
+    setFiles([]);
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) reset();
+  };
+
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    const selected = Array.from(list);
+    if (selected.some((f) => !isSupported(f))) {
+      toast.error("Only PDF, XLS, and XLSX documents can be attached.");
+      return;
+    }
+    if (selected.some((f) => f.size > MAX_FILE_SIZE)) {
+      toast.error("Each document must be 10 MB or smaller.");
+      return;
+    }
+    setFiles((cur) => [...cur, ...selected]);
+    if (inputRef.current) inputRef.current.value = "";
+  };
+
+  const submit = async () => {
+    if (!supplierId || total <= 0) {
+      toast.error(t("chooseSupplierAndTotal"));
+      return;
+    }
+    if (paid > 0 && !accountId && accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
+    try {
+      const purchaseId = await addPurchase({
+        supplierId,
+        date,
+        total,
+        notes,
+        items: rows.filter((r) => r.itemId && r.quantity > 0),
+      });
+      if (paid > 0) {
+        await addSupplierPayment({
+          purchaseId,
+          amount: paid,
+          date,
+          note: "",
+          accountId,
+        });
+      }
+      for (const f of files) {
+        await addPurchaseAttachment(purchaseId, f);
+      }
+      setOpen(false);
+      reset();
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("addPurchase")}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>{t("supplier")}</Label>
+              <Select value={supplierId} onValueChange={setSupplierId}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("supplier")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {suppliers.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("date")}</Label>
+              <Input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <Label>{t("totalAmount")}</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={total}
+                onChange={(e) => setTotal(Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <Label>{t("paid")}</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={paid}
+                onChange={(e) => setPaid(Number(e.target.value))}
+              />
+            </div>
+            <AccountSelect
+              label={t("paidFrom")}
+              value={accountId}
+              onChange={setAccountId}
+            />
+          </div>
+
+          {/* The detailed breakdown stays in the supplier's own file. */}
+          <div className="rounded-lg border border-dashed border-border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <Label>{t("supplier")}</Label>
-                <Select
-                  value={form.supplierId}
-                  onValueChange={(v) => setForm({ ...form, supplierId: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {suppliers.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label>{t("breakdown")}</Label>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("breakdownHint")}
+                </p>
               </div>
               <div>
-                <Label>{t("date")}</Label>
-                <Input
-                  type="date"
-                  value={form.date}
-                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                <input
+                  ref={inputRef}
+                  className="hidden"
+                  type="file"
+                  accept=".pdf,.xls,.xlsx"
+                  multiple
+                  onChange={(e) => addFiles(e.target.files)}
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => inputRef.current?.click()}
+                >
+                  <Upload className="me-1 h-4 w-4" /> {t("attach")}
+                </Button>
               </div>
             </div>
+            {files.length > 0 && (
+              <ul className="mt-3 space-y-2">
+                {files.map((f, i) => (
+                  <li
+                    key={`${f.name}-${i}`}
+                    className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 truncate">
+                      <FileText className="me-2 inline h-4 w-4" />
+                      {f.name}{" "}
+                      <span className="text-muted-foreground">
+                        · {fileSize(f.size)}
+                      </span>
+                    </span>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => setFiles(files.filter((_, x) => x !== i))}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-            <div>
+          {/* Optional: only the materials the warehouse actually tracks. */}
+          {inventory.length > 0 && (
+            <div className="rounded-lg border p-3">
               <div className="flex items-center justify-between mb-2">
-                <Label>{t("items")}</Label>
+                <div>
+                  <Label>{t("stockLines")}</Label>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("stockLinesHint")}
+                  </p>
+                </div>
                 <Button
                   size="sm"
                   variant="outline"
@@ -272,45 +444,282 @@ function Purchases() {
                   </div>
                 ))}
               </div>
+              {rows.length > 0 && Math.abs(linesTotal - total) > 0.009 && (
+                <p className="mt-2 text-xs text-warning">
+                  {t("linesDifferFromTotal")}: {fmtMoney(linesTotal)} /{" "}
+                  {fmtMoney(total)}
+                </p>
+              )}
             </div>
+          )}
 
-            <div className="grid grid-cols-3 gap-3">
+          <div>
+            <Label>{t("notes")}</Label>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={submit}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PurchaseDetail({
+  id,
+  onClose,
+}: {
+  id: string | null;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const purchases = useStore((s) => s.purchases);
+  const suppliers = useStore((s) => s.suppliers);
+  const accounts = useStore((s) => s.accounts);
+  const allPayments = useStore((s) => s.supplierPayments);
+  const purchase = purchases.find((p) => p.id === id) ?? null;
+
+  const payments = useMemo(
+    () => allPayments.filter((p) => p.purchaseId === id),
+    [allPayments, id],
+  );
+
+  const [amount, setAmount] = useState(0);
+  const [date, setDate] = useState(todayISO());
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  if (!purchase) return null;
+
+  const attachments = purchase.attachments ?? [];
+  const remaining = purchase.total - purchase.paid;
+
+  const pay = async () => {
+    if (amount <= 0) {
+      toast.error(t("amount"));
+      return;
+    }
+    if (!accountId && accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
+    try {
+      await addSupplierPayment({
+        purchaseId: purchase.id,
+        amount,
+        date,
+        note: "",
+        accountId,
+      });
+      setAmount(0);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const addFiles = async (list: FileList | null) => {
+    if (!list) return;
+    const selected = Array.from(list);
+    if (selected.some((f) => !isSupported(f) || f.size > MAX_FILE_SIZE)) {
+      toast.error("Use PDF, XLS, or XLSX files up to 10 MB each.");
+      return;
+    }
+    try {
+      for (const f of selected) await addPurchaseAttachment(purchase.id, f);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const openFile = async (att: PurchaseAttachment, download = false) => {
+    try {
+      const url = await getAttachmentUrl(att, download);
+      window.open(url, "_blank", "noopener");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {suppliers.find((s) => s.id === purchase.supplierId)?.name ?? "—"} ·{" "}
+            {fmtDate(purchase.date)}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="grid grid-cols-3 gap-3 text-sm">
+          <div className="card-surface p-3">
+            <div className="text-xs text-muted-foreground">{t("total")}</div>
+            <div className="mt-1 text-lg font-bold">{fmtMoney(purchase.total)}</div>
+          </div>
+          <div className="card-surface p-3">
+            <div className="text-xs text-muted-foreground">{t("paid")}</div>
+            <div className="mt-1 text-lg font-bold text-success">
+              {fmtMoney(purchase.paid)}
+            </div>
+          </div>
+          <div className="card-surface p-3">
+            <div className="text-xs text-muted-foreground">{t("remaining")}</div>
+            <div
+              className={`mt-1 text-lg font-bold ${
+                remaining > 0 ? "text-destructive" : "text-success"
+              }`}
+            >
+              {fmtMoney(remaining)}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <h2 className="mb-2 font-semibold">{t("payments")}</h2>
+          <div className="rounded-lg border p-3 mb-3">
+            <div className="grid gap-2 sm:grid-cols-3">
               <div>
-                <Label>{t("total")}</Label>
-                <Input value={fmtMoney(total)} disabled />
-              </div>
-              <div>
-                <Label>{t("paid")}</Label>
+                <Label>{t("amount")}</Label>
                 <Input
                   type="number"
-                  value={form.paid}
-                  onChange={(e) =>
-                    setForm({ ...form, paid: Number(e.target.value) })
-                  }
+                  min="0"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <Label>{t("date")}</Label>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
                 />
               </div>
               <AccountSelect
                 label={t("paidFrom")}
-                value={form.accountId}
-                onChange={(accountId) => setForm({ ...form, accountId })}
+                value={accountId}
+                onChange={setAccountId}
               />
             </div>
-            <div>
-              <Label>{t("notes")}</Label>
-              <Textarea
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              />
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" onClick={pay}>
+                <Plus className="h-4 w-4 me-1" /> {t("addPayment")}
+              </Button>
             </div>
           </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              {t("cancel")}
-            </Button>
-            <Button onClick={submit}>{t("save")}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+
+          {payments.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              {t("empty")}
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {payments.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium">{fmtMoney(p.amount)}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {fmtDate(p.date)} ·{" "}
+                      {p.accountId
+                        ? (accounts.find((a) => a.id === p.accountId)?.name ?? "—")
+                        : t("noAccount")}
+                    </div>
+                  </div>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => void deleteSupplierPayment(p.id)}
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mt-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-semibold">{t("breakdown")}</h2>
+            <div>
+              <input
+                ref={inputRef}
+                className="hidden"
+                type="file"
+                accept=".pdf,.xls,.xlsx"
+                multiple
+                onChange={(e) => void addFiles(e.target.files)}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => inputRef.current?.click()}
+              >
+                <Upload className="h-4 w-4 me-1" /> {t("attach")}
+              </Button>
+            </div>
+          </div>
+          {attachments.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              {t("empty")}
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {attachments.map((a) => (
+                <li
+                  key={a.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">
+                      <FileText className="me-2 inline h-4 w-4" />
+                      {a.name}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {fileSize(a.size)} · {fmtDate(a.uploadedAt)}
+                    </div>
+                  </div>
+                  <div className="flex gap-1">
+                    <Button size="icon" variant="outline" onClick={() => void openFile(a)}>
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      onClick={() => void openFile(a, true)}
+                    >
+                      <Download className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => void deletePurchaseAttachment(a)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t("close")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

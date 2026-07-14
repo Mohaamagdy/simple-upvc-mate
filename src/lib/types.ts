@@ -55,11 +55,28 @@ export interface Order {
   totalArea?: number;
   total: number;
   paid: number;
+  /** Expected material cost, taken from the quotation breakdown (Phase 2). */
+  materialBudget?: number;
   status: OrderStatus;
   notes: string;
   createdAt: string;
   statusHistory: { status: OrderStatus; at: string }[];
   attachments?: OrderAttachment[];
+}
+
+/**
+ * Materials actually issued to a job. This — not the purchase invoice — is the
+ * real cost of that job, and it is what leaves the warehouse.
+ */
+export interface OrderMaterial {
+  id: string;
+  orderId: string;
+  itemId: string;
+  quantity: number;
+  /** Cost snapshot at the moment of issue; later price changes don't rewrite it. */
+  unitCost: number;
+  date: string;
+  note: string;
 }
 
 export interface Payment {
@@ -123,15 +140,27 @@ export interface PurchaseItem {
   price: number;
 }
 
+/** The detailed breakdown of a purchase lives in an attached Excel/PDF file. */
+export interface PurchaseAttachment {
+  id: string;
+  name: string;
+  storagePath?: string;
+  size: number;
+  type: string;
+  uploadedAt: string;
+}
+
 export interface Purchase {
   id: string;
   supplierId: string;
   date: string;
+  /** Optional — only the materials tracked in the warehouse are itemised. */
   items: PurchaseItem[];
   total: number;
   paid: number;
   notes: string;
   createdAt: string;
+  attachments?: PurchaseAttachment[];
 }
 
 export interface SupplierPayment {
@@ -182,6 +211,7 @@ export interface AppState {
   customers: Customer[];
   suppliers: Supplier[];
   orders: Order[];
+  orderMaterials: OrderMaterial[];
   payments: Payment[];
   accounts: Account[];
   transfers: AccountTransfer[];

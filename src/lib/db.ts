@@ -7,11 +7,13 @@ import type {
   Customer,
   Supplier,
   Order,
+  OrderMaterial,
   OrderStatus,
   OrderAttachment,
   Payment,
   InventoryItem,
   Purchase,
+  PurchaseAttachment,
   SupplierPayment,
   Expense,
   Employee,
@@ -92,6 +94,25 @@ const mapAttachment = (r: any): OrderAttachment => ({
   uploadedAt: r.uploaded_at,
 });
 
+const mapPurchaseAttachment = (r: any): PurchaseAttachment => ({
+  id: r.id,
+  name: r.name,
+  storagePath: r.storage_path,
+  size: r.size,
+  type: r.mime_type,
+  uploadedAt: r.uploaded_at,
+});
+
+const mapOrderMaterial = (r: any): OrderMaterial => ({
+  id: r.id,
+  orderId: r.order_id,
+  itemId: r.item_id,
+  quantity: Number(r.quantity),
+  unitCost: Number(r.unit_cost),
+  date: r.date,
+  note: r.note,
+});
+
 const mapInventory = (r: any): InventoryItem => ({
   id: r.id,
   name: r.name,
@@ -143,7 +164,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps,
+    accs, trfs, caps, mats, pAtts,
   ] = await Promise.all([
     supabase.from("customers").select("*").order("created_at"),
     supabase.from("suppliers").select("*").order("created_at"),
@@ -163,9 +184,11 @@ export async function refreshAll(): Promise<void> {
     supabase.from("accounts").select("*").order("created_at"),
     supabase.from("account_transfers").select("*").order("date"),
     supabase.from("capital_movements").select("*").order("date"),
+    supabase.from("order_materials").select("*").order("date"),
+    supabase.from("purchase_attachments").select("*").order("uploaded_at"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -199,6 +222,7 @@ export async function refreshAll(): Promise<void> {
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
     total: Number(r.total),
     paid: paidByOrder.get(r.id) ?? 0,
+    materialBudget: r.material_budget != null ? Number(r.material_budget) : 0,
     status: r.status as OrderStatus,
     notes: r.notes,
     createdAt: r.created_at,
@@ -222,6 +246,13 @@ export async function refreshAll(): Promise<void> {
     itemsByPurchase.set(pi.purchase_id, list);
   }
 
+  const pAttsByPurchase = new Map<string, PurchaseAttachment[]>();
+  for (const a of pAtts.data ?? []) {
+    const list = pAttsByPurchase.get(a.purchase_id) ?? [];
+    list.push(mapPurchaseAttachment(a));
+    pAttsByPurchase.set(a.purchase_id, list);
+  }
+
   const purchases: Purchase[] = (purch.data ?? []).map((r: any) => ({
     id: r.id,
     supplierId: r.supplier_id,
@@ -231,6 +262,7 @@ export async function refreshAll(): Promise<void> {
     paid: paidByPurchase.get(r.id) ?? 0,
     notes: r.notes,
     createdAt: r.created_at,
+    attachments: pAttsByPurchase.get(r.id) ?? [],
   }));
 
   const catRows = cats.data ?? [];
@@ -256,6 +288,7 @@ export async function refreshAll(): Promise<void> {
     customers: (cust.data ?? []).map(mapCustomer),
     suppliers: (supp.data ?? []).map(mapSupplier),
     orders,
+    orderMaterials: (mats.data ?? []).map(mapOrderMaterial),
     payments,
     accounts: (accs.data ?? []).map(mapAccount),
     transfers: (trfs.data ?? []).map(mapTransfer),
@@ -339,6 +372,7 @@ export interface NewOrder {
   itemCount?: number;
   totalArea?: number;
   total: number;
+  materialBudget?: number;
   status: OrderStatus;
   notes: string;
   items?: { description: string; quantity: number; price: number }[];
@@ -352,6 +386,7 @@ export async function addOrder(o: NewOrder): Promise<string> {
     item_count: o.itemCount ?? null,
     total_area: o.totalArea ?? null,
     total: o.total,
+    material_budget: o.materialBudget ?? 0,
     status: o.status,
     notes: o.notes,
     items: o.items ?? [],
@@ -371,6 +406,7 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
   if (o.itemCount !== undefined) patch.item_count = o.itemCount;
   if (o.totalArea !== undefined) patch.total_area = o.totalArea;
   if (o.total !== undefined) patch.total = o.total;
+  if (o.materialBudget !== undefined) patch.material_budget = o.materialBudget;
   if (o.notes !== undefined) patch.notes = o.notes;
   if (o.items !== undefined) patch.items = o.items;
   const { error } = await supabase.from("orders").update(patch).eq("id", id);
@@ -431,12 +467,12 @@ export async function deleteOrderAttachment(att: OrderAttachment) {
   await refreshAll();
 }
 
-/** Short-lived link for a stored attachment (1 hour). */
+/** Short-lived link for a stored file (1 hour). */
 export async function getAttachmentUrl(
-  att: OrderAttachment,
+  att: { name: string; storagePath?: string; dataUrl?: string },
   download = false,
 ): Promise<string> {
-  if (!att.storagePath) return att.dataUrl;
+  if (!att.storagePath) return att.dataUrl ?? "";
   const { data, error } = await supabase.storage
     .from("attachments")
     .createSignedUrl(
@@ -446,6 +482,93 @@ export async function getAttachmentUrl(
     );
   fail(error);
   return data!.signedUrl;
+}
+
+// ---------- PHASE 2: materials issued to a job (the real COGS) ----------
+
+/**
+ * Issue material from the warehouse to a job. Two things happen at once:
+ * the cost is attached to the job (at today's price, snapshotted forever) and
+ * the stock goes down. That is what makes both profit and inventory honest.
+ */
+export async function addOrderMaterial(m: {
+  orderId: string;
+  itemId: string;
+  quantity: number;
+  unitCost?: number;
+  date: string;
+  note: string;
+}) {
+  const item = getState().inventory.find((i) => i.id === m.itemId);
+  if (!item) throw new Error("Item not found");
+  const unitCost = m.unitCost ?? item.purchasePrice;
+
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("order_materials").insert({
+    order_id: m.orderId,
+    item_id: m.itemId,
+    quantity: m.quantity,
+    unit_cost: unitCost,
+    date: m.date,
+    note: m.note,
+    issued_by: u?.user?.id ?? null,
+  });
+  fail(error);
+
+  const { error: e2 } = await supabase
+    .from("inventory_items")
+    .update({ quantity: item.quantity - m.quantity })
+    .eq("id", m.itemId);
+  fail(e2);
+
+  await refreshAll();
+}
+
+/** Undo an issue: the material goes back on the shelf. */
+export async function deleteOrderMaterial(id: string) {
+  const m = getState().orderMaterials.find((x) => x.id === id);
+  const { error } = await supabase.from("order_materials").delete().eq("id", id);
+  fail(error);
+  if (m) {
+    const item = getState().inventory.find((i) => i.id === m.itemId);
+    if (item) {
+      await supabase
+        .from("inventory_items")
+        .update({ quantity: item.quantity + m.quantity })
+        .eq("id", m.itemId);
+    }
+  }
+  await refreshAll();
+}
+
+// ---------- PHASE 2: purchase attachments (the breakdown file) ----------
+
+export async function addPurchaseAttachment(purchaseId: string, file: File) {
+  const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
+  const path = `purchases/${purchaseId}/${Date.now()}-${safeName}`;
+  const up = await supabase.storage.from("attachments").upload(path, file);
+  fail(up.error);
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("purchase_attachments").insert({
+    purchase_id: purchaseId,
+    name: file.name,
+    storage_path: path,
+    size: file.size,
+    mime_type: file.type,
+    uploaded_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deletePurchaseAttachment(att: PurchaseAttachment) {
+  if (att.storagePath) {
+    await supabase.storage.from("attachments").remove([att.storagePath]);
+  }
+  const { error } = await supabase
+    .from("purchase_attachments").delete().eq("id", att.id);
+  fail(error);
+  await refreshAll();
 }
 
 // ---------- payments (money in) ----------

@@ -1,0 +1,262 @@
+import type { AppState, Order } from "./types";
+import { accountBalances, totalPosition } from "./treasury";
+
+/**
+ * Honest numbers (Phase 2).
+ *
+ * Two rules this file exists to enforce:
+ *
+ *  1. A quotation is NOT revenue. An order only becomes a sale once the
+ *     customer approves it. Quotations are shown separately, as pipeline.
+ *  2. Profit must carry the cost of the materials the job actually consumed
+ *     (`order_materials`), not the cost of everything bought this month.
+ *
+ * Everything is pure. Every screen must quote these functions rather than
+ * re-implement "profit" in its own way.
+ */
+
+/** Statuses that count as a real sale. */
+export const SOLD_STATUSES = [
+  "approved",
+  "in_production",
+  "ready_for_installation",
+  "installing",
+  "completed",
+] as const;
+
+export const isSold = (o: Order) =>
+  (SOLD_STATUSES as readonly string[]).includes(o.status);
+
+/** Still being negotiated: not revenue, not a receivable. */
+export const isPipeline = (o: Order) => o.status === "quotation";
+
+/** Work that is agreed but not finished — where the cash forecast lives. */
+export const isOpen = (o: Order) =>
+  isSold(o) && o.status !== "completed";
+
+export interface Period {
+  start: Date;
+  end: Date;
+}
+
+export const inPeriod = (iso: string, p: Period) => {
+  const d = new Date(iso);
+  return d >= p.start && d <= p.end;
+};
+
+// ---------- profit & loss ----------
+
+export interface ProfitAndLoss {
+  revenue: number;
+  pipeline: number;
+  cogs: number;
+  grossProfit: number;
+  grossMargin: number; // 0–1
+  expenses: number;
+  payroll: number;
+  netProfit: number;
+  /** Money bought in this period — cash-flow context, NOT a cost of sales. */
+  purchases: number;
+  collected: number;
+}
+
+export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
+  const orders = s.orders.filter((o) => inPeriod(o.date, p));
+
+  const revenue = orders.filter(isSold).reduce((a, o) => a + o.total, 0);
+  const pipeline = orders.filter(isPipeline).reduce((a, o) => a + o.total, 0);
+
+  // The real cost of sales: what physically left the warehouse for a job.
+  const cogs = s.orderMaterials
+    .filter((m) => inPeriod(m.date, p))
+    .reduce((a, m) => a + m.quantity * m.unitCost, 0);
+
+  const expenses = s.expenses
+    .filter((e) => inPeriod(e.date, p))
+    .reduce((a, e) => a + e.amount, 0);
+
+  // Salaries are a cost of the month they belong to, paid or not. A payroll
+  // month counts when its first day falls inside the period — so a "today"
+  // report doesn't suddenly carry a whole month of wages.
+  const payroll = s.payroll
+    .filter((r) => {
+      const monthStart = new Date(`${r.month}-01T00:00:00`);
+      return monthStart >= p.start && monthStart <= p.end;
+    })
+    .reduce((a, r) => a + r.salary + r.bonus - r.deduction, 0);
+
+  const purchases = s.purchases
+    .filter((x) => inPeriod(x.date, p))
+    .reduce((a, x) => a + x.total, 0);
+
+  const collected = s.payments
+    .filter((x) => inPeriod(x.date, p))
+    .reduce((a, x) => a + x.amount, 0);
+
+  const grossProfit = revenue - cogs;
+
+  return {
+    revenue,
+    pipeline,
+    cogs,
+    grossProfit,
+    grossMargin: revenue > 0 ? grossProfit / revenue : 0,
+    expenses,
+    payroll,
+    netProfit: grossProfit - expenses - payroll,
+    purchases,
+    collected,
+  };
+}
+
+// ---------- what the business is worth right now ----------
+
+export interface Equity {
+  cash: number;
+  inventoryValue: number;
+  receivables: number; // customers owe us (approved orders onward)
+  assets: number;
+  payables: number; // we owe suppliers
+  unpaidSalaries: number;
+  liabilities: number;
+  equity: number;
+  capitalIn: number;
+  drawings: number;
+}
+
+export function equitySnapshot(s: AppState): Equity {
+  const cash = totalPosition(s, accountBalances(s));
+
+  const inventoryValue = s.inventory.reduce(
+    (a, i) => a + i.quantity * i.purchasePrice,
+    0,
+  );
+
+  // Only real sales are receivable. A quotation nobody signed owes us nothing.
+  const receivables = s.orders
+    .filter(isSold)
+    .reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
+
+  const payables = s.purchases.reduce(
+    (a, p) => a + Math.max(0, p.total - p.paid),
+    0,
+  );
+
+  const unpaidSalaries = s.payroll
+    .filter((r) => !r.paidAt)
+    .reduce((a, r) => a + Math.max(0, r.salary + r.bonus - r.deduction), 0);
+
+  const capitalIn = s.capitalMovements
+    .filter((c) => c.direction === "in")
+    .reduce((a, c) => a + c.amount, 0);
+  const drawings = s.capitalMovements
+    .filter((c) => c.direction === "out")
+    .reduce((a, c) => a + c.amount, 0);
+
+  const assets = cash + inventoryValue + receivables;
+  const liabilities = payables + unpaidSalaries;
+
+  return {
+    cash,
+    inventoryValue,
+    receivables,
+    assets,
+    payables,
+    unpaidSalaries,
+    liabilities,
+    equity: assets - liabilities,
+    capitalIn,
+    drawings,
+  };
+}
+
+// ---------- cash forecast from the order book ----------
+
+export interface ForecastRow {
+  order: Order;
+  /** Cash still to collect on this job. */
+  toCollect: number;
+  /** Material cost already issued to it. */
+  materialSpent: number;
+  /** Material cost still expected: budget − already issued (never negative). */
+  materialToSpend: number;
+  /** What this job should still put in the bank, net of its remaining materials. */
+  netExpected: number;
+  /** No expected material cost was entered, so `materialToSpend` is a guess of 0. */
+  unbudgeted: boolean;
+}
+
+export interface Forecast {
+  rows: ForecastRow[];
+  toCollect: number;
+  materialToSpend: number;
+  netExpected: number;
+  /** Jobs with no expected material cost — the forecast is optimistic by that much. */
+  unbudgetedCount: number;
+  /** For context: what the workshop currently holds. */
+  cashNow: number;
+  projectedCash: number;
+}
+
+/**
+ * "If every open job finishes and pays, and we buy the materials still needed,
+ *  where does the cash land?"
+ *
+ * This is only as good as the data: jobs with no expected material cost are
+ * counted at zero remaining cost and flagged, rather than quietly guessed.
+ */
+export function cashForecast(s: AppState): Forecast {
+  const spentByOrder = new Map<string, number>();
+  for (const m of s.orderMaterials) {
+    spentByOrder.set(
+      m.orderId,
+      (spentByOrder.get(m.orderId) ?? 0) + m.quantity * m.unitCost,
+    );
+  }
+
+  const rows: ForecastRow[] = s.orders.filter(isOpen).map((order) => {
+    const materialSpent = spentByOrder.get(order.id) ?? 0;
+    const budget = order.materialBudget ?? 0;
+    const materialToSpend = Math.max(0, budget - materialSpent);
+    const toCollect = Math.max(0, order.total - order.paid);
+    return {
+      order,
+      toCollect,
+      materialSpent,
+      materialToSpend,
+      netExpected: toCollect - materialToSpend,
+      unbudgeted: budget <= 0,
+    };
+  });
+
+  const toCollect = rows.reduce((a, r) => a + r.toCollect, 0);
+  const materialToSpend = rows.reduce((a, r) => a + r.materialToSpend, 0);
+  const cashNow = totalPosition(s, accountBalances(s));
+
+  return {
+    rows: rows.sort((a, b) => b.netExpected - a.netExpected),
+    toCollect,
+    materialToSpend,
+    netExpected: toCollect - materialToSpend,
+    unbudgetedCount: rows.filter((r) => r.unbudgeted).length,
+    cashNow,
+    projectedCash: cashNow + toCollect - materialToSpend,
+  };
+}
+
+/** Cost of the materials issued to one job, and its margin. */
+export function orderCost(s: AppState, orderId: string) {
+  const materials = s.orderMaterials.filter((m) => m.orderId === orderId);
+  const spent = materials.reduce((a, m) => a + m.quantity * m.unitCost, 0);
+  const order = s.orders.find((o) => o.id === orderId);
+  const total = order?.total ?? 0;
+  const budget = order?.materialBudget ?? 0;
+  return {
+    materials,
+    spent,
+    budget,
+    overBudget: budget > 0 && spent > budget,
+    grossProfit: total - spent,
+    grossMargin: total > 0 ? (total - spent) / total : 0,
+  };
+}

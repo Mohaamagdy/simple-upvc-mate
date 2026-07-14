@@ -12,6 +12,7 @@ const defaultState: AppState = {
   customers: [],
   suppliers: [],
   orders: [],
+  orderMaterials: [],
   payments: [],
   accounts: [],
   transfers: [],

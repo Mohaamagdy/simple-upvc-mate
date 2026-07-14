@@ -1,8 +1,12 @@
 # uPVC Workshop Hub — Project Handoff & Status
 
 > Context file for continuing work in a new chat. Last updated: 2026-07-14.
-> Phase 0 is COMPLETE and verified working on Lovable preview.
-> Phase 1 (treasury) code is WRITTEN — migration 0004 still needs to be run.
+> Phases 0, 1 and 2 are COMPLETE. Phase 3 (stocktake + production log) is next.
+>
+> NOTE: Claude now has a Supabase MCP connector — it can run migrations and
+> query the DB directly (`Supabase:apply_migration`, `Supabase:execute_sql`,
+> project id `olbqfadgnjpbywepzapc`). The old "user pastes SQL by hand" rule
+> is obsolete.
 
 ## The business & purpose
 
@@ -25,7 +29,9 @@ final quotation file + drawings are attached to an order with a few fields
 - Never rewrite published git history (see AGENTS.md). Normal commits only.
 - Discuss/plan together before big changes; commit as we go; push on request.
 - User runs SQL by pasting into the Supabase dashboard SQL editor
-  (Claude cannot run DDL — external Supabase is not Lovable-managed).
+  (SUPERSEDED: Claude has a Supabase MCP connector and applies migrations
+  itself — still commit the .sql file to `supabase/migrations/` so the schema
+  history stays in the repo).
 
 ## Infrastructure map (critical — was a source of bugs)
 
@@ -95,16 +101,17 @@ final quotation file + drawings are attached to an order with a few fields
   categories. RLS on all; storage bucket `attachments` + policies. RUN ✔
 - `0002_grants.sql` — grants for `authenticated` role (new Supabase projects
   have no default privileges); `anon` gets nothing. RUN ✔
-- `0003_seed_categories.sql` — default expense/inventory categories.
-  **STATUS UNCONFIRMED — verify it was run** (Settings screen needs it to
-  manage categories properly; app falls back to hardcoded defaults if empty).
+- `0003_seed_categories.sql` — default expense/inventory categories. RUN ✔
+  (verified 2026-07-14: 8 expense + 5 inventory rows present).
 - `0004_phase1_accounts.sql` — RUN ✔ (verified 2026-07-14: `accounts` resolves,
   `anon` correctly denied). Phase 1 treasury: `accounts`,
   `account_transfers`, `capital_movements`; adds nullable `account_id` to
   payments / supplier_payments / expenses / payroll_entries; RLS + grants +
   indexes; seeds 3 accounts (Cash–Amir, Vodafone wallet–Amir, Bank #1).
-  Run it in the Supabase SQL editor BEFORE deploying the Phase 1 code, or the
-  app will error on the missing tables.
+- `0005_phase2_cogs.sql` — RUN ✔ (applied via Supabase MCP). Phase 2:
+  `orders.material_budget` (expected material cost), `order_materials`
+  (materials ISSUED to a job = the real COGS, with a unit-cost snapshot),
+  `purchase_attachments` (the breakdown Excel/PDF). RLS + grants + indexes.
 
 ## Phase 0 — DONE ✔ (working on Lovable preview, 2026-07-14)
 
@@ -135,17 +142,45 @@ derive with useMemo).
 - Rule enforced in UI: if any account exists, a money movement cannot be saved
   without one.
 
+## Phase 2 — Honest numbers (shipped 2026-07-14)
+
+The two lies that are now fixed: a quotation used to count as revenue the
+moment it was typed in, and profit ignored materials entirely.
+
+- `src/lib/finance.ts` — THE accounting module. Nothing may re-implement
+  "profit" anywhere else. Exports:
+  - `isSold` / `isPipeline` / `isOpen` — revenue starts at `approved`.
+    Quotations are pipeline, and owe us nothing (excluded from receivables).
+  - `profitAndLoss(state, period)` — revenue, COGS, gross profit + margin,
+    expenses, payroll (accrued by month, paid or not), net profit.
+  - `equitySnapshot(state)` — assets (cash + inventory + receivables) minus
+    liabilities (payables + unpaid salaries); plus capital in / drawings.
+  - `cashForecast(state)` — per open job: still-to-collect minus
+    still-to-buy materials (= budget − issued). Jobs with no budget are
+    counted at zero remaining cost and FLAGGED, never silently guessed.
+  - `orderCost(state, orderId)` — one job's material cost and margin.
+- **COGS = materials actually issued to a job** (user's decision), not
+  purchases in the month. Issuing material decrements stock; deleting an issue
+  puts it back. `unit_cost` is snapshotted at issue time so a later price
+  change cannot silently rewrite a finished job's profit.
+- **Purchases now work like orders**: enter the invoice TOTAL, attach the
+  breakdown as Excel/PDF. Warehouse item lines are optional (only for stock we
+  actually track) and a mismatch with the header total is shown, not blocked.
+  Purchase detail dialog also records later supplier payments (with account).
+- Reports rebuilt: P&L, equity snapshot, cash forecast + per-job forecast
+  table. Dashboard now quotes finance.ts instead of doing its own maths.
+
 ## Immediate TODOs (next session start here)
 
-0. **Phase 1 rollout**: run `0004_phase1_accounts.sql` in the Supabase SQL
-   editor → commit + push the code → check Lovable preview → set the real
-   opening balances on the 3 seeded accounts → assign any pre-Phase-1
-   movements to an account from the treasury warning card.
+0. **Enter reality**: set the real opening balances on the 3 accounts
+   (Treasury → edit each), then add warehouse items with correct quantities and
+   purchase prices — COGS and inventory value are only as good as those.
+   Also fill "expected material cost" on jobs, or the cash forecast is
+   optimistic (it flags how many jobs are missing it).
 
 1. Verify preview test passed fully; then **Publish** to production
    (user clicks Publish, or `Lovable:deploy_project`).
-2. Confirm `0003_seed_categories.sql` was run.
-3. Create remaining users in Supabase dashboard (Auth → Users, auto-confirm):
+2. Create remaining users in Supabase dashboard (Auth → Users, auto-confirm):
    2nd partner + Amir (role partner), accountant (role accountant) — then
    insert profiles rows via SQL (same pattern used for Mohamed).
 4. Triage Lovable "Security: 7 issues" banner — user should paste the list.
@@ -159,11 +194,10 @@ derive with useMemo).
 
 - **Phase 1 — Money visibility (THE core pain)**: DONE in code, see section
   above. Pending: run migration 0004, deploy, enter real opening balances.
-- **Phase 2 — Honest numbers**: revenue counts orders from `approved` onward
-  (quotations shown as pipeline); COGS/material cost in profit; equity
-  snapshot = cash + inventory value + receivables − payables ± capital.
-- **Phase 3 — Production & warehouse truth**: material-issue notes that
-  decrement stock per order + periodic stocktake with logged corrections
-  (BOTH, per user decision); production log so "m² produced" ≠ "m² contracted".
+- **Phase 2 — Honest numbers**: DONE, see section above.
+- **Phase 3 — Production & warehouse truth**: material-issue notes already
+  exist (Phase 2). Still to do: periodic STOCKTAKE with logged corrections
+  (user wants both methods), and a production log so "m² produced" ≠
+  "m² contracted".
 - **Backlog**: in-app user invite (needs server function w/ service role),
   role-based UI hiding of delete buttons, realtime sync between devices.
