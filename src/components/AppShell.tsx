@@ -19,6 +19,8 @@ import {
   LogOut,
   Menu,
 } from "lucide-react";
+import logoFull from "@/assets/logo-full-dark.png";
+import logoIcon from "@/assets/logo-icon.png";
 import { useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
@@ -86,14 +88,19 @@ export function AppShell({ children }: { children: ReactNode }) {
               : "-translate-x-full left-0 lg:translate-x-0",
         )}
       >
-        <div className="h-16 flex items-center px-5 border-b border-sidebar-border">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-9 h-9 shrink-0 rounded-lg bg-primary text-primary-foreground grid place-items-center font-bold">
-              {initial}
-            </div>
-            <div className="truncate font-semibold text-sidebar-foreground" title={brand}>
-              {brand}
-            </div>
+        <div className="h-20 flex items-center px-4 border-b border-sidebar-border">
+          <div className="flex items-center gap-3 min-w-0 w-full">
+            <img
+              src={logoIcon}
+              alt="ART Windows & Doors"
+              className="h-10 w-10 shrink-0 object-contain"
+            />
+            <img
+              src={logoFull}
+              alt="ART Windows & Doors"
+              className="hidden sm:block h-10 object-contain object-left min-w-0"
+              title={brand}
+            />
           </div>
         </div>
         <nav className="p-3 space-y-1 overflow-y-auto h-[calc(100vh-4rem)]">
