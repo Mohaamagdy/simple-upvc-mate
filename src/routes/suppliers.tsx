@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Edit2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addSupplier, updateSupplier, deleteSupplier } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtMoney } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -46,10 +47,14 @@ function Suppliers() {
     return { total, paid, remaining: total - paid };
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, suppliers: s.suppliers.filter((c) => c.id !== id) }));
-    toast.success(t("delete"));
+    try {
+      await deleteSupplier(id);
+      toast.success(t("delete"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -174,26 +179,19 @@ function SupplierDialog({
     else setForm({ name: "", phone: "", address: "", notes: "" });
   }, [editing, open]);
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.name.trim()) return;
-    if (editing) {
-      setState((s) => ({
-        ...s,
-        suppliers: s.suppliers.map((c) =>
-          c.id === editing.id ? { ...c, ...form } : c,
-        ),
-      }));
-    } else {
-      setState((s) => ({
-        ...s,
-        suppliers: [
-          ...s.suppliers,
-          { id: uid(), createdAt: new Date().toISOString(), ...form },
-        ],
-      }));
+    try {
+      if (editing) {
+        await updateSupplier(editing.id, form);
+      } else {
+        await addSupplier(form);
+      }
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
     }
-    setOpen(false);
-    toast.success(t("save"));
   };
 
   return (

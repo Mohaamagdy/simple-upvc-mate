@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addExpense, deleteExpense } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -45,20 +46,25 @@ function Expenses() {
     [expenses],
   );
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.amount || !form.category) return;
-    setState((s) => ({
-      ...s,
-      expenses: [...s.expenses, { id: uid(), ...form }],
-    }));
-    setOpen(false);
-    setForm({ date: todayISO(), category: cats[0] ?? "", amount: 0, description: "" });
-    toast.success(t("save"));
+    try {
+      await addExpense(form);
+      setOpen(false);
+      setForm({ date: todayISO(), category: cats[0] ?? "", amount: 0, description: "" });
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }));
+    try {
+      await deleteExpense(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (

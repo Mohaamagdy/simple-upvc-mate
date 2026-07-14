@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Edit2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addCustomer, updateCustomer, deleteCustomer } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtMoney } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -47,10 +48,14 @@ function Customers() {
     return { count: os.length, total, paid, remaining: total - paid };
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, customers: s.customers.filter((c) => c.id !== id) }));
-    toast.success(t("delete"));
+    try {
+      await deleteCustomer(id);
+      toast.success(t("delete"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -180,29 +185,22 @@ function CustomerDialog({
     else setForm({ name: "", mobile: "", address: "", notes: "" });
   }, [editing, open]);
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.name.trim()) {
       toast.error(t("name"));
       return;
     }
-    if (editing) {
-      setState((s) => ({
-        ...s,
-        customers: s.customers.map((c) =>
-          c.id === editing.id ? { ...c, ...form } : c,
-        ),
-      }));
-    } else {
-      setState((s) => ({
-        ...s,
-        customers: [
-          ...s.customers,
-          { id: uid(), createdAt: new Date().toISOString(), ...form },
-        ],
-      }));
+    try {
+      if (editing) {
+        await updateCustomer(editing.id, form);
+      } else {
+        await addCustomer(form);
+      }
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
     }
-    setOpen(false);
-    toast.success(t("save"));
   };
 
   return (
