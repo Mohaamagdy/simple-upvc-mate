@@ -1,10 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, AlertTriangle } from "lucide-react";
+import { ClipboardCheck, Plus, Trash2, AlertTriangle } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { addInventoryItem, updateInventoryItem, deleteInventoryItem } from "@/lib/db";
+import {
+  addInventoryItem,
+  addStocktake,
+  updateInventoryItem,
+  deleteInventoryItem,
+} from "@/lib/db";
 import { useT } from "@/lib/i18n";
-import { fmtMoney } from "@/lib/format";
+import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { summariseStocktake } from "@/lib/production";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,10 +40,21 @@ function Inventory() {
   const t = useT();
   const items = useStore((s) => s.inventory);
   const cats = useStore((s) => s.inventoryCategories);
+  const stocktakes = useStore((s) => s.stocktakes);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
   const [open, setOpen] = useState(false);
+  const [countOpen, setCountOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
+
+  const history = useMemo(
+    () =>
+      [...stocktakes]
+        .sort((a, b) => (a.date < b.date ? 1 : -1))
+        .slice(0, 5)
+        .map(summariseStocktake),
+    [stocktakes],
+  );
 
   const filtered = useMemo(
     () =>
@@ -66,14 +83,23 @@ function Inventory() {
       <PageHeader
         title={t("inventory")}
         action={
-          <Button
-            onClick={() => {
-              setEditing(null);
-              setOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4 me-1" /> {t("addInventoryItem")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setCountOpen(true)}
+              disabled={items.length === 0}
+            >
+              <ClipboardCheck className="h-4 w-4 me-1" /> {t("stocktake")}
+            </Button>
+            <Button
+              onClick={() => {
+                setEditing(null);
+                setOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4 me-1" /> {t("addInventoryItem")}
+            </Button>
+          </div>
         }
       />
 
@@ -171,7 +197,196 @@ function Inventory() {
       )}
 
       <ItemDialog open={open} setOpen={setOpen} editing={editing} />
+      <StocktakeDialog open={countOpen} setOpen={setCountOpen} />
+
+      {history.length > 0 && (
+        <div className="mt-6">
+          <h2 className="mb-3 font-semibold">{t("stocktakeHistory")}</h2>
+          <div className="card-surface overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-xs text-muted-foreground bg-muted/50">
+                <tr>
+                  <th className="text-start p-3">{t("date")}</th>
+                  <th className="text-start p-3">{t("itemsCounted")}</th>
+                  <th className="text-start p-3">{t("itemsWrong")}</th>
+                  <th className="text-start p-3">{t("stockVariance")}</th>
+                  <th className="text-start p-3">{t("notes")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((h) => (
+                  <tr key={h.stocktake.id} className="border-t border-border">
+                    <td className="p-3 text-muted-foreground">
+                      {fmtDate(h.stocktake.date)}
+                    </td>
+                    <td className="p-3">{h.itemsCounted}</td>
+                    <td className="p-3">{h.itemsWrong}</td>
+                    <td
+                      className={`p-3 font-semibold ${
+                        h.valueDiff < 0 ? "text-destructive" : "text-success"
+                      }`}
+                    >
+                      {h.valueDiff >= 0 ? "+" : "−"}
+                      {fmtMoney(Math.abs(h.valueDiff))}
+                    </td>
+                    <td className="p-3 text-muted-foreground">{h.stocktake.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+/**
+ * Count the shelves. Whatever is physically there wins — the app is corrected
+ * to match, and the difference is kept (and priced) instead of disappearing.
+ * Leave a row blank to say "I didn't count this one": it is left untouched.
+ */
+function StocktakeDialog({
+  open,
+  setOpen,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const items = useStore((s) => s.inventory);
+  const [date, setDate] = useState(todayISO());
+  const [note, setNote] = useState("");
+  const [counts, setCounts] = useState<Record<string, string>>({});
+
+  const counted = items
+    .map((i) => ({ item: i, raw: counts[i.id] }))
+    .filter((x) => x.raw !== undefined && x.raw !== "" && !isNaN(Number(x.raw)))
+    .map((x) => ({ item: x.item, countedQty: Number(x.raw) }));
+
+  const variance = counted.reduce(
+    (a, c) => a + (c.countedQty - c.item.quantity) * c.item.purchasePrice,
+    0,
+  );
+
+  const submit = async () => {
+    if (counted.length === 0) {
+      toast.error(t("nothingCounted"));
+      return;
+    }
+    try {
+      await addStocktake({
+        date,
+        note,
+        lines: counted.map((c) => ({
+          itemId: c.item.id,
+          countedQty: c.countedQty,
+        })),
+      });
+      setCounts({});
+      setNote("");
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("stocktake")}</DialogTitle>
+        </DialogHeader>
+        <p className="text-sm text-muted-foreground">{t("stocktakeHint")}</p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>{t("date")}</Label>
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>{t("notes")}</Label>
+            <Input value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+        </div>
+
+        <div className="card-surface overflow-x-auto mt-2">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground bg-muted/50">
+              <tr>
+                <th className="text-start p-3">{t("itemName")}</th>
+                <th className="text-start p-3">{t("systemQty")}</th>
+                <th className="text-start p-3">{t("countedQty")}</th>
+                <th className="text-start p-3">{t("difference")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((i) => {
+                const raw = counts[i.id];
+                const has = raw !== undefined && raw !== "" && !isNaN(Number(raw));
+                const diff = has ? Number(raw) - i.quantity : 0;
+                return (
+                  <tr key={i.id} className="border-t border-border">
+                    <td className="p-3 font-medium">{i.name}</td>
+                    <td className="p-3 text-muted-foreground">{i.quantity}</td>
+                    <td className="p-3">
+                      <Input
+                        type="number"
+                        step="0.001"
+                        className="h-8 w-28"
+                        value={raw ?? ""}
+                        onChange={(e) =>
+                          setCounts({ ...counts, [i.id]: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td
+                      className={`p-3 font-medium ${
+                        !has
+                          ? "text-muted-foreground"
+                          : diff < 0
+                            ? "text-destructive"
+                            : diff > 0
+                              ? "text-success"
+                              : ""
+                      }`}
+                    >
+                      {has ? (diff > 0 ? `+${diff}` : diff) : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="card-surface p-3">
+          <div className="text-xs text-muted-foreground">
+            {t("stockVariance")} · {counted.length} {t("itemsCounted")}
+          </div>
+          <div
+            className={`mt-1 text-lg font-bold ${
+              variance < 0 ? "text-destructive" : "text-success"
+            }`}
+          >
+            {variance >= 0 ? "+" : "−"}
+            {fmtMoney(Math.abs(variance))}
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={submit}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

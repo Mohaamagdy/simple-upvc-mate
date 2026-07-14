@@ -12,6 +12,9 @@ import type {
   OrderAttachment,
   Payment,
   InventoryItem,
+  ProductionLog,
+  Stocktake,
+  StocktakeLine,
   Purchase,
   PurchaseAttachment,
   SupplierPayment,
@@ -113,6 +116,23 @@ const mapOrderMaterial = (r: any): OrderMaterial => ({
   note: r.note,
 });
 
+const mapProduction = (r: any): ProductionLog => ({
+  id: r.id,
+  orderId: r.order_id,
+  date: r.date,
+  area: Number(r.area),
+  units: Number(r.units),
+  note: r.note,
+});
+
+const mapStocktakeLine = (r: any): StocktakeLine => ({
+  id: r.id,
+  itemId: r.item_id,
+  systemQty: Number(r.system_qty),
+  countedQty: Number(r.counted_qty),
+  unitCost: Number(r.unit_cost),
+});
+
 const mapInventory = (r: any): InventoryItem => ({
   id: r.id,
   name: r.name,
@@ -164,7 +184,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps, mats, pAtts,
+    accs, trfs, caps, mats, pAtts, prod, stks, stkLines,
   ] = await Promise.all([
     supabase.from("customers").select("*").order("created_at"),
     supabase.from("suppliers").select("*").order("created_at"),
@@ -186,9 +206,12 @@ export async function refreshAll(): Promise<void> {
     supabase.from("capital_movements").select("*").order("date"),
     supabase.from("order_materials").select("*").order("date"),
     supabase.from("purchase_attachments").select("*").order("uploaded_at"),
+    supabase.from("production_logs").select("*").order("date"),
+    supabase.from("stocktakes").select("*").order("date"),
+    supabase.from("stocktake_lines").select("*"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, prod, stks, stkLines];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -283,12 +306,27 @@ export async function refreshAll(): Promise<void> {
       }
     : undefined;
 
+  const linesByStocktake = new Map<string, StocktakeLine[]>();
+  for (const l of stkLines.data ?? []) {
+    const list = linesByStocktake.get(l.stocktake_id) ?? [];
+    list.push(mapStocktakeLine(l));
+    linesByStocktake.set(l.stocktake_id, list);
+  }
+  const stocktakes: Stocktake[] = (stks.data ?? []).map((r: any) => ({
+    id: r.id,
+    date: r.date,
+    note: r.note,
+    lines: linesByStocktake.get(r.id) ?? [],
+  }));
+
   const prev = getState();
   replaceState({
     customers: (cust.data ?? []).map(mapCustomer),
     suppliers: (supp.data ?? []).map(mapSupplier),
     orders,
     orderMaterials: (mats.data ?? []).map(mapOrderMaterial),
+    productionLogs: (prod.data ?? []).map(mapProduction),
+    stocktakes,
     payments,
     accounts: (accs.data ?? []).map(mapAccount),
     transfers: (trfs.data ?? []).map(mapTransfer),
@@ -542,7 +580,6 @@ export async function deleteOrderMaterial(id: string) {
 }
 
 // ---------- PHASE 2: purchase attachments (the breakdown file) ----------
-
 export async function addPurchaseAttachment(purchaseId: string, file: File) {
   const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
   const path = `purchases/${purchaseId}/${Date.now()}-${safeName}`;
@@ -569,6 +606,91 @@ export async function deletePurchaseAttachment(att: PurchaseAttachment) {
     .from("purchase_attachments").delete().eq("id", att.id);
   fail(error);
   await refreshAll();
+}
+
+// ---------- PHASE 3: production log ----------
+
+export async function addProductionLog(p: {
+  orderId: string;
+  date: string;
+  area: number;
+  units: number;
+  note: string;
+}) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("production_logs").insert({
+    order_id: p.orderId,
+    date: p.date,
+    area: p.area,
+    units: p.units,
+    note: p.note,
+    logged_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteProductionLog(id: string) {
+  const { error } = await supabase.from("production_logs").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- PHASE 3: stocktake ----------
+
+/**
+ * Count the shelves and make the app agree with them.
+ *
+ * The counted quantity WINS — it is the physical truth. What the app believed
+ * (`system_qty`) is kept beside it, so the difference is never absorbed in
+ * silence: it stays visible, priced, and reportable as a real loss or gain.
+ * Only items that were actually counted are touched.
+ */
+export async function addStocktake(s: {
+  date: string;
+  note: string;
+  lines: { itemId: string; countedQty: number }[];
+}) {
+  if (s.lines.length === 0) throw new Error("Nothing was counted");
+
+  const inventory = getState().inventory;
+  const { data: u } = await supabase.auth.getUser();
+
+  const { data, error } = await supabase
+    .from("stocktakes")
+    .insert({ date: s.date, note: s.note, counted_by: u?.user?.id ?? null })
+    .select("id")
+    .single();
+  fail(error);
+  const stocktakeId = (data as any).id as string;
+
+  const rows = s.lines.flatMap((l) => {
+    const item = inventory.find((i) => i.id === l.itemId);
+    if (!item) return [];
+    return [{
+      stocktake_id: stocktakeId,
+      item_id: l.itemId,
+      system_qty: item.quantity,
+      counted_qty: l.countedQty,
+      unit_cost: item.purchasePrice,
+    }];
+  });
+
+  const { error: e2 } = await supabase.from("stocktake_lines").insert(rows);
+  fail(e2);
+
+  // The shelf is right, the app is wrong. Correct the app.
+  for (const r of rows) {
+    if (r.counted_qty === r.system_qty) continue;
+    const { error: e3 } = await supabase
+      .from("inventory_items")
+      .update({ quantity: r.counted_qty })
+      .eq("id", r.item_id);
+    fail(e3);
+  }
+
+  await refreshAll();
+  return stocktakeId;
 }
 
 // ---------- payments (money in) ----------

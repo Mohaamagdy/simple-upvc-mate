@@ -15,6 +15,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
+import { orderProgress } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -410,6 +411,10 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     () => (id ? orderCost(s, id) : null),
     [s, id],
   );
+  const progress = useMemo(
+    () => (order ? orderProgress(s, order) : null),
+    [s, order],
+  );
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
@@ -544,6 +549,25 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total area</div><div className="mt-1 text-lg font-bold">{order.totalArea ?? 0} m²</div></div>
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total amount</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
         </div>
+
+        {progress && progress.contractedArea > 0 && (
+          <div className="card-surface p-3 mt-3">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{t("progress")}</span>
+              <span>
+                {progress.producedArea} / {progress.contractedArea} m²
+              </span>
+            </div>
+            <div className="mt-2 h-2 rounded-full bg-muted">
+              <div
+                className="h-2 rounded-full bg-primary"
+                style={{
+                  width: `${Math.min(100, progress.ratio * 100).toFixed(0)}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">Payments</h2>

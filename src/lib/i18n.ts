@@ -204,6 +204,32 @@ const dict = {
     unbudgetedJobs: "طلبات بدون تكلفة خامات متوقعة",
     unbudgetedHint:
       "هذه الطلبات محسوبة بتكلفة خامات متبقية = صفر، أي أن التوقع متفائل بقدرها.",
+    // --- Phase 3: production & warehouse truth ---
+    production: "الإنتاج",
+    productionHint:
+      "ما تمّ تصنيعه فعلاً — ليس ما تمّ التعاقد عليه. سجّل الإنتاج أولاً بأول.",
+    logProduction: "تسجيل إنتاج",
+    contractedArea: "مساحة متعاقد عليها",
+    producedArea: "مساحة منتجة",
+    remainingArea: "مساحة متبقية",
+    progress: "نسبة الإنجاز",
+    units: "عدد القطع",
+    openJobs: "الطلبات قيد التنفيذ",
+    recentProduction: "أحدث الإنتاج",
+    noAreaOnJob: "لا توجد مساحة مسجلة للطلب",
+    chooseJobAndAmount: "اختر الطلب وأدخل مساحة أو عدد قطع",
+    stocktake: "جرد المخزن",
+    stocktakeHint:
+      "الموجود على الرف هو الحقيقة. اترك الخانة فارغة للأصناف التي لم تُعدّ — لن تتغير.",
+    stocktakeHistory: "سجل الجرد",
+    systemQty: "رصيد النظام",
+    countedQty: "المعدود فعلاً",
+    difference: "الفرق",
+    stockVariance: "قيمة الفرق",
+    stockLoss: "عجز المخزن",
+    itemsCounted: "أصناف معدودة",
+    itemsWrong: "أصناف بها فرق",
+    nothingCounted: "لم تُدخل أي عدد",
   },
   en: {
     appName: "uPVC Workshop",
@@ -408,6 +434,32 @@ const dict = {
     unbudgetedJobs: "Jobs with no expected material cost",
     unbudgetedHint:
       "These count as zero remaining material cost, so the forecast is optimistic by however much they really cost.",
+    // --- Phase 3: production & warehouse truth ---
+    production: "Production",
+    productionHint:
+      "What the workshop actually made — not what was contracted. Log it as it happens.",
+    logProduction: "Log production",
+    contractedArea: "Contracted area",
+    producedArea: "Produced area",
+    remainingArea: "Remaining area",
+    progress: "Progress",
+    units: "Pieces",
+    openJobs: "Jobs in progress",
+    recentProduction: "Recent production",
+    noAreaOnJob: "No area recorded on this job",
+    chooseJobAndAmount: "Choose a job and enter an area or a piece count",
+    stocktake: "Stocktake",
+    stocktakeHint:
+      "What is on the shelf is the truth. Leave a row blank for items you did not count — they stay untouched.",
+    stocktakeHistory: "Stocktake history",
+    systemQty: "System says",
+    countedQty: "Actually counted",
+    difference: "Difference",
+    stockVariance: "Value of difference",
+    stockLoss: "Stock loss",
+    itemsCounted: "items counted",
+    itemsWrong: "Items with a difference",
+    nothingCounted: "Nothing was counted",
   },
 } as const;
 

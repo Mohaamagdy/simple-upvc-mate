@@ -1,4 +1,4 @@
-import type { AppState, Order } from "./types";
+import type { AppState, Order, Stocktake } from "./types";
 import { accountBalances, totalPosition } from "./treasury";
 
 /**
@@ -54,6 +54,8 @@ export interface ProfitAndLoss {
   grossMargin: number; // 0–1
   expenses: number;
   payroll: number;
+  /** Stock that went missing, priced. Positive = a loss (Phase 3). */
+  stockLoss: number;
   netProfit: number;
   /** Money bought in this period — cash-flow context, NOT a cost of sales. */
   purchases: number;
@@ -94,6 +96,7 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     .reduce((a, x) => a + x.amount, 0);
 
   const grossProfit = revenue - cogs;
+  const loss = stockLoss(s, p);
 
   return {
     revenue,
@@ -103,10 +106,43 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     grossMargin: revenue > 0 ? grossProfit / revenue : 0,
     expenses,
     payroll,
-    netProfit: grossProfit - expenses - payroll,
+    stockLoss: loss,
+    netProfit: grossProfit - expenses - payroll - loss,
     purchases,
     collected,
   };
+}
+
+// ---------- stock variance (Phase 3) ----------
+
+/** Counted minus believed, in quantity and in money. Negative value = a loss. */
+export function stocktakeVariance(st: Stocktake) {
+  let quantityDiff = 0;
+  let valueDiff = 0;
+  let itemsWrong = 0;
+  for (const l of st.lines) {
+    const diff = l.countedQty - l.systemQty;
+    if (diff !== 0) itemsWrong += 1;
+    quantityDiff += diff;
+    valueDiff += diff * l.unitCost;
+  }
+  return {
+    quantityDiff,
+    valueDiff,
+    itemsWrong,
+    itemsCounted: st.lines.length,
+  };
+}
+
+/**
+ * The cost of stock that went missing in a period (positive = a LOSS).
+ * Without this, correcting the shelves downward would quietly delete value from
+ * the business and nobody would ever see where it went.
+ */
+export function stockLoss(s: AppState, p: Period): number {
+  return s.stocktakes
+    .filter((st) => inPeriod(st.date, p))
+    .reduce((total, st) => total - stocktakeVariance(st).valueDiff, 0);
 }
 
 // ---------- what the business is worth right now ----------

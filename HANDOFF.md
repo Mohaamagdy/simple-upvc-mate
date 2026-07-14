@@ -1,7 +1,8 @@
 # uPVC Workshop Hub — Project Handoff & Status
 
 > Context file for continuing work in a new chat. Last updated: 2026-07-14.
-> Phases 0, 1 and 2 are COMPLETE. Phase 3 (stocktake + production log) is next.
+> Phases 0–3 are COMPLETE. The build-out is done; what remains is real data,
+> the remaining user accounts, and publishing.
 >
 > NOTE: Claude now has a Supabase MCP connector — it can run migrations and
 > query the DB directly (`Supabase:apply_migration`, `Supabase:execute_sql`,
@@ -112,6 +113,9 @@ final quotation file + drawings are attached to an order with a few fields
   `orders.material_budget` (expected material cost), `order_materials`
   (materials ISSUED to a job = the real COGS, with a unit-cost snapshot),
   `purchase_attachments` (the breakdown Excel/PDF). RLS + grants + indexes.
+- `0006_phase3_production.sql` — RUN ✔ (applied via Supabase MCP). Phase 3:
+  `stocktakes` + `stocktake_lines` (counted vs system qty, with unit cost),
+  `production_logs` (m² and pieces actually made per job).
 
 ## Phase 0 — DONE ✔ (working on Lovable preview, 2026-07-14)
 
@@ -170,6 +174,23 @@ moment it was typed in, and profit ignored materials entirely.
 - Reports rebuilt: P&L, equity snapshot, cash forecast + per-job forecast
   table. Dashboard now quotes finance.ts instead of doing its own maths.
 
+## Phase 3 — Production & warehouse truth (shipped 2026-07-14)
+
+- `src/lib/production.ts` — `openJobsProgress()`, `orderProgress()`,
+  `producedInPeriod()`, `summariseStocktake()`. Depends on finance.ts, never
+  the other way round (avoids an import cycle).
+- **Stocktake** (Inventory → "Stocktake"): count the shelves; the COUNT WINS and
+  inventory is corrected to match. A blank row = "not counted" and is left
+  untouched. `system_qty` is kept beside `counted_qty` forever, so the
+  difference is never absorbed in silence. History table shows variance value.
+- **Stock loss is a real cost**: `finance.stocktakeVariance()` /
+  `finance.stockLoss()` price the difference, and `profitAndLoss()` subtracts
+  it from net profit. Without this, correcting the shelves downward would
+  quietly delete value from the business and nobody would see where it went.
+- **Production log** (new /production screen + progress bar in the order
+  detail): m² and pieces actually made, per job, per day. "m² produced" is now
+  measured, not assumed equal to "m² contracted".
+
 ## Immediate TODOs (next session start here)
 
 0. **Enter reality**: set the real opening balances on the 3 accounts
@@ -195,9 +216,6 @@ moment it was typed in, and profit ignored materials entirely.
 - **Phase 1 — Money visibility (THE core pain)**: DONE in code, see section
   above. Pending: run migration 0004, deploy, enter real opening balances.
 - **Phase 2 — Honest numbers**: DONE, see section above.
-- **Phase 3 — Production & warehouse truth**: material-issue notes already
-  exist (Phase 2). Still to do: periodic STOCKTAKE with logged corrections
-  (user wants both methods), and a production log so "m² produced" ≠
-  "m² contracted".
+- **Phase 3 — Production & warehouse truth**: DONE, see section above.
 - **Backlog**: in-app user invite (needs server function w/ service role),
   role-based UI hiding of delete buttons, realtime sync between devices.

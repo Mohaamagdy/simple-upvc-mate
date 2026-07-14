@@ -124,6 +124,12 @@ function Reports() {
         <StatCard label={t("totalExpenses")} value={fmtMoney(pl.expenses)} tone="warning" />
         <StatCard label={t("payroll")} value={fmtMoney(pl.payroll)} tone="warning" />
         <StatCard
+          label={t("stockLoss")}
+          value={fmtMoney(pl.stockLoss)}
+          tone={pl.stockLoss > 0 ? "destructive" : "default"}
+          hint={t("stocktake")}
+        />
+        <StatCard
           label={t("netProfit")}
           value={fmtMoney(pl.netProfit)}
           tone={pl.netProfit >= 0 ? "success" : "destructive"}

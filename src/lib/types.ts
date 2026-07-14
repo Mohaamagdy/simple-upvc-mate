@@ -79,6 +79,35 @@ export interface OrderMaterial {
   note: string;
 }
 
+/** What the workshop actually made, as opposed to what was contracted. */
+export interface ProductionLog {
+  id: string;
+  orderId: string;
+  date: string;
+  /** m² produced in this entry. */
+  area: number;
+  units: number;
+  note: string;
+}
+
+/** A physical count of the shelves. The count wins; the difference is logged. */
+export interface StocktakeLine {
+  id: string;
+  itemId: string;
+  /** What the app believed at the moment of counting. */
+  systemQty: number;
+  /** What was actually there. */
+  countedQty: number;
+  unitCost: number;
+}
+
+export interface Stocktake {
+  id: string;
+  date: string;
+  note: string;
+  lines: StocktakeLine[];
+}
+
 export interface Payment {
   id: string;
   orderId: string;
@@ -212,6 +241,8 @@ export interface AppState {
   suppliers: Supplier[];
   orders: Order[];
   orderMaterials: OrderMaterial[];
+  productionLogs: ProductionLog[];
+  stocktakes: Stocktake[];
   payments: Payment[];
   accounts: Account[];
   transfers: AccountTransfer[];
