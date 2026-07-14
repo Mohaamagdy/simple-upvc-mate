@@ -62,6 +62,11 @@ export interface Order {
   createdAt: string;
   statusHistory: { status: OrderStatus; at: string }[];
   attachments?: OrderAttachment[];
+  /** Stamped by the shop floor and the accountant — never typed by hand. */
+  productionStartedAt?: string | null;
+  productionEndedAt?: string | null;
+  installationStartedAt?: string | null;
+  installedAt?: string | null;
 }
 
 /**
@@ -76,17 +81,6 @@ export interface OrderMaterial {
   /** Cost snapshot at the moment of issue; later price changes don't rewrite it. */
   unitCost: number;
   date: string;
-  note: string;
-}
-
-/** What the workshop actually made, as opposed to what was contracted. */
-export interface ProductionLog {
-  id: string;
-  orderId: string;
-  date: string;
-  /** m² produced in this entry. */
-  area: number;
-  units: number;
   note: string;
 }
 
@@ -252,7 +246,6 @@ export interface AppState {
   suppliers: Supplier[];
   orders: Order[];
   orderMaterials: OrderMaterial[];
-  productionLogs: ProductionLog[];
   stocktakes: Stocktake[];
   payments: Payment[];
   accounts: Account[];

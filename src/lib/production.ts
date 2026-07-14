@@ -1,80 +1,96 @@
 import type { AppState, Order, Stocktake } from "./types";
-import { inPeriod, isOpen, stocktakeVariance, type Period } from "./finance";
+import { inPeriod, stocktakeVariance, type Period } from "./finance";
 
 /**
- * Production & warehouse truth (Phase 3).
+ * Production & warehouse truth.
  *
- * Two assumptions this replaces with facts:
- *   - "the job is made because we sold it" → the production log says otherwise
- *   - "stock is what the app says"          → the stocktake says otherwise
+ * Production is STAMPED, not typed: the technician presses Start and End, and
+ * everything below is derived from those two moments. Nobody estimates how long
+ * a job took or how much was made — the data already knows.
+ *
+ * A job counts as "produced" when its production actually ENDED. That is why
+ * "m² produced" can differ from "m² contracted" in any given month: contracting
+ * work is not the same as making it.
  */
 
-// ---------- production ----------
+// ---------- the shop floor ----------
 
-export interface Progress {
-  order: Order;
-  /** m² the contract covers. */
-  contractedArea: number;
-  /** m² actually made. */
-  producedArea: number;
-  producedUnits: number;
-  /** 0–1. Undefined contract area means we cannot express a percentage. */
-  ratio: number;
-  remainingArea: number;
+/** Approved, waiting for someone to press Start. */
+export const isWaitingToStart = (o: Order) => o.status === "approved";
+
+/** Start pressed, End not yet. */
+export const isInProduction = (o: Order) => o.status === "in_production";
+
+/** Made, waiting for the installation crew. */
+export const isReadyToInstall = (o: Order) => o.status === "ready_for_installation";
+
+export const isInstalling = (o: Order) => o.status === "installing";
+
+export const isInstalled = (o: Order) => o.status === "completed";
+
+/** Milliseconds between two stamps, or null if one of them is missing. */
+export function durationMs(from?: string | null, to?: string | null): number | null {
+  if (!from) return null;
+  const start = new Date(from).getTime();
+  const end = to ? new Date(to).getTime() : Date.now();
+  if (isNaN(start) || isNaN(end)) return null;
+  return Math.max(0, end - start);
 }
 
-export function producedByOrder(s: AppState): Map<string, { area: number; units: number }> {
-  const map = new Map<string, { area: number; units: number }>();
-  for (const p of s.productionLogs) {
-    const cur = map.get(p.orderId) ?? { area: 0, units: 0 };
-    cur.area += p.area;
-    cur.units += p.units;
-    map.set(p.orderId, cur);
-  }
-  return map;
+/** "3d 4h" / "5h 20m" / "12m" — a duration a human can read at a glance. */
+export function fmtDuration(ms: number | null): string {
+  if (ms === null) return "—";
+  const minutes = Math.floor(ms / 60000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days}d ${hours % 24}h`;
+  if (hours > 0) return `${hours}h ${minutes % 60}m`;
+  return `${minutes}m`;
 }
 
-export function orderProgress(s: AppState, order: Order): Progress {
-  const made = producedByOrder(s).get(order.id) ?? { area: 0, units: 0 };
-  const contractedArea = order.totalArea ?? 0;
-  return {
-    order,
-    contractedArea,
-    producedArea: made.area,
-    producedUnits: made.units,
-    ratio: contractedArea > 0 ? made.area / contractedArea : 0,
-    remainingArea: Math.max(0, contractedArea - made.area),
-  };
-}
+/** How long this job spent (or has spent so far) being made. */
+export const productionTime = (o: Order) =>
+  durationMs(o.productionStartedAt, o.productionEndedAt);
 
-/** Every job that is agreed but not finished — the shop floor's real queue. */
-export function openJobsProgress(s: AppState): Progress[] {
-  const made = producedByOrder(s);
-  return s.orders
-    .filter(isOpen)
-    .map((order) => {
-      const m = made.get(order.id) ?? { area: 0, units: 0 };
-      const contractedArea = order.totalArea ?? 0;
-      return {
-        order,
-        contractedArea,
-        producedArea: m.area,
-        producedUnits: m.units,
-        ratio: contractedArea > 0 ? m.area / contractedArea : 0,
-        remainingArea: Math.max(0, contractedArea - m.area),
-      };
-    })
-    .sort((a, b) => b.ratio - a.ratio);
-}
+/** How long from the end of production to the job being installed. */
+export const installationTime = (o: Order) =>
+  durationMs(o.installationStartedAt, o.installedAt);
 
-/** m² and pieces made in a window — what the workshop actually produced. */
+// ---------- what the workshop actually made ----------
+
+/**
+ * m² and jobs whose production ENDED inside this window. Not what was sold,
+ * not what was promised: what came off the floor finished.
+ */
 export function producedInPeriod(s: AppState, p: Period) {
-  const logs = s.productionLogs.filter((l) => inPeriod(l.date, p));
+  const done = s.orders.filter(
+    (o) => o.productionEndedAt && inPeriod(o.productionEndedAt, p),
+  );
   return {
-    area: logs.reduce((a, l) => a + l.area, 0),
-    units: logs.reduce((a, l) => a + l.units, 0),
-    entries: logs.length,
+    area: done.reduce((a, o) => a + (o.totalArea ?? 0), 0),
+    jobs: done.length,
+    /** Average time on the floor, across jobs finished in this window. */
+    avgProductionMs:
+      done.length > 0
+        ? done.reduce((a, o) => a + (productionTime(o) ?? 0), 0) / done.length
+        : null,
   };
+}
+
+/** Jobs installed (fully finished for the customer) inside this window. */
+export function installedInPeriod(s: AppState, p: Period) {
+  const done = s.orders.filter((o) => o.installedAt && inPeriod(o.installedAt, p));
+  return {
+    area: done.reduce((a, o) => a + (o.totalArea ?? 0), 0),
+    jobs: done.length,
+  };
+}
+
+/** Work agreed but not yet made — the queue the shop floor still owes. */
+export function backlogArea(s: AppState): number {
+  return s.orders
+    .filter((o) => isWaitingToStart(o) || isInProduction(o))
+    .reduce((a, o) => a + (o.totalArea ?? 0), 0);
 }
 
 // ---------- stocktake ----------

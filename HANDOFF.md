@@ -119,6 +119,10 @@ final quotation file + drawings are attached to an order with a few fields
 - `0007_users_and_roles.sql` — RUN ✔ (applied via Supabase MCP). `profiles.email`
   (backfilled from auth.users) + policies letting PARTNERS update/delete any
   profile (the accountant can still only touch their own row).
+- `0008_production_timestamps.sql` — RUN ✔ (applied via Supabase MCP). Adds
+  `orders.production_started_at/_ended_at/installation_started_at/installed_at`
+  (+ `_by` columns) and **DROPS `production_logs`** — production is stamped by
+  button press now, not typed. (Table was empty; nothing lost.)
 
 ## Edge functions
 
@@ -223,6 +227,32 @@ moment it was typed in, and profit ignored materials entirely.
   name/email/password/role, change roles, delete. Enforced in THREE places, not
   just the UI: the edge function checks the caller is a partner, RLS restricts
   profile updates to partners, and delete-anything is already partner-only.
+
+## Production & installation are STAMPED (2026-07-14, supersedes the 0006 log)
+
+User's decision: the technician presses buttons; nobody types m² or hours.
+
+- `db.advanceOrder(id, status)` is the ONLY way a job changes stage. It writes
+  the status, the matching timestamp, who did it, and a status-history row —
+  so a job cannot advance without leaving a trace. `setOrderStatus` is now just
+  an alias for it. Every screen (Production, Installation, order detail) uses it.
+  - in_production → `production_started_at`
+  - ready_for_installation → `production_ended_at`
+  - installing → `installation_started_at`
+  - completed → `installed_at`
+- `/production` — shop-floor screen. Approved jobs get a **Start** button;
+  running jobs show a live elapsed timer and an **End** button (which marks the
+  job ready for installation). Stats: in production now, m² produced this
+  week/month, average production time, backlog.
+- `/installation` — the accountant's screen. Ready jobs get **Start
+  installation**; jobs on site get **Mark as installed** (confirmed), which
+  completes the job and stamps the time. Shows money still outstanding per job,
+  since that is the number that matters once the crew is on site.
+- `src/lib/production.ts` — now derives everything from the stamps:
+  `productionTime()`, `installationTime()`, `fmtDuration()`,
+  `producedInPeriod()` (= area of jobs whose production actually ENDED in the
+  window — a fact, not a typed number), `installedInPeriod()`, `backlogArea()`.
+  `summariseStocktake()` still lives here.
 
 ## Immediate TODOs (next session start here)
 

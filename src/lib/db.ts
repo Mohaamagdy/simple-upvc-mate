@@ -13,7 +13,6 @@ import type {
   OrderAttachment,
   Payment,
   InventoryItem,
-  ProductionLog,
   Stocktake,
   StocktakeLine,
   Purchase,
@@ -118,15 +117,6 @@ const mapOrderMaterial = (r: any): OrderMaterial => ({
   note: r.note,
 });
 
-const mapProduction = (r: any): ProductionLog => ({
-  id: r.id,
-  orderId: r.order_id,
-  date: r.date,
-  area: Number(r.area),
-  units: Number(r.units),
-  note: r.note,
-});
-
 const mapStocktakeLine = (r: any): StocktakeLine => ({
   id: r.id,
   itemId: r.item_id,
@@ -186,7 +176,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps, mats, pAtts, prod, stks, stkLines, profs,
+    accs, trfs, caps, mats, pAtts, stks, stkLines, profs,
   ] = await Promise.all([
     supabase.from("customers").select("*").order("created_at"),
     supabase.from("suppliers").select("*").order("created_at"),
@@ -208,13 +198,12 @@ export async function refreshAll(): Promise<void> {
     supabase.from("capital_movements").select("*").order("date"),
     supabase.from("order_materials").select("*").order("date"),
     supabase.from("purchase_attachments").select("*").order("uploaded_at"),
-    supabase.from("production_logs").select("*").order("date"),
     supabase.from("stocktakes").select("*").order("date"),
     supabase.from("stocktake_lines").select("*"),
     supabase.from("profiles").select("*").order("created_at"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, prod, stks, stkLines, profs];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -254,6 +243,10 @@ export async function refreshAll(): Promise<void> {
     createdAt: r.created_at,
     statusHistory: histByOrder.get(r.id) ?? [],
     attachments: attsByOrder.get(r.id) ?? [],
+    productionStartedAt: r.production_started_at ?? null,
+    productionEndedAt: r.production_ended_at ?? null,
+    installationStartedAt: r.installation_started_at ?? null,
+    installedAt: r.installed_at ?? null,
   }));
 
   const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
@@ -328,7 +321,6 @@ export async function refreshAll(): Promise<void> {
     suppliers: (supp.data ?? []).map(mapSupplier),
     orders,
     orderMaterials: (mats.data ?? []).map(mapOrderMaterial),
-    productionLogs: (prod.data ?? []).map(mapProduction),
     stocktakes,
     payments,
     accounts: (accs.data ?? []).map(mapAccount),
@@ -463,13 +455,48 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
 }
 
 export async function setOrderStatus(id: string, status: OrderStatus) {
-  const { error } = await supabase.from("orders").update({ status }).eq("id", id);
-  fail(error);
+  return advanceOrder(id, status);
+}
+
+/**
+ * Move a job to its next stage and STAMP it.
+ *
+ * The timestamp is taken here, at the moment of the click, not typed by anyone:
+ *   in_production          → production started (technician pressed Start)
+ *   ready_for_installation → production ended   (technician pressed End)
+ *   installing             → installation started
+ *   completed              → installed          (accountant marked it done)
+ *
+ * Every route into this — the Production screen, the Installation screen, the
+ * order detail — goes through here, so a job can never be advanced without
+ * leaving a trace of who moved it and when.
+ */
+export async function advanceOrder(id: string, status: OrderStatus) {
   const { data: u } = await supabase.auth.getUser();
+  const who = u?.user?.id ?? null;
+  const now = new Date().toISOString();
+
+  const patch: Record<string, unknown> = { status };
+  if (status === "in_production") {
+    patch.production_started_at = now;
+    patch.production_started_by = who;
+  } else if (status === "ready_for_installation") {
+    patch.production_ended_at = now;
+    patch.production_ended_by = who;
+  } else if (status === "installing") {
+    patch.installation_started_at = now;
+  } else if (status === "completed") {
+    patch.installed_at = now;
+    patch.installed_by = who;
+  }
+
+  const { error } = await supabase.from("orders").update(patch).eq("id", id);
+  fail(error);
+
   await supabase.from("order_status_history").insert({
     order_id: id,
     status,
-    changed_by: u?.user?.id ?? null,
+    changed_by: who,
   });
   await refreshAll();
 }
@@ -614,34 +641,6 @@ export async function deletePurchaseAttachment(att: PurchaseAttachment) {
   }
   const { error } = await supabase
     .from("purchase_attachments").delete().eq("id", att.id);
-  fail(error);
-  await refreshAll();
-}
-
-// ---------- PHASE 3: production log ----------
-
-export async function addProductionLog(p: {
-  orderId: string;
-  date: string;
-  area: number;
-  units: number;
-  note: string;
-}) {
-  const { data: u } = await supabase.auth.getUser();
-  const { error } = await supabase.from("production_logs").insert({
-    order_id: p.orderId,
-    date: p.date,
-    area: p.area,
-    units: p.units,
-    note: p.note,
-    logged_by: u?.user?.id ?? null,
-  });
-  fail(error);
-  await refreshAll();
-}
-
-export async function deleteProductionLog(id: string) {
-  const { error } = await supabase.from("production_logs").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

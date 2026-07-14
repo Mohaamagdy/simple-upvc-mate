@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as TreasuryRouteImport } from './routes/treasury'
 import { Route as ProductionRouteImport } from './routes/production'
+import { Route as InstallationRouteImport } from './routes/installation'
 import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -31,6 +32,11 @@ const TreasuryRoute = TreasuryRouteImport.update({
 const ProductionRoute = ProductionRouteImport.update({
   id: '/production',
   path: '/production',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InstallationRoute = InstallationRouteImport.update({
+  id: '/installation',
+  path: '/installation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaymentsRoute = PaymentsRouteImport.update({
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
+  '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
@@ -108,6 +115,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
+  '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
@@ -124,6 +132,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
+  '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
@@ -141,6 +150,7 @@ export interface FileRouteTypes {
     | '/'
     | '/customers'
     | '/expenses'
+    | '/installation'
     | '/inventory'
     | '/orders'
     | '/payments'
@@ -156,6 +166,7 @@ export interface FileRouteTypes {
     | '/'
     | '/customers'
     | '/expenses'
+    | '/installation'
     | '/inventory'
     | '/orders'
     | '/payments'
@@ -171,6 +182,7 @@ export interface FileRouteTypes {
     | '/'
     | '/customers'
     | '/expenses'
+    | '/installation'
     | '/inventory'
     | '/orders'
     | '/payments'
@@ -187,6 +199,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CustomersRoute: typeof CustomersRoute
   ExpensesRoute: typeof ExpensesRoute
+  InstallationRoute: typeof InstallationRoute
   InventoryRoute: typeof InventoryRoute
   OrdersRoute: typeof OrdersRoute
   PaymentsRoute: typeof PaymentsRoute
@@ -220,6 +233,13 @@ declare module '@tanstack/react-router' {
       path: '/payments'
       fullPath: '/payments'
       preLoaderRoute: typeof PaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/installation': {
+      id: '/installation'
+      path: '/installation'
+      fullPath: '/installation'
+      preLoaderRoute: typeof InstallationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/suppliers': {
@@ -299,6 +319,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CustomersRoute: CustomersRoute,
   ExpensesRoute: ExpensesRoute,
+  InstallationRoute: InstallationRoute,
   InventoryRoute: InventoryRoute,
   OrdersRoute: OrdersRoute,
   PaymentsRoute: PaymentsRoute,
