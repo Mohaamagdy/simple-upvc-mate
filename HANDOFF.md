@@ -98,7 +98,8 @@ final quotation file + drawings are attached to an order with a few fields
 - `0003_seed_categories.sql` — default expense/inventory categories.
   **STATUS UNCONFIRMED — verify it was run** (Settings screen needs it to
   manage categories properly; app falls back to hardcoded defaults if empty).
-- `0004_phase1_accounts.sql` — **NOT RUN YET.** Phase 1 treasury: `accounts`,
+- `0004_phase1_accounts.sql` — RUN ✔ (verified 2026-07-14: `accounts` resolves,
+  `anon` correctly denied). Phase 1 treasury: `accounts`,
   `account_transfers`, `capital_movements`; adds nullable `account_id` to
   payments / supplier_payments / expenses / payroll_entries; RLS + grants +
   indexes; seeds 3 accounts (Cash–Amir, Vodafone wallet–Amir, Bank #1).
@@ -114,7 +115,7 @@ Also fixed on the way: infinite re-render crash on /orders (unstable
 `useStore` selector using `.filter` — pattern to avoid; select stable array,
 derive with useMemo).
 
-## Phase 1 — Money visibility (code written 2026-07-14, not yet deployed)
+## Phase 1 — Money visibility (shipped 2026-07-14, commit 4b6fcee)
 
 - `supabase/migrations/0004_phase1_accounts.sql` — schema (see above).
 - `src/lib/treasury.ts` — PURE maths: `buildLedger()` merges payments,
