@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addPayrollEntry, deletePayrollEntry } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtMoney, monthISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -49,29 +50,30 @@ function Payroll() {
   const empName = (id: string) =>
     employees.find((e) => e.id === id)?.name ?? "-";
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.employeeId) return;
-    setState((s) => ({
-      ...s,
-      payroll: [
-        ...s.payroll,
-        {
-          id: uid(),
-          employeeId: form.employeeId,
-          month,
-          salary: form.salary,
-          bonus: form.bonus,
-          deduction: form.deduction,
-        },
-      ],
-    }));
-    setOpen(false);
-    toast.success(t("save"));
+    try {
+      await addPayrollEntry({
+        employeeId: form.employeeId,
+        month,
+        salary: form.salary,
+        bonus: form.bonus,
+        deduction: form.deduction,
+      });
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, payroll: s.payroll.filter((p) => p.id !== id) }));
+    try {
+      await deletePayrollEntry(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const totalNet = rows.reduce(

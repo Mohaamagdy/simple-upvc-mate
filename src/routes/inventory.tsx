@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, AlertTriangle } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addInventoryItem, updateInventoryItem, deleteInventoryItem } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtMoney } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -50,10 +51,14 @@ function Inventory() {
 
   const lowCount = items.filter((i) => i.quantity <= i.minStock).length;
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, inventory: s.inventory.filter((i) => i.id !== id) }));
-    toast.success(t("delete"));
+    try {
+      await deleteInventoryItem(id);
+      toast.success(t("delete"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -204,23 +209,19 @@ function ItemDialog({
     }
   }, [editing, open]);
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.name.trim()) return;
-    if (editing) {
-      setState((s) => ({
-        ...s,
-        inventory: s.inventory.map((i) =>
-          i.id === editing.id ? { ...i, ...form } : i,
-        ),
-      }));
-    } else {
-      setState((s) => ({
-        ...s,
-        inventory: [...s.inventory, { id: uid(), ...form }],
-      }));
+    try {
+      if (editing) {
+        await updateInventoryItem(editing.id, form);
+      } else {
+        await addInventoryItem(form);
+      }
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
     }
-    setOpen(false);
-    toast.success(t("save"));
   };
 
   return (

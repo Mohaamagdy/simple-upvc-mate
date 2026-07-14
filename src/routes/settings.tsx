@@ -1,7 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import {
+  updateCompany,
+  addEmployee,
+  deleteEmployee,
+  addCategory,
+  deleteCategory,
+} from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -27,12 +34,12 @@ function Settings() {
         <CategoryList
           title={t("expenseCategories")}
           items={s.expenseCategories}
-          onChange={(v) => setState((st) => ({ ...st, expenseCategories: v }))}
+          kind="expense"
         />
         <CategoryList
           title={t("inventoryCategories")}
           items={s.inventoryCategories}
-          onChange={(v) => setState((st) => ({ ...st, inventoryCategories: v }))}
+          kind="inventory"
         />
       </div>
     </div>
@@ -43,9 +50,13 @@ function CompanyCard() {
   const t = useT();
   const company = useStore((s) => s.company);
   const [f, setF] = useState(company);
-  const save = () => {
-    setState((s) => ({ ...s, company: f }));
-    toast.success(t("save"));
+  const save = async () => {
+    try {
+      await updateCompany(f);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
   return (
     <div className="card-surface p-4 space-y-3">
@@ -80,20 +91,25 @@ function EmployeesCard() {
   const [role, setRole] = useState("");
   const [salary, setSalary] = useState(0);
 
-  const add = () => {
+  const add = async () => {
     if (!name.trim()) return;
-    setState((s) => ({
-      ...s,
-      employees: [...s.employees, { id: uid(), name, role, baseSalary: salary }],
-    }));
-    setName("");
-    setRole("");
-    setSalary(0);
-    toast.success(t("save"));
+    try {
+      await addEmployee({ name, role, baseSalary: salary });
+      setName("");
+      setRole("");
+      setSalary(0);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, employees: s.employees.filter((e) => e.id !== id) }));
+    try {
+      await deleteEmployee(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -134,26 +150,36 @@ function EmployeesCard() {
 function CategoryList({
   title,
   items,
-  onChange,
+  kind,
 }: {
   title: string;
   items: string[];
-  onChange: (v: string[]) => void;
+  kind: "expense" | "inventory";
 }) {
   const t = useT();
   const [v, setV] = useState("");
+  const add = async () => {
+    if (!v.trim() || items.includes(v)) return;
+    try {
+      await addCategory(kind, v.trim());
+      setV("");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const remove = async (name: string) => {
+    try {
+      await deleteCategory(kind, name);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
   return (
     <div className="card-surface p-4 space-y-3">
       <h2 className="font-semibold">{title}</h2>
       <div className="flex gap-2">
         <Input value={v} onChange={(e) => setV(e.target.value)} placeholder={t("add")} />
-        <Button
-          onClick={() => {
-            if (!v.trim() || items.includes(v)) return;
-            onChange([...items, v]);
-            setV("");
-          }}
-        >
+        <Button onClick={add}>
           <Plus className="h-4 w-4" />
         </Button>
       </div>
@@ -165,7 +191,7 @@ function CategoryList({
           >
             {it}
             <button
-              onClick={() => onChange(items.filter((x) => x !== it))}
+              onClick={() => remove(it)}
               className="text-destructive hover:opacity-70"
             >
               ×
