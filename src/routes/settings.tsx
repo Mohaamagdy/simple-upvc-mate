@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, UserPlus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   updateCompany,
@@ -8,14 +8,33 @@ import {
   deleteEmployee,
   addCategory,
   deleteCategory,
+  createUser,
+  updateUserRole,
+  deleteUser,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
+import type { UserRole } from "@/lib/types";
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -29,6 +48,7 @@ function Settings() {
     <div>
       <PageHeader title={t("settings")} />
       <div className="grid lg:grid-cols-2 gap-4">
+        <UsersCard />
         <CompanyCard />
         <EmployeesCard />
         <CategoryList
@@ -42,6 +62,199 @@ function Settings() {
           kind="inventory"
         />
       </div>
+    </div>
+  );
+}
+
+/**
+ * Who can log in, and what they may do. Partners see and manage this; the
+ * accountant sees the list read-only. The real enforcement is not here — it is
+ * RLS in the database and the partner check inside the edge function.
+ */
+function UsersCard() {
+  const t = useT();
+  const users = useStore((s) => s.users);
+  const { profile } = useAuth();
+  const isPartner = profile?.role === "partner";
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<{
+    name: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }>({ name: "", email: "", password: "", role: "accountant" });
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!form.name.trim() || !form.email.trim() || form.password.length < 8) {
+      toast.error("Name, email, and a password of 8+ characters are required.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await createUser(form);
+      setForm({ name: "", email: "", password: "", role: "accountant" });
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeRole = async (id: string, role: UserRole) => {
+    try {
+      await updateUserRole(id, role);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const remove = async (id: string) => {
+    if (!confirm(t("areYouSure"))) return;
+    try {
+      await deleteUser(id);
+      toast.success(t("delete"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="card-surface p-4 lg:col-span-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-semibold">{t("users")}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{t("usersHint")}</p>
+        </div>
+        {isPartner ? (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <UserPlus className="h-4 w-4 me-1" /> {t("addUser")}
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">{t("partnersOnly")}</span>
+        )}
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground bg-muted/50">
+            <tr>
+              <th className="text-start p-3">{t("name")}</th>
+              <th className="text-start p-3">{t("email")}</th>
+              <th className="text-start p-3">{t("role")}</th>
+              <th className="text-start p-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.id} className="border-t border-border">
+                <td className="p-3 font-medium">
+                  {u.name}
+                  {u.id === profile?.id && (
+                    <span className="ms-2 text-xs text-muted-foreground">•</span>
+                  )}
+                </td>
+                <td className="p-3 text-muted-foreground">{u.email}</td>
+                <td className="p-3">
+                  {isPartner ? (
+                    <Select
+                      value={u.role}
+                      onValueChange={(v) => void changeRole(u.id, v as UserRole)}
+                    >
+                      <SelectTrigger className="h-8 w-56">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="partner">{t("partnerRole")}</SelectItem>
+                        <SelectItem value="accountant">
+                          {t("accountantRole")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      {u.role === "partner" ? t("partnerRole") : t("accountantRole")}
+                    </span>
+                  )}
+                </td>
+                <td className="p-3">
+                  {isPartner && u.id !== profile?.id && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => void remove(u.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("addUser")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>{t("name")}</Label>
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>{t("email")}</Label>
+              <Input
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>{t("password")}</Label>
+              <Input
+                type="text"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                8+ characters. Give it to them directly — they can change it later.
+              </p>
+            </div>
+            <div>
+              <Label>{t("role")}</Label>
+              <Select
+                value={form.role}
+                onValueChange={(v) => setForm({ ...form, role: v as UserRole })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="partner">{t("partnerRole")}</SelectItem>
+                  <SelectItem value="accountant">{t("accountantRole")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={submit} disabled={busy}>
+              {t("save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

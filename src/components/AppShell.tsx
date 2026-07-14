@@ -10,6 +10,7 @@ import {
   Wallet,
   Landmark,
   Factory,
+  HandCoins,
   BarChart3,
   Settings,
   ShoppingBag,
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils";
 const navItems = [
   { to: "/", key: "dashboard" as const, icon: LayoutDashboard, exact: true },
   { to: "/treasury", key: "treasury" as const, icon: Landmark },
+  { to: "/payments", key: "payments" as const, icon: HandCoins },
   { to: "/orders", key: "orders" as const, icon: ShoppingCart },
   { to: "/customers", key: "customers" as const, icon: Users },
   { to: "/suppliers", key: "suppliers" as const, icon: Truck },

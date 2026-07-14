@@ -10,13 +10,16 @@ import {
   deleteOrderMaterial,
   addPayment as savePayment,
   deletePayment,
+  deleteOrder,
   getAttachmentUrl,
+  setOrderStatus,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
 import { orderProgress } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
+import { StatusBadge } from "@/components/StatusBadge";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,11 +40,39 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import type { OrderAttachment } from "@/lib/types";
+import type { OrderAttachment, OrderStatus } from "@/lib/types";
 
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
 });
+
+/**
+ * The life of a job. Each status can only move forward to the ones listed here
+ * — which is what stops a quotation nobody signed from being counted as a sale.
+ */
+const NEXT_STATUS: Record<OrderStatus, { to: OrderStatus; key: TransitionKey }[]> = {
+  quotation: [
+    { to: "approved", key: "approveOrder" },
+    { to: "cancelled", key: "cancelOrder" },
+  ],
+  approved: [
+    { to: "in_production", key: "startProduction" },
+    { to: "cancelled", key: "cancelOrder" },
+  ],
+  in_production: [{ to: "ready_for_installation", key: "finishProduction" }],
+  ready_for_installation: [{ to: "installing", key: "startInstallation" }],
+  installing: [{ to: "completed", key: "finishInstallation" }],
+  completed: [],
+  cancelled: [],
+};
+
+type TransitionKey =
+  | "approveOrder"
+  | "startProduction"
+  | "finishProduction"
+  | "startInstallation"
+  | "finishInstallation"
+  | "cancelOrder";
 
 // Attachments live in the shared cloud storage bucket.
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -74,13 +105,27 @@ function OrdersPage() {
   const customers = useStore((s) => s.customers);
   const [open, setOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<OrderStatus | "all">("all");
 
   const sortedOrders = useMemo(
-    () => [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [orders],
+    () =>
+      [...orders]
+        .filter((o) => filter === "all" || o.status === filter)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [orders, filter],
   );
   const customerName = (customerId: string) =>
     customers.find((customer) => customer.id === customerId)?.name ?? "—";
+
+  const STATUSES: OrderStatus[] = [
+    "quotation",
+    "approved",
+    "in_production",
+    "ready_for_installation",
+    "installing",
+    "completed",
+    "cancelled",
+  ];
 
   return (
     <div>
@@ -95,8 +140,27 @@ function OrdersPage() {
 
       <p className="mb-4 text-sm text-muted-foreground">
         One order represents one job. Keep its client details, quotation, and drawings
-        together. PDF, XLS, and XLSX files are stored in the shared cloud storage.
+        together. A job only counts as a sale once it is <strong>approved</strong>.
       </p>
+
+      <div className="mb-3 w-56">
+        <Select
+          value={filter}
+          onValueChange={(v) => setFilter(v as OrderStatus | "all")}
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("all")}</SelectItem>
+            {STATUSES.map((st) => (
+              <SelectItem key={st} value={st}>
+                {t(st)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
       {customers.length === 0 && (
         <div className="card-surface mb-4 p-3 text-sm text-muted-foreground">
@@ -120,6 +184,7 @@ function OrdersPage() {
                 <th className="p-3 text-start">Items</th>
                 <th className="p-3 text-start">Area</th>
                 <th className="p-3 text-start">Amount</th>
+                <th className="p-3 text-start">{t("status")}</th>
                 <th className="p-3 text-start">Documents</th>
                 <th className="p-3 text-start" />
               </tr>
@@ -137,6 +202,9 @@ function OrdersPage() {
                     <td className="p-3">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</td>
                     <td className="p-3">{order.totalArea ?? 0} m²</td>
                     <td className="p-3 font-medium">{fmtMoney(order.total)}</td>
+                    <td className="p-3">
+                      <StatusBadge status={order.status} />
+                    </td>
                     <td className="p-3">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
                         <FileText className="h-3.5 w-3.5" /> {attachments.length}
@@ -500,6 +568,31 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     }
   };
 
+  /**
+   * Moving a job to `approved` is the moment it becomes revenue, a receivable,
+   * and part of the cash forecast. It is a real commitment, so it is confirmed.
+   */
+  const moveTo = async (next: OrderStatus) => {
+    if (next === "approved" && !confirm(t("confirmApprove"))) return;
+    if (next === "cancelled" && !confirm(t("areYouSure"))) return;
+    try {
+      await setOrderStatus(order.id, next);
+      toast.success(t(next));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const removeOrder = async () => {
+    if (!confirm(t("areYouSure"))) return;
+    try {
+      await deleteOrder(order.id);
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const addFiles = async (files: FileList | null) => {
     if (!files) return;
     const selected = Array.from(files);
@@ -539,6 +632,56 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>{order.number}</DialogTitle></DialogHeader>
+
+        {/* ---- where this job stands, and what it can become next ---- */}
+        <div className="card-surface p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{t("status")}</span>
+              <StatusBadge status={order.status} />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {NEXT_STATUS[order.status].map((step) => (
+                <Button
+                  key={step.to}
+                  size="sm"
+                  variant={step.to === "cancelled" ? "outline" : "default"}
+                  onClick={() => void moveTo(step.to)}
+                >
+                  {t(step.key)}
+                </Button>
+              ))}
+              {NEXT_STATUS[order.status].length === 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {t(order.status)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {order.status === "quotation" && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("quotationNotRevenue")}
+            </p>
+          )}
+
+          {order.statusHistory.length > 0 && (
+            <div className="mt-3 border-t border-border pt-3">
+              <div className="text-xs text-muted-foreground mb-2">{t("timeline")}</div>
+              <ul className="space-y-1 text-xs">
+                {[...order.statusHistory]
+                  .sort((a, b) => (a.at < b.at ? 1 : -1))
+                  .map((h, i) => (
+                    <li key={`${h.at}-${i}`} className="flex items-center gap-2">
+                      <StatusBadge status={h.status} />
+                      <span className="text-muted-foreground">{fmtDate(h.at)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
         <div className="grid gap-3 text-sm sm:grid-cols-2">
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Client</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || "No mobile"}</div><div className="text-muted-foreground">{customer?.address}</div></div>
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Job date</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
@@ -753,7 +896,12 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
         <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+        <DialogFooter className="sm:justify-between">
+          <Button variant="ghost" onClick={() => void removeOrder()}>
+            <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
+          </Button>
+          <Button variant="outline" onClick={onClose}>{t("close")}</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

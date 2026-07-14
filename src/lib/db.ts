@@ -3,6 +3,7 @@ import { replaceState, getState } from "./store";
 import type {
   Account,
   AccountTransfer,
+  AppUser,
   CapitalMovement,
   Customer,
   Supplier,
@@ -22,6 +23,7 @@ import type {
   Employee,
   PayrollEntry,
   CompanyInfo,
+  UserRole,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -184,7 +186,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps, mats, pAtts, prod, stks, stkLines,
+    accs, trfs, caps, mats, pAtts, prod, stks, stkLines, profs,
   ] = await Promise.all([
     supabase.from("customers").select("*").order("created_at"),
     supabase.from("suppliers").select("*").order("created_at"),
@@ -209,9 +211,10 @@ export async function refreshAll(): Promise<void> {
     supabase.from("production_logs").select("*").order("date"),
     supabase.from("stocktakes").select("*").order("date"),
     supabase.from("stocktake_lines").select("*"),
+    supabase.from("profiles").select("*").order("created_at"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, prod, stks, stkLines];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, prod, stks, stkLines, profs];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -343,6 +346,13 @@ export async function refreshAll(): Promise<void> {
       inventoryCategories.length > 0
         ? inventoryCategories
         : prev.inventoryCategories,
+    users: (profs.data ?? []).map((r: any): AppUser => ({
+      id: r.id,
+      name: r.name,
+      email: r.email ?? "",
+      role: r.role,
+      createdAt: r.created_at,
+    })),
     ...(company ? { company } : {}),
   });
 }
@@ -894,6 +904,53 @@ export async function deleteCategory(kind: "expense" | "inventory", name: string
   const { error } = await supabase
     .from("categories").delete().eq("kind", kind).eq("name", name);
   fail(error);
+  await refreshAll();
+}
+
+// ---------- users & roles (partners only) ----------
+
+/**
+ * Creating a login needs the service-role key, which must never live in the
+ * browser — so this calls the `admin-users` edge function, which re-checks that
+ * the caller really is a partner before doing anything.
+ */
+export async function createUser(u: {
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+}) {
+  const { data, error } = await supabase.functions.invoke("admin-users", {
+    body: { action: "create", ...u },
+  });
+  if (error) {
+    // The function returns a readable message in the body on 4xx.
+    const detail = (data as any)?.error;
+    throw new Error(detail ?? error.message);
+  }
+  if ((data as any)?.error) throw new Error((data as any).error);
+  await refreshAll();
+}
+
+/** Role changes are guarded by RLS too: an accountant's update simply fails. */
+export async function updateUserRole(id: string, role: UserRole) {
+  const { error } = await supabase.from("profiles").update({ role }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateUserName(id: string, name: string) {
+  const { error } = await supabase.from("profiles").update({ name }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteUser(id: string) {
+  const { data, error } = await supabase.functions.invoke("admin-users", {
+    body: { action: "delete", id },
+  });
+  if (error) throw new Error((data as any)?.error ?? error.message);
+  if ((data as any)?.error) throw new Error((data as any).error);
   await refreshAll();
 }
 

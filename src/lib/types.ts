@@ -236,6 +236,17 @@ export interface CompanyInfo {
   currency: string;
 }
 
+export type UserRole = "partner" | "accountant";
+
+/** A login on the system. `partner` = full access, `accountant` = no deletes. */
+export interface AppUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
 export interface AppState {
   customers: Customer[];
   suppliers: Supplier[];
@@ -255,6 +266,7 @@ export interface AppState {
   payroll: PayrollEntry[];
   expenseCategories: string[];
   inventoryCategories: string[];
+  users: AppUser[];
   company: CompanyInfo;
   language: "ar" | "en";
 }

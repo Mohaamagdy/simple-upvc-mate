@@ -1,0 +1,102 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+/**
+ * Creating a login requires the service-role key, which must NEVER reach the
+ * browser. So it lives here, on the server, behind two checks:
+ *   1. the caller must be signed in (verify_jwt is on), and
+ *   2. the caller's profile role must be 'partner'.
+ * An accountant calling this gets a 403, even with a valid token.
+ *
+ * Deployed to the Supabase project as the `admin-users` function.
+ */
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+
+  try {
+    const admin = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+
+    const jwt = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
+    const { data: caller } = await admin.auth.getUser(jwt);
+    if (!caller?.user) return json({ error: "Not signed in" }, 401);
+
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("role")
+      .eq("id", caller.user.id)
+      .single();
+
+    if (profile?.role !== "partner") {
+      return json({ error: "Partners only" }, 403);
+    }
+
+    const body = await req.json();
+    const action = body.action ?? "create";
+
+    if (action === "create") {
+      const { email, password, name, role } = body;
+      if (!email || !password || !name) {
+        return json({ error: "Email, password and name are required" }, 400);
+      }
+      if (role !== "partner" && role !== "accountant") {
+        return json({ error: "Role must be partner or accountant" }, 400);
+      }
+      if (String(password).length < 8) {
+        return json({ error: "Password must be at least 8 characters" }, 400);
+      }
+
+      const { data: created, error } = await admin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+      });
+      if (error || !created?.user) {
+        return json({ error: error?.message ?? "Could not create user" }, 400);
+      }
+
+      const { error: pErr } = await admin
+        .from("profiles")
+        .insert({ id: created.user.id, name, role, email });
+
+      if (pErr) {
+        // Don't leave an orphan login with no profile behind.
+        await admin.auth.admin.deleteUser(created.user.id);
+        return json({ error: pErr.message }, 400);
+      }
+
+      return json({ ok: true, id: created.user.id });
+    }
+
+    if (action === "delete") {
+      const { id } = body;
+      if (!id) return json({ error: "id is required" }, 400);
+      if (id === caller.user.id) {
+        return json({ error: "You cannot delete your own login" }, 400);
+      }
+      const { error } = await admin.auth.admin.deleteUser(id);
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true });
+    }
+
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+  }
+});

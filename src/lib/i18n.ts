@@ -230,6 +230,29 @@ const dict = {
     itemsCounted: "أصناف معدودة",
     itemsWrong: "أصناف بها فرق",
     nothingCounted: "لم تُدخل أي عدد",
+    // --- orders confirmation, payments module, users ---
+    confirmApprove:
+      "باعتماد الطلب يُحتسب ضمن الإيرادات ومستحقات العملاء وتوقع السيولة. هل توافق؟",
+    quotationNotRevenue:
+      "عرض السعر لا يُحتسب إيراداً ولا مستحقاً قبل الاعتماد.",
+    collections: "تحصيلات العملاء",
+    supplierPayments: "مدفوعات الموردين",
+    addCollection: "تحصيل من عميل",
+    addSupplierPayment: "دفع لمورد",
+    order: "الطلب",
+    purchase: "الفاتورة",
+    outstanding: "المتبقي",
+    noOpenOrders: "لا توجد طلبات معتمدة عليها مستحقات",
+    noOpenPurchases: "لا توجد فواتير عليها مستحقات",
+    users: "المستخدمون",
+    addUser: "مستخدم جديد",
+    email: "البريد الإلكتروني",
+    password: "كلمة المرور",
+    partnerRole: "شريك (صلاحيات كاملة)",
+    accountantRole: "محاسب (إضافة وتعديل بدون حذف)",
+    usersHint:
+      "الشركاء فقط يمكنهم إضافة مستخدمين أو تغيير الصلاحيات.",
+    partnersOnly: "للشركاء فقط",
   },
   en: {
     appName: "uPVC Workshop",
@@ -460,6 +483,28 @@ const dict = {
     itemsCounted: "items counted",
     itemsWrong: "Items with a difference",
     nothingCounted: "Nothing was counted",
+    // --- orders confirmation, payments module, users ---
+    confirmApprove:
+      "Approving this job counts it as revenue, as money owed by the customer, and in the cash forecast. Continue?",
+    quotationNotRevenue:
+      "A quotation is not revenue and is not owed to us until it is approved.",
+    collections: "Customer collections",
+    supplierPayments: "Supplier payments",
+    addCollection: "Collect from customer",
+    addSupplierPayment: "Pay a supplier",
+    order: "Job",
+    purchase: "Invoice",
+    outstanding: "Outstanding",
+    noOpenOrders: "No approved jobs with money outstanding",
+    noOpenPurchases: "No invoices with money outstanding",
+    users: "Users",
+    addUser: "New user",
+    email: "Email",
+    password: "Password",
+    partnerRole: "Partner (full access)",
+    accountantRole: "Accountant (add & edit, no delete)",
+    usersHint: "Only partners can add users or change roles.",
+    partnersOnly: "Partners only",
   },
 } as const;
 

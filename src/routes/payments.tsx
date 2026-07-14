@@ -1,0 +1,466 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, Plus, Trash2 } from "lucide-react";
+import { useStore } from "@/lib/store";
+import {
+  addPayment,
+  addSupplierPayment,
+  deletePayment,
+  deleteSupplierPayment,
+} from "@/lib/db";
+import { useT } from "@/lib/i18n";
+import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { isSold } from "@/lib/finance";
+import { AccountSelect } from "@/components/AccountSelect";
+import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/payments")({
+  component: Payments,
+});
+
+/**
+ * One place for the accountant to log every movement of money with a customer
+ * or a supplier. The same records power the treasury, so nothing is entered
+ * twice: a collection here IS money arriving in an account.
+ */
+function Payments() {
+  const t = useT();
+  const s = useStore((x) => x);
+  const [collectOpen, setCollectOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
+
+  const customerName = (orderId: string) => {
+    const order = s.orders.find((o) => o.id === orderId);
+    if (!order) return "—";
+    const c = s.customers.find((x) => x.id === order.customerId);
+    return `${c?.name ?? "—"} · ${order.number}`;
+  };
+
+  const supplierName = (purchaseId: string) => {
+    const p = s.purchases.find((x) => x.id === purchaseId);
+    if (!p) return "—";
+    return s.suppliers.find((x) => x.id === p.supplierId)?.name ?? "—";
+  };
+
+  const accountName = (id?: string | null) =>
+    id ? (s.accounts.find((a) => a.id === id)?.name ?? "—") : t("noAccount");
+
+  const collections = useMemo(
+    () => [...s.payments].sort((a, b) => (a.date < b.date ? 1 : -1)),
+    [s.payments],
+  );
+  const paidOut = useMemo(
+    () => [...s.supplierPayments].sort((a, b) => (a.date < b.date ? 1 : -1)),
+    [s.supplierPayments],
+  );
+
+  const totalIn = collections.reduce((a, p) => a + p.amount, 0);
+  const totalOut = paidOut.reduce((a, p) => a + p.amount, 0);
+
+  // Only approved jobs owe us money — a quotation nobody signed does not.
+  const owedByCustomers = s.orders
+    .filter(isSold)
+    .reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
+  const owedToSuppliers = s.purchases.reduce(
+    (a, p) => a + Math.max(0, p.total - p.paid),
+    0,
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title={t("payments")}
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setPayOpen(true)}>
+              <ArrowUpRight className="h-4 w-4 me-1" /> {t("addSupplierPayment")}
+            </Button>
+            <Button onClick={() => setCollectOpen(true)}>
+              <ArrowDownLeft className="h-4 w-4 me-1" /> {t("addCollection")}
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <StatCard label={t("totalCollections")} value={fmtMoney(totalIn)} tone="success" />
+        <StatCard label={t("supplierPayments")} value={fmtMoney(totalOut)} tone="warning" />
+        <StatCard
+          label={t("receivables")}
+          value={fmtMoney(owedByCustomers)}
+          tone="info"
+        />
+        <StatCard
+          label={t("payables")}
+          value={fmtMoney(owedToSuppliers)}
+          tone="destructive"
+        />
+      </div>
+
+      <h2 className="mt-6 mb-3 font-semibold">{t("collections")}</h2>
+      {collections.length === 0 ? (
+        <div className="card-surface">
+          <EmptyState>{t("empty")}</EmptyState>
+        </div>
+      ) : (
+        <div className="card-surface overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th className="p-3 text-start">{t("date")}</th>
+                <th className="p-3 text-start">{t("customer")}</th>
+                <th className="p-3 text-start">{t("receivedIn")}</th>
+                <th className="p-3 text-start">{t("notes")}</th>
+                <th className="p-3 text-start">{t("amount")}</th>
+                <th className="p-3 text-start" />
+              </tr>
+            </thead>
+            <tbody>
+              {collections.map((p) => (
+                <tr key={p.id} className="border-t border-border">
+                  <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
+                  <td className="p-3 font-medium">{customerName(p.orderId)}</td>
+                  <td className="p-3 text-muted-foreground">
+                    {accountName(p.accountId)}
+                  </td>
+                  <td className="p-3 text-muted-foreground">{p.note}</td>
+                  <td className="p-3 font-semibold text-success">
+                    +{fmtMoney(p.amount)}
+                  </td>
+                  <td className="p-3">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => void deletePayment(p.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 className="mt-6 mb-3 font-semibold">{t("supplierPayments")}</h2>
+      {paidOut.length === 0 ? (
+        <div className="card-surface">
+          <EmptyState>{t("empty")}</EmptyState>
+        </div>
+      ) : (
+        <div className="card-surface overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th className="p-3 text-start">{t("date")}</th>
+                <th className="p-3 text-start">{t("supplier")}</th>
+                <th className="p-3 text-start">{t("paidFrom")}</th>
+                <th className="p-3 text-start">{t("notes")}</th>
+                <th className="p-3 text-start">{t("amount")}</th>
+                <th className="p-3 text-start" />
+              </tr>
+            </thead>
+            <tbody>
+              {paidOut.map((p) => (
+                <tr key={p.id} className="border-t border-border">
+                  <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
+                  <td className="p-3 font-medium">{supplierName(p.purchaseId)}</td>
+                  <td className="p-3 text-muted-foreground">
+                    {accountName(p.accountId)}
+                  </td>
+                  <td className="p-3 text-muted-foreground">{p.note}</td>
+                  <td className="p-3 font-semibold text-destructive">
+                    −{fmtMoney(p.amount)}
+                  </td>
+                  <td className="p-3">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => void deleteSupplierPayment(p.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <CollectDialog open={collectOpen} setOpen={setCollectOpen} />
+      <PaySupplierDialog open={payOpen} setOpen={setPayOpen} />
+    </div>
+  );
+}
+
+function CollectDialog({
+  open,
+  setOpen,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const s = useStore((x) => x);
+  const [orderId, setOrderId] = useState("");
+  const [amount, setAmount] = useState(0);
+  const [date, setDate] = useState(todayISO());
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+
+  // Only approved jobs can be collected against.
+  const openOrders = useMemo(
+    () =>
+      s.orders
+        .filter((o) => isSold(o) && o.total - o.paid > 0)
+        .map((o) => ({
+          order: o,
+          customer: s.customers.find((c) => c.id === o.customerId)?.name ?? "—",
+          outstanding: o.total - o.paid,
+        })),
+    [s.orders, s.customers],
+  );
+
+  const selected = openOrders.find((o) => o.order.id === orderId);
+
+  const submit = async () => {
+    if (!orderId || amount <= 0) {
+      toast.error(t("amount"));
+      return;
+    }
+    if (!accountId && s.accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
+    try {
+      await addPayment({ orderId, amount, date, note, accountId });
+      setAmount(0);
+      setNote("");
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("addCollection")}</DialogTitle>
+        </DialogHeader>
+        {openOrders.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {t("noOpenOrders")}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <Label>{t("order")}</Label>
+              <Select value={orderId} onValueChange={setOrderId}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("customer")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {openOrders.map((o) => (
+                    <SelectItem key={o.order.id} value={o.order.id}>
+                      {o.customer} · {o.order.number} · {fmtMoney(o.outstanding)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selected && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("outstanding")}: {fmtMoney(selected.outstanding)}
+                </p>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>{t("amount")}</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <Label>{t("date")}</Label>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+              </div>
+            </div>
+            <AccountSelect
+              label={t("receivedIn")}
+              value={accountId}
+              onChange={setAccountId}
+            />
+            <div>
+              <Label>{t("notes")}</Label>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={submit} disabled={openOrders.length === 0}>
+            <Plus className="h-4 w-4 me-1" /> {t("save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PaySupplierDialog({
+  open,
+  setOpen,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const s = useStore((x) => x);
+  const [purchaseId, setPurchaseId] = useState("");
+  const [amount, setAmount] = useState(0);
+  const [date, setDate] = useState(todayISO());
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+
+  const openPurchases = useMemo(
+    () =>
+      s.purchases
+        .filter((p) => p.total - p.paid > 0)
+        .map((p) => ({
+          purchase: p,
+          supplier: s.suppliers.find((x) => x.id === p.supplierId)?.name ?? "—",
+          outstanding: p.total - p.paid,
+        })),
+    [s.purchases, s.suppliers],
+  );
+
+  const selected = openPurchases.find((p) => p.purchase.id === purchaseId);
+
+  const submit = async () => {
+    if (!purchaseId || amount <= 0) {
+      toast.error(t("amount"));
+      return;
+    }
+    if (!accountId && s.accounts.length > 0) {
+      toast.error(t("chooseAccount"));
+      return;
+    }
+    try {
+      await addSupplierPayment({ purchaseId, amount, date, note, accountId });
+      setAmount(0);
+      setNote("");
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("addSupplierPayment")}</DialogTitle>
+        </DialogHeader>
+        {openPurchases.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {t("noOpenPurchases")}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <Label>{t("purchase")}</Label>
+              <Select value={purchaseId} onValueChange={setPurchaseId}>
+                <SelectTrigger>
+                  <SelectValue placeholder={t("supplier")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {openPurchases.map((p) => (
+                    <SelectItem key={p.purchase.id} value={p.purchase.id}>
+                      {p.supplier} · {fmtDate(p.purchase.date)} ·{" "}
+                      {fmtMoney(p.outstanding)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selected && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("outstanding")}: {fmtMoney(selected.outstanding)}
+                </p>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>{t("amount")}</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <Label>{t("date")}</Label>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+              </div>
+            </div>
+            <AccountSelect
+              label={t("paidFrom")}
+              value={accountId}
+              onChange={setAccountId}
+            />
+            <div>
+              <Label>{t("notes")}</Label>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={submit} disabled={openPurchases.length === 0}>
+            <Plus className="h-4 w-4 me-1" /> {t("save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

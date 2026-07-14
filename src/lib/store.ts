@@ -42,6 +42,7 @@ const defaultState: AppState = {
     "إكسسوارات",
     "مستهلكات",
   ],
+  users: [],
   company: {
     name: "ورشة uPVC",
     phone: "",

@@ -116,6 +116,19 @@ final quotation file + drawings are attached to an order with a few fields
 - `0006_phase3_production.sql` — RUN ✔ (applied via Supabase MCP). Phase 3:
   `stocktakes` + `stocktake_lines` (counted vs system qty, with unit cost),
   `production_logs` (m² and pieces actually made per job).
+- `0007_users_and_roles.sql` — RUN ✔ (applied via Supabase MCP). `profiles.email`
+  (backfilled from auth.users) + policies letting PARTNERS update/delete any
+  profile (the accountant can still only touch their own row).
+
+## Edge functions
+
+- `admin-users` (supabase/functions/admin-users/index.ts) — DEPLOYED ✔,
+  `verify_jwt: true`. Creating a login needs the service-role key, which must
+  never reach the browser, so it lives here. It re-checks that the caller's
+  profile role is `partner` before creating/deleting anyone (an accountant with
+  a valid token gets 403). If the profile insert fails it deletes the orphan
+  login. Called from `db.createUser()` / `db.deleteUser()` via
+  `supabase.functions.invoke`.
 
 ## Phase 0 — DONE ✔ (working on Lovable preview, 2026-07-14)
 
@@ -191,6 +204,26 @@ moment it was typed in, and profit ignored materials entirely.
   detail): m² and pieces actually made, per job, per day. "m² produced" is now
   measured, not assumed equal to "m² contracted".
 
+## Order confirmation, payments module, users (shipped 2026-07-14)
+
+- **Order confirmation — this was a hole**: nothing in the UI ever called
+  `setOrderStatus`, so every job was stuck at `quotation`. Since Phase 2 only
+  counts revenue from `approved` onward, the P&L would have read zero forever.
+  The order detail now has the status workflow (`NEXT_STATUS` in orders.tsx):
+  quotation → approved → in_production → ready_for_installation → installing →
+  completed, with cancel available early. Approving asks for confirmation,
+  because that is the moment a job becomes revenue + a receivable + part of the
+  forecast. The list gained a status column and a status filter; the detail
+  shows the status timeline.
+- **Payments module** (`/payments`): one screen for the accountant — all
+  customer collections and all supplier payments, each tagged to an account,
+  with outstanding totals. Only APPROVED jobs can be collected against.
+  The per-order and per-purchase dialogs still work; same records, same tables.
+- **Users & roles** (Settings → Users, partners only): create a login with a
+  name/email/password/role, change roles, delete. Enforced in THREE places, not
+  just the UI: the edge function checks the caller is a partner, RLS restricts
+  profile updates to partners, and delete-anything is already partner-only.
+
 ## Immediate TODOs (next session start here)
 
 0. **Enter reality**: set the real opening balances on the 3 accounts
@@ -201,9 +234,8 @@ moment it was typed in, and profit ignored materials entirely.
 
 1. Verify preview test passed fully; then **Publish** to production
    (user clicks Publish, or `Lovable:deploy_project`).
-2. Create remaining users in Supabase dashboard (Auth → Users, auto-confirm):
-   2nd partner + Amir (role partner), accountant (role accountant) — then
-   insert profiles rows via SQL (same pattern used for Mohamed).
+2. Add the other users from Settings → Users (no longer needs the Supabase
+   dashboard): 2nd partner + Amir (partner), accountant (accountant).
 4. Triage Lovable "Security: 7 issues" banner — user should paste the list.
    Do NOT let user click "Try to fix all" (spends credits, unreviewed changes).
    Most suggestions (email auth, profiles, RLS, protected routes) already done.
