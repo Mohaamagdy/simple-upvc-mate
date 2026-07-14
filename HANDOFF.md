@@ -123,6 +123,8 @@ final quotation file + drawings are attached to an order with a few fields
   `orders.production_started_at/_ended_at/installation_started_at/installed_at`
   (+ `_by` columns) and **DROPS `production_logs`** — production is stamped by
   button press now, not typed. (Table was empty; nothing lost.)
+- `0009_technician_role.sql` — RUN ✔ (applied via Supabase MCP). THE TECHNICIAN
+  ROLE. See the section below — read it before touching RLS again.
 
 ## Edge functions
 
@@ -253,6 +255,35 @@ User's decision: the technician presses buttons; nobody types m² or hours.
   `producedInPeriod()` (= area of jobs whose production actually ENDED in the
   window — a fact, not a typed number), `installedInPeriod()`, `backlogArea()`.
   `summariseStocktake()` still lives here.
+
+## Roles (three, enforced in the DATABASE — not the UI)
+
+| Role | Can do |
+|---|---|
+| `partner` | everything, including deletes |
+| `accountant` | add & edit everything; NO deletes |
+| `technician` | start/end production. **No money at all.** |
+
+The technician lock is real, not cosmetic. Hiding menu items would only be a
+suggestion — anyone with a login and a browser console can call the API.
+
+- `is_money_user()` = role in (partner, accountant). Every money/HR/supplier
+  table (orders, payments, expenses, payroll, accounts, purchases, suppliers,
+  inventory, stocktakes, …) now has `read/insert/update money users` policies
+  instead of the old `read all`. A technician querying them gets nothing.
+- The technician sees jobs through the **`production_jobs` view**, which simply
+  does not contain `total`, `paid`, or any cost column.
+- `advance_order_stage(uuid, text)` — SECURITY DEFINER — is now the ONLY way
+  any role moves a job between stages. It stamps the time from the DATABASE
+  clock, records who pressed it, and refuses a technician anything except
+  `in_production` / `ready_for_installation`. Technicians cannot UPDATE `orders`
+  directly at all, so they cannot edit a job's price on the way past.
+- Client: `db.refreshAll()` checks the role first and calls
+  `refreshForTechnician()` — which asks ONLY for what they may read. Asking for
+  a forbidden table would fail the whole load. **If you add a new table, add it
+  to the money list in 0009 and decide whether the technician path needs it.**
+- `AppShell` shows technicians only `/production` and blocks other paths (cosmetic
+  layer on top of the real DB enforcement).
 
 ## Immediate TODOs (next session start here)
 

@@ -44,12 +44,25 @@ const navItems = [
   { to: "/settings", key: "settings" as const, icon: Settings },
 ];
 
+/**
+ * The technician's shop floor. Everything else is money, and they don't get it
+ * — the database refuses them those tables anyway. This just stops them from
+ * staring at screens that would only ever show zeros.
+ */
+const TECHNICIAN_PATHS = ["/production"];
+
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
   const lang = useLang();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
   const { profile, signOut } = useAuth();
+
+  const isTechnician = profile?.role === "technician";
+  const items = isTechnician
+    ? navItems.filter((n) => TECHNICIAN_PATHS.includes(n.to))
+    : navItems;
+  const allowed = !isTechnician || TECHNICIAN_PATHS.includes(path);
 
   const toggleLang = () => setLanguage(lang === "ar" ? "en" : "ar");
 
@@ -79,7 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav className="p-3 space-y-1 overflow-y-auto h-[calc(100vh-4rem)]">
-          {navItems.map((it) => {
+          {items.map((it) => {
             const active = it.exact ? path === it.to : path.startsWith(it.to);
             const Icon = it.icon;
             return (
@@ -123,9 +136,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
             <div className="text-sm text-muted-foreground truncate">
               {t(
-                (navItems.find((n) =>
+                (items.find((n) =>
                   n.exact ? path === n.to : path.startsWith(n.to),
-                )?.key ?? "dashboard") as any,
+                )?.key ?? (isTechnician ? "production" : "dashboard")) as any,
               )}
             </div>
           </div>
@@ -151,7 +164,21 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
-        <main className="flex-1 p-4 lg:p-6 min-w-0">{children}</main>
+        <main className="flex-1 p-4 lg:p-6 min-w-0">
+          {allowed ? (
+            children
+          ) : (
+            <div className="card-surface p-8 text-center">
+              <p className="text-sm text-muted-foreground">{t("notYourScreen")}</p>
+              <Link
+                to="/production"
+                className="mt-3 inline-block text-sm text-primary"
+              >
+                {t("production")} →
+              </Link>
+            </div>
+          )}
+        </main>
       </div>
     </div>
   );

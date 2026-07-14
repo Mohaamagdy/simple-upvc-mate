@@ -27,7 +27,7 @@ export const supabase = createClient(url, anonKey, {
   },
 });
 
-export type UserRole = "partner" | "accountant";
+export type UserRole = "partner" | "accountant" | "technician";
 
 export interface Profile {
   id: string;

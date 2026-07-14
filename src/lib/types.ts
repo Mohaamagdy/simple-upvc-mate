@@ -230,9 +230,14 @@ export interface CompanyInfo {
   currency: string;
 }
 
-export type UserRole = "partner" | "accountant";
+export type UserRole = "partner" | "accountant" | "technician";
 
-/** A login on the system. `partner` = full access, `accountant` = no deletes. */
+/**
+ * A login on the system.
+ *   partner    — full access, can delete
+ *   accountant — add & edit, no deletes
+ *   technician — the shop floor only: start/end production. No money at all.
+ */
 export interface AppUser {
   id: string;
   name: string;

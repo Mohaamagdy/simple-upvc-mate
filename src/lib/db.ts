@@ -172,7 +172,116 @@ const mapPayroll = (r: any): PayrollEntry => ({
 
 // ---------- load everything from the shared database ----------
 
+/** The role of whoever is signed in right now. Decides what we may even ask for. */
+async function currentUserRole(): Promise<UserRole | null> {
+  const { data: u } = await supabase.auth.getUser();
+  if (!u?.user) return null;
+  const { data } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", u.user.id)
+    .single();
+  return ((data as any)?.role as UserRole) ?? null;
+}
+
+/**
+ * The technician's world: jobs, and nothing else.
+ *
+ * They cannot read the money tables — the database refuses — so we must not
+ * even ask, or every load would fail. They see jobs through the
+ * `production_jobs` view, which contains no prices at all.
+ */
+async function refreshForTechnician(): Promise<void> {
+  const [jobs, comp, profs] = await Promise.all([
+    supabase.from("production_jobs").select("*").order("date"),
+    supabase.from("company_settings").select("*").limit(1),
+    supabase.from("profiles").select("*").order("created_at"),
+  ]);
+
+  const firstError = [jobs, comp, profs].find((r) => r.error)?.error;
+  if (firstError) throw new Error(firstError.message);
+
+  // Just enough of an Order for the production screen. The money fields are
+  // zero because this user is never given them — not hidden, absent.
+  const orders: Order[] = (jobs.data ?? []).map((r: any) => ({
+    id: r.id,
+    number: r.number,
+    customerId: r.customer_id,
+    date: r.date,
+    items: [],
+    itemCount: r.item_count ?? undefined,
+    totalArea: r.total_area != null ? Number(r.total_area) : undefined,
+    total: 0,
+    paid: 0,
+    materialBudget: 0,
+    status: r.status as OrderStatus,
+    notes: r.notes ?? "",
+    createdAt: r.created_at,
+    statusHistory: [],
+    attachments: [],
+    productionStartedAt: r.production_started_at ?? null,
+    productionEndedAt: r.production_ended_at ?? null,
+    installationStartedAt: r.installation_started_at ?? null,
+    installedAt: r.installed_at ?? null,
+  }));
+
+  const seen = new Set<string>();
+  const customers: Customer[] = [];
+  for (const r of (jobs.data ?? []) as any[]) {
+    if (seen.has(r.customer_id)) continue;
+    seen.add(r.customer_id);
+    customers.push({
+      id: r.customer_id,
+      name: r.customer_name,
+      mobile: r.customer_mobile ?? "",
+      address: "",
+      notes: "",
+      createdAt: r.created_at,
+    });
+  }
+
+  const compRow = (comp.data ?? [])[0];
+
+  replaceState({
+    customers,
+    orders,
+    suppliers: [],
+    orderMaterials: [],
+    stocktakes: [],
+    payments: [],
+    accounts: [],
+    transfers: [],
+    capitalMovements: [],
+    inventory: [],
+    purchases: [],
+    supplierPayments: [],
+    expenses: [],
+    employees: [],
+    payroll: [],
+    users: (profs.data ?? []).map((r: any): AppUser => ({
+      id: r.id,
+      name: r.name,
+      email: r.email ?? "",
+      role: r.role,
+      createdAt: r.created_at,
+    })),
+    ...(compRow
+      ? {
+          company: {
+            name: compRow.name,
+            phone: compRow.phone,
+            address: compRow.address,
+            currency: compRow.currency || "ج.م",
+          },
+        }
+      : {}),
+  });
+}
+
 export async function refreshAll(): Promise<void> {
+  const role = await currentUserRole();
+  if (role === "technician") return refreshForTechnician();
+
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
@@ -461,43 +570,21 @@ export async function setOrderStatus(id: string, status: OrderStatus) {
 /**
  * Move a job to its next stage and STAMP it.
  *
- * The timestamp is taken here, at the moment of the click, not typed by anyone:
- *   in_production          → production started (technician pressed Start)
- *   ready_for_installation → production ended   (technician pressed End)
- *   installing             → installation started
- *   completed              → installed          (accountant marked it done)
+ * This goes through the `advance_order_stage` function in the database, which:
+ *   - takes the timestamp from the DATABASE clock (not a browser's, not typed),
+ *   - records who pressed the button,
+ *   - refuses a technician anything except starting and ending production.
  *
- * Every route into this — the Production screen, the Installation screen, the
- * order detail — goes through here, so a job can never be advanced without
- * leaving a trace of who moved it and when.
+ * The technician cannot UPDATE the orders table at all (RLS forbids it), so
+ * this is also the only way they can move a job — they cannot edit its price
+ * on the way past.
  */
 export async function advanceOrder(id: string, status: OrderStatus) {
-  const { data: u } = await supabase.auth.getUser();
-  const who = u?.user?.id ?? null;
-  const now = new Date().toISOString();
-
-  const patch: Record<string, unknown> = { status };
-  if (status === "in_production") {
-    patch.production_started_at = now;
-    patch.production_started_by = who;
-  } else if (status === "ready_for_installation") {
-    patch.production_ended_at = now;
-    patch.production_ended_by = who;
-  } else if (status === "installing") {
-    patch.installation_started_at = now;
-  } else if (status === "completed") {
-    patch.installed_at = now;
-    patch.installed_by = who;
-  }
-
-  const { error } = await supabase.from("orders").update(patch).eq("id", id);
-  fail(error);
-
-  await supabase.from("order_status_history").insert({
-    order_id: id,
-    status,
-    changed_by: who,
+  const { error } = await supabase.rpc("advance_order_stage", {
+    p_order: id,
+    p_status: status,
   });
+  fail(error);
   await refreshAll();
 }
 

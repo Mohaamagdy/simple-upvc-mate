@@ -266,6 +266,8 @@ const dict = {
     password: "كلمة المرور",
     partnerRole: "شريك (صلاحيات كاملة)",
     accountantRole: "محاسب (إضافة وتعديل بدون حذف)",
+    technicianRole: "فني إنتاج (بدء/إنهاء فقط — بدون أي بيانات مالية)",
+    notYourScreen: "هذه الشاشة غير متاحة لصلاحيتك.",
     usersHint:
       "الشركاء فقط يمكنهم إضافة مستخدمين أو تغيير الصلاحيات.",
     partnersOnly: "للشركاء فقط",
@@ -535,6 +537,8 @@ const dict = {
     password: "Password",
     partnerRole: "Partner (full access)",
     accountantRole: "Accountant (add & edit, no delete)",
+    technicianRole: "Technician (start/end production only — no money)",
+    notYourScreen: "This screen isn't available for your role.",
     usersHint: "Only partners can add users or change roles.",
     partnersOnly: "Partners only",
   },

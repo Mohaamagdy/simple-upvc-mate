@@ -55,8 +55,11 @@ Deno.serve(async (req: Request) => {
       if (!email || !password || !name) {
         return json({ error: "Email, password and name are required" }, 400);
       }
-      if (role !== "partner" && role !== "accountant") {
-        return json({ error: "Role must be partner or accountant" }, 400);
+      if (role !== "partner" && role !== "accountant" && role !== "technician") {
+        return json(
+          { error: "Role must be partner, accountant or technician" },
+          400,
+        );
       }
       if (String(password).length < 8) {
         return json({ error: "Password must be at least 8 characters" }, 400);
