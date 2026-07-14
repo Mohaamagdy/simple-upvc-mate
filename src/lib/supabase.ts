@@ -10,8 +10,9 @@ import { createClient } from "@supabase/supabase-js";
  * Values are read from Vite env vars first so local dev can use a .env file;
  * the constants below are the deployed fallback (filled after provisioning).
  */
-const FALLBACK_URL = "__SUPABASE_URL__"; // TODO: fill after DB provisioning
-const FALLBACK_ANON_KEY = "__SUPABASE_ANON_KEY__"; // TODO: fill after DB provisioning
+const FALLBACK_URL = "https://olbqfadgnjpbywepzapc.supabase.co";
+const FALLBACK_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9sYnFmYWRnbmpwYnl3ZXB6YXBjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMDk5ODAsImV4cCI6MjA5OTU4NTk4MH0.SBto4PkPVt2GqxMjG6XJR0vaDtm3QMBUVrfTwiSI3FA";
 
 const url = import.meta.env.VITE_SUPABASE_URL ?? FALLBACK_URL;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? FALLBACK_ANON_KEY;
