@@ -209,6 +209,8 @@ export interface Employee {
   name: string;
   role: string;
   baseSalary: number;
+  /** People leave rather than get erased — their salary history must survive. */
+  active: boolean;
 }
 
 export interface PayrollEntry {

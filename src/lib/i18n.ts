@@ -268,6 +268,15 @@ const dict = {
     accountantRole: "محاسب (إضافة وتعديل بدون حذف)",
     technicianRole: "فني إنتاج (بدء/إنهاء فقط — بدون أي بيانات مالية)",
     notYourScreen: "هذه الشاشة غير متاحة لصلاحيتك.",
+    employeesHint:
+      "للرواتب فقط — لا يعني أن لديه حساب دخول. من ترك العمل يُوقَّف ولا يُحذف.",
+    deactivate: "إيقاف",
+    reactivate: "إعادة تفعيل",
+    deactivated: "تم إيقاف الموظف",
+    reactivated: "تمت إعادة التفعيل",
+    leftTheCompany: "ترك العمل",
+    employeeHasPayroll:
+      "لا يمكن حذف موظف له رواتب مسجلة — استخدم \"إيقاف\" للحفاظ على سجل رواتبه.",
     usersHint:
       "الشركاء فقط يمكنهم إضافة مستخدمين أو تغيير الصلاحيات.",
     partnersOnly: "للشركاء فقط",
@@ -539,6 +548,15 @@ const dict = {
     accountantRole: "Accountant (add & edit, no delete)",
     technicianRole: "Technician (start/end production only — no money)",
     notYourScreen: "This screen isn't available for your role.",
+    employeesHint:
+      "For payroll only — this does not give anyone a login. People who leave are deactivated, not deleted.",
+    deactivate: "Deactivate",
+    reactivate: "Reactivate",
+    deactivated: "Employee deactivated",
+    reactivated: "Employee reactivated",
+    leftTheCompany: "left the company",
+    employeeHasPayroll:
+      "This employee has salary records and can't be deleted — use Deactivate so their payroll history survives.",
     usersHint: "Only partners can add users or change roles.",
     partnersOnly: "Partners only",
   },

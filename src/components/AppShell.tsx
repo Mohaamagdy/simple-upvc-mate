@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
-import { setLanguage } from "@/lib/store";
+import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -57,6 +57,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
   const { profile, signOut } = useAuth();
+  const company = useStore((s) => s.company);
+
+  // The workshop's own name, once it has been set in Settings.
+  const brand = company.name?.trim() || t("appName");
+  const initial = brand.charAt(0) || "u";
 
   const isTechnician = profile?.role === "technician";
   const items = isTechnician
@@ -82,12 +87,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       >
         <div className="h-16 flex items-center px-5 border-b border-sidebar-border">
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-lg bg-primary text-primary-foreground grid place-items-center font-bold">
-              u
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-primary text-primary-foreground grid place-items-center font-bold">
+              {initial}
             </div>
-            <div className="font-semibold text-sidebar-foreground">
-              {t("appName")}
+            <div className="truncate font-semibold text-sidebar-foreground" title={brand}>
+              {brand}
             </div>
           </div>
         </div>

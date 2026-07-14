@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Plus, Trash2, UserPlus } from "lucide-react";
+import { Plus, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   updateCompany,
   addEmployee,
   deleteEmployee,
+  setEmployeeActive,
   addCategory,
   deleteCategory,
   createUser,
@@ -13,6 +14,7 @@ import {
   deleteUser,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { fmtMoney } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -308,14 +310,17 @@ function CompanyCard() {
 function EmployeesCard() {
   const t = useT();
   const employees = useStore((s) => s.employees);
+  const payroll = useStore((s) => s.payroll);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [salary, setSalary] = useState(0);
 
+  const hasPayroll = (id: string) => payroll.some((p) => p.employeeId === id);
+
   const add = async () => {
     if (!name.trim()) return;
     try {
-      await addEmployee({ name, role, baseSalary: salary });
+      await addEmployee({ name, role, baseSalary: salary, active: true });
       setName("");
       setRole("");
       setSalary(0);
@@ -324,18 +329,42 @@ function EmployeesCard() {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
-  const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+
+  const toggleActive = async (id: string, active: boolean) => {
     try {
-      await deleteEmployee(id);
+      await setEmployeeActive(id, active);
+      toast.success(active ? t("reactivated") : t("deactivated"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
 
+  /**
+   * Someone who has never been paid can simply be removed (a typo, say).
+   * Someone with salary history cannot — the database refuses, and we explain
+   * why instead of showing a foreign-key error.
+   */
+  const remove = async (id: string) => {
+    if (hasPayroll(id)) {
+      toast.error(t("employeeHasPayroll"));
+      return;
+    }
+    if (!confirm(t("areYouSure"))) return;
+    try {
+      await deleteEmployee(id);
+      toast.success(t("delete"));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      toast.error(msg === "EMPLOYEE_HAS_PAYROLL" ? t("employeeHasPayroll") : msg);
+    }
+  };
+
   return (
     <div className="card-surface p-4 space-y-3">
-      <h2 className="font-semibold">{t("employees")}</h2>
+      <div>
+        <h2 className="font-semibold">{t("employees")}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{t("employeesHint")}</p>
+      </div>
       <div className="grid grid-cols-[1fr_1fr_100px_auto] gap-2">
         <Input placeholder={t("name")} value={name} onChange={(e) => setName(e.target.value)} />
         <Input placeholder={t("role")} value={role} onChange={(e) => setRole(e.target.value)} />
@@ -351,16 +380,36 @@ function EmployeesCard() {
       </div>
       <ul className="divide-y divide-border">
         {employees.map((e) => (
-          <li key={e.id} className="flex items-center justify-between py-2 text-sm">
-            <div>
-              <div className="font-medium">{e.name}</div>
+          <li key={e.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+            <div className="min-w-0">
+              <div className={`font-medium ${!e.active ? "text-muted-foreground line-through" : ""}`}>
+                {e.name}
+              </div>
               <div className="text-xs text-muted-foreground">
-                {e.role} • {e.baseSalary}
+                {e.role} • {fmtMoney(e.baseSalary)}
+                {!e.active && ` • ${t("leftTheCompany")}`}
               </div>
             </div>
-            <Button variant="ghost" size="icon" onClick={() => remove(e.id)}>
-              <Trash2 className="h-4 w-4 text-destructive" />
-            </Button>
+            <div className="flex shrink-0 gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void toggleActive(e.id, !e.active)}
+              >
+                {e.active ? (
+                  <>
+                    <UserMinus className="h-4 w-4 me-1" /> {t("deactivate")}
+                  </>
+                ) : (
+                  t("reactivate")
+                )}
+              </Button>
+              {!hasPayroll(e.id) && (
+                <Button variant="ghost" size="icon" onClick={() => void remove(e.id)}>
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </Button>
+              )}
+            </div>
           </li>
         ))}
       </ul>

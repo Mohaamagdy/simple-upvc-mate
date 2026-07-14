@@ -125,6 +125,12 @@ final quotation file + drawings are attached to an order with a few fields
   button press now, not typed. (Table was empty; nothing lost.)
 - `0009_technician_role.sql` — RUN ✔ (applied via Supabase MCP). THE TECHNICIAN
   ROLE. See the section below — read it before touching RLS again.
+- `0010_employee_active.sql` — RUN ✔. `employees.active`. An employee with
+  payroll history CANNOT be deleted (FK from payroll_entries, correctly), so
+  leavers are deactivated instead: they drop out of the payroll dropdown while
+  every salary they were paid stays on record. `db.deleteEmployee` translates
+  the Postgres FK error (23503) into `EMPLOYEE_HAS_PAYROLL`, which the UI shows
+  as real advice rather than a database error.
 
 ## Edge functions
 
@@ -255,6 +261,21 @@ User's decision: the technician presses buttons; nobody types m² or hours.
   `producedInPeriod()` (= area of jobs whose production actually ENDED in the
   window — a fact, not a typed number), `installedInPeriod()`, `backlogArea()`.
   `summariseStocktake()` still lives here.
+
+## Settings — what actually does something
+
+| Card | Table | Effect |
+|---|---|---|
+| Company Info | `company_settings` (1 row) | **Currency** feeds `fmtMoney` everywhere. **Name** now shows in the sidebar. Phone/address are still stored but unused — they exist for a future printed quotation/invoice header. |
+| Employees | `employees` | Payroll dropdown + base-salary prefill. NOT logins — see Users. |
+| Expense categories | `categories` kind=expense | Expense form dropdown. |
+| Inventory categories | `categories` kind=inventory | Item category + inventory filter. |
+
+Categories are stored as TEXT on each expense/item, not as a foreign key. That
+is deliberate: deleting a category must not rewrite history. Old records keep
+the old label; the category simply stops being offered for new entries.
+
+
 
 ## Roles (three, enforced in the DATABASE — not the UI)
 

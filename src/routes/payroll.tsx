@@ -36,9 +36,15 @@ export const Route = createFileRoute("/payroll")({
 
 function Payroll() {
   const t = useT();
-  const employees = useStore((s) => s.employees);
+  const allEmployees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
   const accounts = useStore((s) => s.accounts);
+  // Only current staff can be added to a month's payroll; people who have left
+  // stay resolvable by name so their past salaries still read correctly.
+  const employees = useMemo(
+    () => allEmployees.filter((e) => e.active),
+    [allEmployees],
+  );
   const [month, setMonth] = useState(monthISO());
   const [open, setOpen] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
@@ -66,7 +72,7 @@ function Payroll() {
   );
 
   const empName = (id: string) =>
-    employees.find((e) => e.id === id)?.name ?? "-";
+    allEmployees.find((e) => e.id === id)?.name ?? "-";
 
   const submit = async () => {
     if (!form.employeeId) return;

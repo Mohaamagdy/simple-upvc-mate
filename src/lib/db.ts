@@ -157,6 +157,7 @@ const mapEmployee = (r: any): Employee => ({
   name: r.name,
   role: r.role,
   baseSalary: Number(r.base_salary),
+  active: r.active ?? true,
 });
 
 const mapPayroll = (r: any): PayrollEntry => ({
@@ -916,7 +917,7 @@ export async function deleteExpense(id: string) {
 
 export async function addEmployee(e: Omit<Employee, "id">) {
   const { error } = await supabase.from("employees").insert({
-    name: e.name, role: e.role, base_salary: e.baseSalary,
+    name: e.name, role: e.role, base_salary: e.baseSalary, active: e.active,
   });
   fail(error);
   await refreshAll();
@@ -927,14 +928,30 @@ export async function updateEmployee(id: string, e: Partial<Employee>) {
   if (e.name !== undefined) patch.name = e.name;
   if (e.role !== undefined) patch.role = e.role;
   if (e.baseSalary !== undefined) patch.base_salary = e.baseSalary;
+  if (e.active !== undefined) patch.active = e.active;
   const { error } = await supabase.from("employees").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
 }
 
+/** Take someone off the payroll without erasing what they were paid. */
+export async function setEmployeeActive(id: string, active: boolean) {
+  return updateEmployee(id, { active });
+}
+
+/**
+ * Deleting an employee who has ever been paid is refused by the database
+ * (payroll_entries points at them). That is correct — but a raw Postgres
+ * foreign-key error helps nobody, so translate it into the actual advice.
+ */
 export async function deleteEmployee(id: string) {
   const { error } = await supabase.from("employees").delete().eq("id", id);
-  fail(error);
+  if (error) {
+    if ((error as any).code === "23503") {
+      throw new Error("EMPLOYEE_HAS_PAYROLL");
+    }
+    throw new Error(error.message);
+  }
   await refreshAll();
 }
 
