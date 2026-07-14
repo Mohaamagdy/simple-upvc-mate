@@ -1,0 +1,140 @@
+# uPVC Workshop Hub — Project Handoff & Status
+
+> Context file for continuing work in a new chat. Last updated: 2026-07-14.
+> Phase 0 is COMPLETE and verified working on Lovable preview.
+
+## The business & purpose
+
+Three partners own a uPVC workshop in Egypt. Amir (3rd partner) manages and
+holds ALL money: cash, his Vodafone wallet, and bank accounts — the other two
+partners (incl. Mohamed Magdy, the user) have ZERO visibility. This app fixes
+that by documenting the business cycle. A junior accountant will be hired to
+operate it (data entry same-day for every money movement).
+
+**Philosophy: "highest efficiency with the simplest methods".** The app
+documents, it does not replace tools. Quotations stay in Excel — only the
+final quotation file + drawings are attached to an order with a few fields
+(item count, total area m², total amount).
+
+## Working agreement with Claude
+
+- Claude writes code LOCALLY on `D:\upvc-workshop-hub` and pushes to GitHub;
+  Lovable ingests from GitHub. NEVER use the Lovable AI agent (send_message)
+  for code — it costs credits. MCP read-only calls are fine.
+- Never rewrite published git history (see AGENTS.md). Normal commits only.
+- Discuss/plan together before big changes; commit as we go; push on request.
+- User runs SQL by pasting into the Supabase dashboard SQL editor
+  (Claude cannot run DDL — external Supabase is not Lovable-managed).
+
+## Infrastructure map (critical — was a source of bugs)
+
+| Thing | Value |
+|---|---|
+| Local repo | `D:\upvc-workshop-hub` |
+| **Correct GitHub remote (origin)** | `https://github.com/Mohaamagdy/simple-upvc-mate.git` |
+| Old/wrong repo (remote `old-hub`, do not push) | `github.com/Mohaamagdy/upvc-workshop-hub` |
+| Lovable project | "uPVC Workshop Hub", id `dac961c3-4581-4d43-8ba9-c4a9ee6c5c20` |
+| Lovable workspace | `wEBrb3sMChFUYj53awUK` (plan ktlo_2, low credits — enable_database returns 402) |
+| Published site | `simple-upvc-mate.lovable.app` |
+| Supabase (user's own external account, NOT Lovable-managed) | `https://olbqfadgnjpbywepzapc.supabase.co` |
+| Supabase anon key | committed in `src/lib/supabase.ts` and `.env` (public-safe, RLS protects) |
+| SQL editor | `supabase.com/dashboard/project/olbqfadgnjpbywepzapc/sql/new` |
+| First user | mohaamohmed@gmail.com = Mohamed Magdy, role `partner` (profile row created) |
+
+## Build system gotchas (hard-won lessons)
+
+1. **The project builds with BUN, not npm.** `bun.lock` + `bunfig.toml` are
+   authoritative. If package.json changes, regenerate the lock with
+   `bun install --lockfile-only` (bun installed globally on user machine via npm).
+2. **bunfig.toml has `minimumReleaseAge = 86400`** — refuses npm packages
+   published <24h ago. Check version age before adding deps
+   (`npm view <pkg> time`). supabase-js is pinned `^2.110.2` for this reason.
+3. **NEVER commit package-lock.json** (now gitignored) — a Windows lockfile
+   broke Lovable's Linux build.
+4. **User's antivirus quarantines any npm package named `lovable*`** —
+   local `npm run build` / dev server is blocked by missing
+   `@lovable.dev/vite-tanstack-config`. Workaround that worked once: manual
+   tarball extract via curl+tar, but npm re-deletes it on next install.
+5. **Full Linux build verification works in Claude's sandbox**: zip repo on
+   user machine (exclude node_modules/.git), `copy_file_user_to_claude`,
+   unzip, `npm i -g bun`, `bun install`, `bun run build`. This exactly
+   reproduces Lovable's pipeline and caught the real errors.
+
+## Architecture (after Phase 0)
+
+- **Stack**: TanStack Start (React, SSR on Cloudflare via nitro), Tailwind v4,
+  shadcn/ui, Arabic-first RTL with AR/EN toggle, sonner toasts.
+- **Data**: user's Supabase (Postgres + Auth + Storage).
+  - `src/lib/supabase.ts` — our client (URL/key + `isSupabaseConfigured`).
+  - `src/lib/store.ts` — in-memory state + `useStore` (useSyncExternalStore).
+    No localStorage persistence anymore except UI language.
+  - `src/lib/db.ts` — THE data layer: `refreshAll()` loads all tables in
+    parallel and maps snake_case→camelCase; ~30 typed mutation functions
+    (add/update/delete per entity) that write to Supabase then `refreshAll()`.
+    `paid` on orders/purchases is COMPUTED from payments tables (never stored).
+    Attachments upload to Storage bucket `attachments`; open/download via
+    `getAttachmentUrl()` signed URLs (1h).
+  - `src/lib/auth.tsx` — AuthProvider + AuthGate + Arabic login page.
+    Gate is dormant if `isSupabaseConfigured` is false. On login →
+    `refreshAll()`. Profile (name+role) fetched from `profiles`.
+  - `src/integrations/supabase/*` — Lovable's auto-generated duplicate client,
+    types.ts (generated from OUR schema — useful!), auth middleware.
+    Currently unused by our code; harmless. Cleanup candidate.
+- **Roles**: `partner` (full, can delete) / `accountant` (add/edit, NO delete —
+  enforced by RLS, not just UI). Delete for accountants fails at DB level.
+- **Audit**: order_status_history.changed_by, order_attachments.uploaded_by.
+- **Payroll**: unique(employee_id, month) — no double salary.
+
+## Database schema (migrations in `supabase/migrations/`)
+
+- `0001_phase0_init.sql` — 15 tables: profiles, customers, suppliers, orders
+  (+items jsonb, status check), order_status_history, order_attachments,
+  payments, inventory_items, purchases, purchase_items, supplier_payments,
+  expenses, employees, payroll_entries, company_settings (single row),
+  categories. RLS on all; storage bucket `attachments` + policies. RUN ✔
+- `0002_grants.sql` — grants for `authenticated` role (new Supabase projects
+  have no default privileges); `anon` gets nothing. RUN ✔
+- `0003_seed_categories.sql` — default expense/inventory categories.
+  **STATUS UNCONFIRMED — verify it was run** (Settings screen needs it to
+  manage categories properly; app falls back to hardcoded defaults if empty).
+
+## Phase 0 — DONE ✔ (working on Lovable preview, 2026-07-14)
+
+Login gate live; all 9 screens read/write the shared DB; files in cloud
+storage (10MB/file); payments are records; sign-out + user name in header;
+old browser test data intentionally abandoned (was test data only).
+Also fixed on the way: infinite re-render crash on /orders (unstable
+`useStore` selector using `.filter` — pattern to avoid; select stable array,
+derive with useMemo).
+
+## Immediate TODOs (next session start here)
+
+1. Verify preview test passed fully; then **Publish** to production
+   (user clicks Publish, or `Lovable:deploy_project`).
+2. Confirm `0003_seed_categories.sql` was run.
+3. Create remaining users in Supabase dashboard (Auth → Users, auto-confirm):
+   2nd partner + Amir (role partner), accountant (role accountant) — then
+   insert profiles rows via SQL (same pattern used for Mohamed).
+4. Triage Lovable "Security: 7 issues" banner — user should paste the list.
+   Do NOT let user click "Try to fix all" (spends credits, unreviewed changes).
+   Most suggestions (email auth, profiles, RLS, protected routes) already done.
+5. Nice-to-have cleanups: delete unused Lovable duplicate client OR adopt its
+   generated `types.ts` for type-safe queries; order number generation uses
+   orders.length+1 (gaps possible after deletes — consider a DB sequence).
+
+## Roadmap (agreed phases)
+
+- **Phase 1 — Money visibility (THE core pain)**: `accounts` table
+  (Cash–Amir, Vodafone–Amir, bank accounts added as discovered incl.
+  "unknown #1"); every payment/supplier payment/expense/salary tagged to an
+  account; transfers between accounts; opening balances; partner capital
+  in/drawings out; treasury dashboard (balance per account, total position,
+  in/out per week/month). Rule: no money moves without same-day logging.
+- **Phase 2 — Honest numbers**: revenue counts orders from `approved` onward
+  (quotations shown as pipeline); COGS/material cost in profit; equity
+  snapshot = cash + inventory value + receivables − payables ± capital.
+- **Phase 3 — Production & warehouse truth**: material-issue notes that
+  decrement stock per order + periodic stocktake with logged corrections
+  (BOTH, per user decision); production log so "m² produced" ≠ "m² contracted".
+- **Backlog**: in-app user invite (needs server function w/ service role),
+  role-based UI hiding of delete buttons, realtime sync between devices.
