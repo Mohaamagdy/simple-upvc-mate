@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { AppState } from "./types";
 
-const KEY = "upvc-workshop-state-v1";
+/**
+ * In-memory state container. Business data is loaded from the shared
+ * database (see db.ts) — nothing is persisted in the browser anymore,
+ * except the UI language preference.
+ */
+const LANG_KEY = "upvc-workshop-lang";
 
 const defaultState: AppState = {
   customers: [],
@@ -40,48 +45,44 @@ const defaultState: AppState = {
   language: "ar",
 };
 
-function load(): AppState {
-  if (typeof window === "undefined") return defaultState;
-  try {
-    const raw = window.localStorage.getItem(KEY);
-    if (!raw) return defaultState;
-    const parsed = JSON.parse(raw);
-    return { ...defaultState, ...parsed };
-  } catch {
-    return defaultState;
-  }
-}
-
 let state: AppState = defaultState;
-let hydrated = false;
 const listeners = new Set<() => void>();
-
-function persist() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {}
-}
 
 function emit() {
   for (const l of listeners) l();
 }
 
-function ensureHydrated() {
-  if (hydrated || typeof window === "undefined") return;
-  state = load();
-  hydrated = true;
+if (typeof window !== "undefined") {
+  const l = window.localStorage.getItem(LANG_KEY);
+  if (l === "ar" || l === "en") state = { ...state, language: l };
 }
 
 export function getState(): AppState {
-  ensureHydrated();
   return state;
 }
 
+/** Replace parts of the state with fresh data from the database. */
+export function replaceState(patch: Partial<AppState>) {
+  state = { ...state, ...patch };
+  emit();
+}
+
+export function setLanguage(lang: "ar" | "en") {
+  state = { ...state, language: lang };
+  try {
+    window.localStorage.setItem(LANG_KEY, lang);
+  } catch {}
+  emit();
+}
+
+/**
+ * @deprecated Transitional only: updates in-memory state without saving
+ * anywhere. Screens are being migrated to the db.ts mutations. Any screen
+ * still using this will appear to work but changes will NOT be shared or
+ * persisted.
+ */
 export function setState(update: (s: AppState) => AppState) {
-  ensureHydrated();
   state = update(state);
-  persist();
   emit();
 }
 

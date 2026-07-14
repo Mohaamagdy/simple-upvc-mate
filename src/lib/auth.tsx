@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured, type Profile } from "./supabase";
+import { refreshAll } from "./db";
 
 interface AuthState {
   session: Session | null;
@@ -61,6 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
+  }, [session?.user?.id]);
+
+  // Load all business data from the shared database once logged in.
+  useEffect(() => {
+    if (!session?.user) return;
+    refreshAll().catch((e) => console.error("Failed to load data", e));
   }, [session?.user?.id]);
 
   const signOut = async () => {

@@ -36,6 +36,8 @@ export interface OrderAttachment {
   name: string;
   /** Data URL keeps V1 documents available in the browser's local storage. */
   dataUrl: string;
+  /** Path inside the shared 'attachments' storage bucket (V2). */
+  storagePath?: string;
   size: number;
   type: string;
   kind: "quotation" | "drawing";

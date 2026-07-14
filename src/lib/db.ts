@@ -1,0 +1,595 @@
+import { supabase } from "./supabase";
+import { replaceState, getState } from "./store";
+import type {
+  Customer,
+  Supplier,
+  Order,
+  OrderStatus,
+  OrderAttachment,
+  Payment,
+  InventoryItem,
+  Purchase,
+  SupplierPayment,
+  Expense,
+  Employee,
+  PayrollEntry,
+  CompanyInfo,
+} from "./types";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// ---------- row -> app mappers (snake_case DB, camelCase app) ----------
+
+const mapCustomer = (r: any): Customer => ({
+  id: r.id,
+  name: r.name,
+  mobile: r.mobile,
+  address: r.address,
+  notes: r.notes,
+  createdAt: r.created_at,
+});
+
+const mapSupplier = (r: any): Supplier => ({
+  id: r.id,
+  name: r.name,
+  phone: r.phone,
+  address: r.address,
+  notes: r.notes,
+  createdAt: r.created_at,
+});
+
+const mapPayment = (r: any): Payment => ({
+  id: r.id,
+  orderId: r.order_id,
+  amount: Number(r.amount),
+  date: r.date,
+  note: r.note,
+});
+
+const mapAttachment = (r: any): OrderAttachment => ({
+  id: r.id,
+  name: r.name,
+  dataUrl: "",
+  storagePath: r.storage_path,
+  size: r.size,
+  type: r.mime_type,
+  kind: r.kind,
+  uploadedAt: r.uploaded_at,
+});
+
+const mapInventory = (r: any): InventoryItem => ({
+  id: r.id,
+  name: r.name,
+  category: r.category,
+  quantity: Number(r.quantity),
+  purchasePrice: Number(r.purchase_price),
+  minStock: Number(r.min_stock),
+});
+
+const mapSupplierPayment = (r: any): SupplierPayment => ({
+  id: r.id,
+  purchaseId: r.purchase_id,
+  amount: Number(r.amount),
+  date: r.date,
+  note: r.note,
+});
+
+const mapExpense = (r: any): Expense => ({
+  id: r.id,
+  date: r.date,
+  category: r.category,
+  amount: Number(r.amount),
+  description: r.description,
+});
+
+const mapEmployee = (r: any): Employee => ({
+  id: r.id,
+  name: r.name,
+  role: r.role,
+  baseSalary: Number(r.base_salary),
+});
+
+const mapPayroll = (r: any): PayrollEntry => ({
+  id: r.id,
+  employeeId: r.employee_id,
+  month: r.month,
+  salary: Number(r.salary),
+  bonus: Number(r.bonus),
+  deduction: Number(r.deduction),
+  paidAt: r.paid_at ?? undefined,
+});
+
+// ---------- load everything from the shared database ----------
+
+export async function refreshAll(): Promise<void> {
+  const [
+    cust, supp, ords, hist, atts, pays, inv,
+    purch, pItems, sPays, exps, emps, roll, comp, cats,
+  ] = await Promise.all([
+    supabase.from("customers").select("*").order("created_at"),
+    supabase.from("suppliers").select("*").order("created_at"),
+    supabase.from("orders").select("*").order("created_at"),
+    supabase.from("order_status_history").select("*").order("at"),
+    supabase.from("order_attachments").select("*").order("uploaded_at"),
+    supabase.from("payments").select("*").order("date"),
+    supabase.from("inventory_items").select("*").order("name"),
+    supabase.from("purchases").select("*").order("created_at"),
+    supabase.from("purchase_items").select("*"),
+    supabase.from("supplier_payments").select("*").order("date"),
+    supabase.from("expenses").select("*").order("date"),
+    supabase.from("employees").select("*").order("name"),
+    supabase.from("payroll_entries").select("*").order("month"),
+    supabase.from("company_settings").select("*").limit(1),
+    supabase.from("categories").select("*"),
+  ]);
+
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats];
+  const firstError = all.find((r) => r.error)?.error;
+  if (firstError) throw new Error(firstError.message);
+
+  const payments = (pays.data ?? []).map(mapPayment);
+  const paidByOrder = new Map<string, number>();
+  for (const p of payments) {
+    paidByOrder.set(p.orderId, (paidByOrder.get(p.orderId) ?? 0) + p.amount);
+  }
+
+  const histByOrder = new Map<string, { status: OrderStatus; at: string }[]>();
+  for (const h of hist.data ?? []) {
+    const list = histByOrder.get(h.order_id) ?? [];
+    list.push({ status: h.status as OrderStatus, at: h.at });
+    histByOrder.set(h.order_id, list);
+  }
+
+  const attsByOrder = new Map<string, OrderAttachment[]>();
+  for (const a of atts.data ?? []) {
+    const list = attsByOrder.get(a.order_id) ?? [];
+    list.push(mapAttachment(a));
+    attsByOrder.set(a.order_id, list);
+  }
+
+  const orders: Order[] = (ords.data ?? []).map((r: any) => ({
+    id: r.id,
+    number: r.number,
+    customerId: r.customer_id,
+    date: r.date,
+    items: Array.isArray(r.items) ? r.items : [],
+    itemCount: r.item_count ?? undefined,
+    totalArea: r.total_area != null ? Number(r.total_area) : undefined,
+    total: Number(r.total),
+    paid: paidByOrder.get(r.id) ?? 0,
+    status: r.status as OrderStatus,
+    notes: r.notes,
+    createdAt: r.created_at,
+    statusHistory: histByOrder.get(r.id) ?? [],
+    attachments: attsByOrder.get(r.id) ?? [],
+  }));
+
+  const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
+  const paidByPurchase = new Map<string, number>();
+  for (const sp of supplierPayments) {
+    paidByPurchase.set(
+      sp.purchaseId,
+      (paidByPurchase.get(sp.purchaseId) ?? 0) + sp.amount,
+    );
+  }
+
+  const itemsByPurchase = new Map<string, { itemId: string; quantity: number; price: number }[]>();
+  for (const pi of pItems.data ?? []) {
+    const list = itemsByPurchase.get(pi.purchase_id) ?? [];
+    list.push({ itemId: pi.item_id, quantity: Number(pi.quantity), price: Number(pi.price) });
+    itemsByPurchase.set(pi.purchase_id, list);
+  }
+
+  const purchases: Purchase[] = (purch.data ?? []).map((r: any) => ({
+    id: r.id,
+    supplierId: r.supplier_id,
+    date: r.date,
+    items: itemsByPurchase.get(r.id) ?? [],
+    total: Number(r.total),
+    paid: paidByPurchase.get(r.id) ?? 0,
+    notes: r.notes,
+    createdAt: r.created_at,
+  }));
+
+  const catRows = cats.data ?? [];
+  const expenseCategories = catRows
+    .filter((c: any) => c.kind === "expense")
+    .map((c: any) => c.name as string);
+  const inventoryCategories = catRows
+    .filter((c: any) => c.kind === "inventory")
+    .map((c: any) => c.name as string);
+
+  const compRow = (comp.data ?? [])[0];
+  const company: CompanyInfo | undefined = compRow
+    ? {
+        name: compRow.name,
+        phone: compRow.phone,
+        address: compRow.address,
+        currency: compRow.currency || "ج.م",
+      }
+    : undefined;
+
+  const prev = getState();
+  replaceState({
+    customers: (cust.data ?? []).map(mapCustomer),
+    suppliers: (supp.data ?? []).map(mapSupplier),
+    orders,
+    payments,
+    inventory: (inv.data ?? []).map(mapInventory),
+    purchases,
+    supplierPayments,
+    expenses: (exps.data ?? []).map(mapExpense),
+    employees: (emps.data ?? []).map(mapEmployee),
+    payroll: (roll.data ?? []).map(mapPayroll),
+    expenseCategories:
+      expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
+    inventoryCategories:
+      inventoryCategories.length > 0
+        ? inventoryCategories
+        : prev.inventoryCategories,
+    ...(company ? { company } : {}),
+  });
+}
+
+// ---------- helpers ----------
+
+function fail(error: { message: string } | null): void {
+  if (error) throw new Error(error.message);
+}
+
+// ---------- customers ----------
+
+export async function addCustomer(c: Omit<Customer, "id" | "createdAt">) {
+  const { error } = await supabase.from("customers").insert({
+    name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateCustomer(id: string, c: Partial<Customer>) {
+  const { error } = await supabase.from("customers").update({
+    name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
+  }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteCustomer(id: string) {
+  const { error } = await supabase.from("customers").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- suppliers ----------
+
+export async function addSupplier(s: Omit<Supplier, "id" | "createdAt">) {
+  const { error } = await supabase.from("suppliers").insert({
+    name: s.name, phone: s.phone, address: s.address, notes: s.notes,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateSupplier(id: string, s: Partial<Supplier>) {
+  const { error } = await supabase.from("suppliers").update({
+    name: s.name, phone: s.phone, address: s.address, notes: s.notes,
+  }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteSupplier(id: string) {
+  const { error } = await supabase.from("suppliers").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- orders ----------
+
+export interface NewOrder {
+  number: string;
+  customerId: string;
+  date: string;
+  itemCount?: number;
+  totalArea?: number;
+  total: number;
+  status: OrderStatus;
+  notes: string;
+  items?: { description: string; quantity: number; price: number }[];
+}
+
+export async function addOrder(o: NewOrder): Promise<string> {
+  const { data, error } = await supabase.from("orders").insert({
+    number: o.number,
+    customer_id: o.customerId,
+    date: o.date,
+    item_count: o.itemCount ?? null,
+    total_area: o.totalArea ?? null,
+    total: o.total,
+    status: o.status,
+    notes: o.notes,
+    items: o.items ?? [],
+  }).select("id").single();
+  fail(error);
+  const id = (data as any).id as string;
+  await supabase.from("order_status_history").insert({ order_id: id, status: o.status });
+  await refreshAll();
+  return id;
+}
+
+export async function updateOrder(id: string, o: Partial<NewOrder>) {
+  const patch: Record<string, unknown> = {};
+  if (o.number !== undefined) patch.number = o.number;
+  if (o.customerId !== undefined) patch.customer_id = o.customerId;
+  if (o.date !== undefined) patch.date = o.date;
+  if (o.itemCount !== undefined) patch.item_count = o.itemCount;
+  if (o.totalArea !== undefined) patch.total_area = o.totalArea;
+  if (o.total !== undefined) patch.total = o.total;
+  if (o.notes !== undefined) patch.notes = o.notes;
+  if (o.items !== undefined) patch.items = o.items;
+  const { error } = await supabase.from("orders").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function setOrderStatus(id: string, status: OrderStatus) {
+  const { error } = await supabase.from("orders").update({ status }).eq("id", id);
+  fail(error);
+  const { data: u } = await supabase.auth.getUser();
+  await supabase.from("order_status_history").insert({
+    order_id: id,
+    status,
+    changed_by: u?.user?.id ?? null,
+  });
+  await refreshAll();
+}
+
+export async function deleteOrder(id: string) {
+  const { error } = await supabase.from("orders").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- order attachments (files live in Storage) ----------
+
+export async function addOrderAttachment(
+  orderId: string,
+  file: File,
+  kind: "quotation" | "drawing",
+) {
+  const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
+  const path = `orders/${orderId}/${Date.now()}-${safeName}`;
+  const up = await supabase.storage.from("attachments").upload(path, file);
+  fail(up.error);
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("order_attachments").insert({
+    order_id: orderId,
+    name: file.name,
+    storage_path: path,
+    size: file.size,
+    mime_type: file.type,
+    kind,
+    uploaded_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteOrderAttachment(att: OrderAttachment) {
+  if (att.storagePath) {
+    await supabase.storage.from("attachments").remove([att.storagePath]);
+  }
+  const { error } = await supabase
+    .from("order_attachments").delete().eq("id", att.id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Short-lived download link for a stored attachment (1 hour). */
+export async function getAttachmentUrl(att: OrderAttachment): Promise<string> {
+  if (!att.storagePath) return att.dataUrl;
+  const { data, error } = await supabase.storage
+    .from("attachments")
+    .createSignedUrl(att.storagePath, 3600);
+  fail(error);
+  return data!.signedUrl;
+}
+
+// ---------- payments (money in) ----------
+
+export async function addPayment(p: Omit<Payment, "id">) {
+  const { error } = await supabase.from("payments").insert({
+    order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deletePayment(id: string) {
+  const { error } = await supabase.from("payments").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- inventory ----------
+
+export async function addInventoryItem(i: Omit<InventoryItem, "id">) {
+  const { error } = await supabase.from("inventory_items").insert({
+    name: i.name, category: i.category, quantity: i.quantity,
+    purchase_price: i.purchasePrice, min_stock: i.minStock,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateInventoryItem(id: string, i: Partial<InventoryItem>) {
+  const patch: Record<string, unknown> = {};
+  if (i.name !== undefined) patch.name = i.name;
+  if (i.category !== undefined) patch.category = i.category;
+  if (i.quantity !== undefined) patch.quantity = i.quantity;
+  if (i.purchasePrice !== undefined) patch.purchase_price = i.purchasePrice;
+  if (i.minStock !== undefined) patch.min_stock = i.minStock;
+  const { error } = await supabase.from("inventory_items").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteInventoryItem(id: string) {
+  const { error } = await supabase.from("inventory_items").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- purchases (stock in) ----------
+
+export interface NewPurchase {
+  supplierId: string;
+  date: string;
+  total: number;
+  notes: string;
+  items: { itemId: string; quantity: number; price: number }[];
+}
+
+export async function addPurchase(p: NewPurchase) {
+  const { data, error } = await supabase.from("purchases").insert({
+    supplier_id: p.supplierId, date: p.date, total: p.total, notes: p.notes,
+  }).select("id").single();
+  fail(error);
+  const purchaseId = (data as any).id as string;
+  if (p.items.length > 0) {
+    const { error: e2 } = await supabase.from("purchase_items").insert(
+      p.items.map((it) => ({
+        purchase_id: purchaseId,
+        item_id: it.itemId,
+        quantity: it.quantity,
+        price: it.price,
+      })),
+    );
+    fail(e2);
+    // Receiving a purchase adds the goods to the warehouse.
+    for (const it of p.items) {
+      const current = getState().inventory.find((x) => x.id === it.itemId);
+      if (!current) continue;
+      await supabase.from("inventory_items")
+        .update({ quantity: current.quantity + it.quantity, purchase_price: it.price })
+        .eq("id", it.itemId);
+    }
+  }
+  await refreshAll();
+}
+
+export async function deletePurchase(id: string) {
+  const { error } = await supabase.from("purchases").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function addSupplierPayment(p: Omit<SupplierPayment, "id">) {
+  const { error } = await supabase.from("supplier_payments").insert({
+    purchase_id: p.purchaseId, amount: p.amount, date: p.date, note: p.note,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteSupplierPayment(id: string) {
+  const { error } = await supabase.from("supplier_payments").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- expenses ----------
+
+export async function addExpense(e: Omit<Expense, "id">) {
+  const { error } = await supabase.from("expenses").insert({
+    date: e.date, category: e.category, amount: e.amount, description: e.description,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteExpense(id: string) {
+  const { error } = await supabase.from("expenses").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- employees & payroll ----------
+
+export async function addEmployee(e: Omit<Employee, "id">) {
+  const { error } = await supabase.from("employees").insert({
+    name: e.name, role: e.role, base_salary: e.baseSalary,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateEmployee(id: string, e: Partial<Employee>) {
+  const patch: Record<string, unknown> = {};
+  if (e.name !== undefined) patch.name = e.name;
+  if (e.role !== undefined) patch.role = e.role;
+  if (e.baseSalary !== undefined) patch.base_salary = e.baseSalary;
+  const { error } = await supabase.from("employees").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteEmployee(id: string) {
+  const { error } = await supabase.from("employees").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function addPayrollEntry(p: Omit<PayrollEntry, "id">) {
+  const { error } = await supabase.from("payroll_entries").insert({
+    employee_id: p.employeeId, month: p.month, salary: p.salary,
+    bonus: p.bonus, deduction: p.deduction, paid_at: p.paidAt ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
+  const patch: Record<string, unknown> = {};
+  if (p.salary !== undefined) patch.salary = p.salary;
+  if (p.bonus !== undefined) patch.bonus = p.bonus;
+  if (p.deduction !== undefined) patch.deduction = p.deduction;
+  if ("paidAt" in p) patch.paid_at = p.paidAt ?? null;
+  const { error } = await supabase.from("payroll_entries").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deletePayrollEntry(id: string) {
+  const { error } = await supabase.from("payroll_entries").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- settings & categories ----------
+
+export async function updateCompany(c: Partial<CompanyInfo>) {
+  const patch: Record<string, unknown> = {};
+  if (c.name !== undefined) patch.name = c.name;
+  if (c.phone !== undefined) patch.phone = c.phone;
+  if (c.address !== undefined) patch.address = c.address;
+  if (c.currency !== undefined) patch.currency = c.currency;
+  const { error } = await supabase
+    .from("company_settings").update(patch).eq("id", 1);
+  fail(error);
+  await refreshAll();
+}
+
+export async function addCategory(kind: "expense" | "inventory", name: string) {
+  const { error } = await supabase.from("categories").insert({ kind, name });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteCategory(kind: "expense" | "inventory", name: string) {
+  const { error } = await supabase
+    .from("categories").delete().eq("kind", kind).eq("name", name);
+  fail(error);
+  await refreshAll();
+}
