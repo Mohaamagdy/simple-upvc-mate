@@ -63,7 +63,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // The workshop's own name, once it has been set in Settings.
   const brand = company.name?.trim() || t("appName");
-  const initial = brand.charAt(0) || "u";
 
   const isTechnician = profile?.role === "technician";
   const items = isTechnician
