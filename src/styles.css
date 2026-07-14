@@ -5,7 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Tajawal", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Montserrat", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Montserrat", ui-sans-serif, system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -49,49 +50,79 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --shadow-card: 0 1px 2px oklch(0.2 0.02 250 / 0.04), 0 4px 12px oklch(0.2 0.02 250 / 0.05);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.35);
 }
 
+/*
+ * ART Windows & Doors — Official brand identity.
+ * Premium dark surfaces with gold accents. Do not introduce additional
+ * accent colors outside of the tokens defined here.
+ */
 :root {
-  --radius: 0.75rem;
-  --background: oklch(0.985 0.005 240);
-  --foreground: oklch(0.22 0.03 250);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.03 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.03 250);
-  --primary: oklch(0.52 0.14 245);
-  --primary-foreground: oklch(0.99 0.005 240);
-  --secondary: oklch(0.96 0.01 240);
-  --secondary-foreground: oklch(0.28 0.04 250);
-  --muted: oklch(0.96 0.008 240);
-  --muted-foreground: oklch(0.5 0.02 250);
-  --accent: oklch(0.93 0.03 240);
-  --accent-foreground: oklch(0.25 0.04 250);
-  --destructive: oklch(0.6 0.22 25);
-  --destructive-foreground: oklch(0.99 0.005 240);
-  --success: oklch(0.65 0.16 155);
-  --success-foreground: oklch(0.99 0.005 240);
-  --warning: oklch(0.78 0.16 75);
-  --warning-foreground: oklch(0.2 0.05 60);
-  --info: oklch(0.65 0.13 230);
-  --info-foreground: oklch(0.99 0.005 240);
-  --border: oklch(0.9 0.01 240);
-  --input: oklch(0.92 0.01 240);
-  --ring: oklch(0.55 0.14 245);
-  --chart-1: oklch(0.55 0.16 245);
-  --chart-2: oklch(0.65 0.16 155);
-  --chart-3: oklch(0.7 0.15 75);
-  --chart-4: oklch(0.6 0.2 25);
-  --chart-5: oklch(0.6 0.15 300);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.28 0.03 250);
-  --sidebar-primary: oklch(0.52 0.14 245);
-  --sidebar-primary-foreground: oklch(0.99 0.005 240);
-  --sidebar-accent: oklch(0.95 0.01 240);
-  --sidebar-accent-foreground: oklch(0.28 0.04 250);
-  --sidebar-border: oklch(0.9 0.01 240);
-  --sidebar-ring: oklch(0.55 0.14 245);
+  --radius: 0.5rem;
+
+  /* Brand palette */
+  --brand-gold: #d4a23a;
+  --brand-gold-2: #c9921a;
+  --brand-black: #121212;
+  --brand-surface: #1e1e1e;
+  --brand-border: #2e2e2e;
+  --brand-light: #f5f5f5;
+  --brand-text: #ffffff;
+  --brand-text-muted: #b5b5b5;
+  --brand-error: #d9534f;
+  --brand-success: #2e8b57;
+
+  --background: var(--brand-black);
+  --foreground: var(--brand-text);
+
+  --card: var(--brand-surface);
+  --card-foreground: var(--brand-text);
+  --popover: var(--brand-surface);
+  --popover-foreground: var(--brand-text);
+
+  --primary: var(--brand-gold);
+  --primary-foreground: #121212;
+
+  --secondary: #ffffff;
+  --secondary-foreground: #121212;
+
+  --muted: #1a1a1a;
+  --muted-foreground: var(--brand-text-muted);
+
+  --accent: #262626;
+  --accent-foreground: var(--brand-gold);
+
+  --destructive: var(--brand-error);
+  --destructive-foreground: #ffffff;
+
+  --success: var(--brand-success);
+  --success-foreground: #ffffff;
+
+  --warning: var(--brand-gold);
+  --warning-foreground: #121212;
+
+  --info: #b5b5b5;
+  --info-foreground: #121212;
+
+  --border: var(--brand-border);
+  --input: #262626;
+  --ring: var(--brand-gold);
+
+  --chart-1: var(--brand-gold);
+  --chart-2: #c9921a;
+  --chart-3: #b5b5b5;
+  --chart-4: #6b6b6b;
+  --chart-5: #f5f5f5;
+
+  --sidebar: #161616;
+  --sidebar-foreground: var(--brand-text);
+  --sidebar-primary: var(--brand-gold);
+  --sidebar-primary-foreground: #121212;
+  --sidebar-accent: #1e1e1e;
+  --sidebar-accent-foreground: var(--brand-gold);
+  --sidebar-border: var(--brand-border);
+  --sidebar-ring: var(--brand-gold);
 }
 
 @layer base {
@@ -100,15 +131,20 @@
   }
   html {
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    font-weight: 400;
+    letter-spacing: -0.005em;
   }
-  [dir="rtl"] {
-    font-family: "Tajawal", "Cairo", system-ui, sans-serif;
-  }
+  h1 { font-weight: 700; letter-spacing: -0.02em; }
+  h2 { font-weight: 600; letter-spacing: -0.015em; }
+  h3 { font-weight: 600; letter-spacing: -0.01em; }
+  small, .text-xs { font-weight: 500; }
 }
 
 @layer utilities {
@@ -117,5 +153,11 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-card);
+  }
+  .brand-gradient-gold {
+    background: linear-gradient(135deg, var(--brand-gold), var(--brand-gold-2));
+  }
+  .text-gold {
+    color: var(--brand-gold);
   }
 }
