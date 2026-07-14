@@ -14,13 +14,535 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      categories: {
+        Row: {
+          id: string
+          kind: string
+          name: string
+        }
+        Insert: {
+          id?: string
+          kind: string
+          name: string
+        }
+        Update: {
+          id?: string
+          kind?: string
+          name?: string
+        }
+        Relationships: []
+      }
+      company_settings: {
+        Row: {
+          address: string
+          currency: string
+          id: number
+          name: string
+          phone: string
+        }
+        Insert: {
+          address?: string
+          currency?: string
+          id?: number
+          name?: string
+          phone?: string
+        }
+        Update: {
+          address?: string
+          currency?: string
+          id?: number
+          name?: string
+          phone?: string
+        }
+        Relationships: []
+      }
+      customers: {
+        Row: {
+          address: string
+          created_at: string
+          id: string
+          mobile: string
+          name: string
+          notes: string
+        }
+        Insert: {
+          address?: string
+          created_at?: string
+          id?: string
+          mobile?: string
+          name: string
+          notes?: string
+        }
+        Update: {
+          address?: string
+          created_at?: string
+          id?: string
+          mobile?: string
+          name?: string
+          notes?: string
+        }
+        Relationships: []
+      }
+      employees: {
+        Row: {
+          base_salary: number
+          created_at: string
+          id: string
+          name: string
+          role: string
+        }
+        Insert: {
+          base_salary?: number
+          created_at?: string
+          id?: string
+          name: string
+          role?: string
+        }
+        Update: {
+          base_salary?: number
+          created_at?: string
+          id?: string
+          name?: string
+          role?: string
+        }
+        Relationships: []
+      }
+      expenses: {
+        Row: {
+          amount: number
+          category: string
+          created_at: string
+          date: string
+          description: string
+          id: string
+        }
+        Insert: {
+          amount: number
+          category?: string
+          created_at?: string
+          date: string
+          description?: string
+          id?: string
+        }
+        Update: {
+          amount?: number
+          category?: string
+          created_at?: string
+          date?: string
+          description?: string
+          id?: string
+        }
+        Relationships: []
+      }
+      inventory_items: {
+        Row: {
+          category: string
+          created_at: string
+          id: string
+          min_stock: number
+          name: string
+          purchase_price: number
+          quantity: number
+        }
+        Insert: {
+          category?: string
+          created_at?: string
+          id?: string
+          min_stock?: number
+          name: string
+          purchase_price?: number
+          quantity?: number
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          id?: string
+          min_stock?: number
+          name?: string
+          purchase_price?: number
+          quantity?: number
+        }
+        Relationships: []
+      }
+      order_attachments: {
+        Row: {
+          id: string
+          kind: string
+          mime_type: string
+          name: string
+          order_id: string
+          size: number
+          storage_path: string
+          uploaded_at: string
+          uploaded_by: string | null
+        }
+        Insert: {
+          id?: string
+          kind: string
+          mime_type?: string
+          name: string
+          order_id: string
+          size?: number
+          storage_path: string
+          uploaded_at?: string
+          uploaded_by?: string | null
+        }
+        Update: {
+          id?: string
+          kind?: string
+          mime_type?: string
+          name?: string
+          order_id?: string
+          size?: number
+          storage_path?: string
+          uploaded_at?: string
+          uploaded_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_attachments_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_attachments_uploaded_by_fkey"
+            columns: ["uploaded_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      order_status_history: {
+        Row: {
+          at: string
+          changed_by: string | null
+          id: string
+          order_id: string
+          status: string
+        }
+        Insert: {
+          at?: string
+          changed_by?: string | null
+          id?: string
+          order_id: string
+          status: string
+        }
+        Update: {
+          at?: string
+          changed_by?: string | null
+          id?: string
+          order_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_status_history_changed_by_fkey"
+            columns: ["changed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_status_history_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      orders: {
+        Row: {
+          created_at: string
+          customer_id: string
+          date: string
+          id: string
+          item_count: number | null
+          items: Json
+          notes: string
+          number: string
+          status: string
+          total: number
+          total_area: number | null
+        }
+        Insert: {
+          created_at?: string
+          customer_id: string
+          date: string
+          id?: string
+          item_count?: number | null
+          items?: Json
+          notes?: string
+          number: string
+          status?: string
+          total?: number
+          total_area?: number | null
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          date?: string
+          id?: string
+          item_count?: number | null
+          items?: Json
+          notes?: string
+          number?: string
+          status?: string
+          total?: number
+          total_area?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "orders_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payments: {
+        Row: {
+          amount: number
+          created_at: string
+          date: string
+          id: string
+          note: string
+          order_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          date: string
+          id?: string
+          note?: string
+          order_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          date?: string
+          id?: string
+          note?: string
+          order_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payments_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payroll_entries: {
+        Row: {
+          bonus: number
+          created_at: string
+          deduction: number
+          employee_id: string
+          id: string
+          month: string
+          paid_at: string | null
+          salary: number
+        }
+        Insert: {
+          bonus?: number
+          created_at?: string
+          deduction?: number
+          employee_id: string
+          id?: string
+          month: string
+          paid_at?: string | null
+          salary?: number
+        }
+        Update: {
+          bonus?: number
+          created_at?: string
+          deduction?: number
+          employee_id?: string
+          id?: string
+          month?: string
+          paid_at?: string | null
+          salary?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payroll_entries_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      profiles: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          role: string
+        }
+        Insert: {
+          created_at?: string
+          id: string
+          name: string
+          role: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          role?: string
+        }
+        Relationships: []
+      }
+      purchase_items: {
+        Row: {
+          id: string
+          item_id: string
+          price: number
+          purchase_id: string
+          quantity: number
+        }
+        Insert: {
+          id?: string
+          item_id: string
+          price?: number
+          purchase_id: string
+          quantity: number
+        }
+        Update: {
+          id?: string
+          item_id?: string
+          price?: number
+          purchase_id?: string
+          quantity?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_items_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "inventory_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "purchase_items_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchases"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      purchases: {
+        Row: {
+          created_at: string
+          date: string
+          id: string
+          notes: string
+          supplier_id: string
+          total: number
+        }
+        Insert: {
+          created_at?: string
+          date: string
+          id?: string
+          notes?: string
+          supplier_id: string
+          total?: number
+        }
+        Update: {
+          created_at?: string
+          date?: string
+          id?: string
+          notes?: string
+          supplier_id?: string
+          total?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchases_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      supplier_payments: {
+        Row: {
+          amount: number
+          created_at: string
+          date: string
+          id: string
+          note: string
+          purchase_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          date: string
+          id?: string
+          note?: string
+          purchase_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          date?: string
+          id?: string
+          note?: string
+          purchase_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "supplier_payments_purchase_id_fkey"
+            columns: ["purchase_id"]
+            isOneToOne: false
+            referencedRelation: "purchases"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      suppliers: {
+        Row: {
+          address: string
+          created_at: string
+          id: string
+          name: string
+          notes: string
+          phone: string
+        }
+        Insert: {
+          address?: string
+          created_at?: string
+          id?: string
+          name: string
+          notes?: string
+          phone?: string
+        }
+        Update: {
+          address?: string
+          created_at?: string
+          id?: string
+          name?: string
+          notes?: string
+          phone?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      current_role_of_user: { Args: never; Returns: string }
     }
     Enums: {
       [_ in never]: never
