@@ -376,7 +376,11 @@ function DocumentUploader({
 function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const order = useStore((state) => state.orders.find((item) => item.id === id) ?? null);
   const customer = useStore((state) => state.customers.find((item) => item.id === order?.customerId));
-  const orderPayments = useStore((state) => state.payments.filter((p) => p.orderId === id));
+  const allPayments = useStore((state) => state.payments);
+  const orderPayments = useMemo(
+    () => allPayments.filter((p) => p.orderId === id),
+    [allPayments, id],
+  );
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
