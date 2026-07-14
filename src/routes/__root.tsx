@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppShell } from "@/components/AppShell";
+import { AuthProvider, AuthGate } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { Toaster } from "@/components/ui/sonner";
 
@@ -136,9 +137,13 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <LangSync />
-      <AppShell>
-        <Outlet />
-      </AppShell>
+      <AuthProvider>
+        <AuthGate>
+          <AppShell>
+            <Outlet />
+          </AppShell>
+        </AuthGate>
+      </AuthProvider>
       <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );
