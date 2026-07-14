@@ -12,11 +12,14 @@ import {
   Settings,
   ShoppingBag,
   Languages,
+  LogOut,
   Menu,
 } from "lucide-react";
 import { useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
-import { setState } from "@/lib/store";
+import { setLanguage } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -38,9 +41,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const lang = useLang();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
+  const { profile, signOut } = useAuth();
 
-  const toggleLang = () =>
-    setState((s) => ({ ...s, language: s.language === "ar" ? "en" : "ar" }));
+  const toggleLang = () => setLanguage(lang === "ar" ? "en" : "ar");
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
@@ -119,10 +122,25 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {profile && (
+              <span className="hidden sm:inline text-xs text-muted-foreground">
+                {profile.name}
+              </span>
+            )}
             <Button variant="outline" size="sm" onClick={toggleLang}>
               <Languages className="h-4 w-4 me-1.5" />
               {lang === "ar" ? "EN" : "AR"}
             </Button>
+            {isSupabaseConfigured && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void signOut()}
+                aria-label="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         </header>
         <main className="flex-1 p-4 lg:p-6 min-w-0">{children}</main>

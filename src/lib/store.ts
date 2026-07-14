@@ -75,17 +75,6 @@ export function setLanguage(lang: "ar" | "en") {
   emit();
 }
 
-/**
- * @deprecated Transitional only: updates in-memory state without saving
- * anywhere. Screens are being migrated to the db.ts mutations. Any screen
- * still using this will appear to work but changes will NOT be shared or
- * persisted.
- */
-export function setState(update: (s: AppState) => AppState) {
-  state = update(state);
-  emit();
-}
-
 const serverSnapshot = defaultState;
 
 export function useStore<T>(selector: (s: AppState) => T): T {
@@ -98,6 +87,3 @@ export function useStore<T>(selector: (s: AppState) => T): T {
     () => selector(serverSnapshot),
   );
 }
-
-export const uid = () =>
-  Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

@@ -386,12 +386,19 @@ export async function deleteOrderAttachment(att: OrderAttachment) {
   await refreshAll();
 }
 
-/** Short-lived download link for a stored attachment (1 hour). */
-export async function getAttachmentUrl(att: OrderAttachment): Promise<string> {
+/** Short-lived link for a stored attachment (1 hour). */
+export async function getAttachmentUrl(
+  att: OrderAttachment,
+  download = false,
+): Promise<string> {
   if (!att.storagePath) return att.dataUrl;
   const { data, error } = await supabase.storage
     .from("attachments")
-    .createSignedUrl(att.storagePath, 3600);
+    .createSignedUrl(
+      att.storagePath,
+      3600,
+      download ? { download: att.name } : undefined,
+    );
   fail(error);
   return data!.signedUrl;
 }
@@ -451,7 +458,7 @@ export interface NewPurchase {
   items: { itemId: string; quantity: number; price: number }[];
 }
 
-export async function addPurchase(p: NewPurchase) {
+export async function addPurchase(p: NewPurchase): Promise<string> {
   const { data, error } = await supabase.from("purchases").insert({
     supplier_id: p.supplierId, date: p.date, total: p.total, notes: p.notes,
   }).select("id").single();
@@ -477,6 +484,7 @@ export async function addPurchase(p: NewPurchase) {
     }
   }
   await refreshAll();
+  return purchaseId;
 }
 
 export async function deletePurchase(id: string) {

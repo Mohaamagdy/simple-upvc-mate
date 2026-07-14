@@ -1,7 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore, getState } from "@/lib/store";
+import {
+  addOrder,
+  addOrderAttachment,
+  deleteOrderAttachment,
+  addPayment as savePayment,
+  deletePayment,
+  getAttachmentUrl,
+} from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
@@ -30,26 +38,21 @@ export const Route = createFileRoute("/orders")({
   component: OrdersPage,
 });
 
-// Attachments are persisted in localStorage in V1, where base64 expansion leaves
-// limited reliable room for other workshop data.
-const MAX_FILE_SIZE = 2 * 1024 * 1024;
-const MAX_DOCUMENTS_SIZE = 3 * 1024 * 1024;
+// Attachments live in the shared cloud storage bucket.
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
 
-type DraftAttachment = Omit<OrderAttachment, "id" | "uploadedAt">;
+type DraftAttachment = {
+  file: File;
+  name: string;
+  size: number;
+  type: string;
+  kind: OrderAttachment["kind"];
+};
 
 function isSupported(file: File) {
   const extension = file.name.split(".").pop()?.toLowerCase();
   return extension !== undefined && ACCEPTED_EXTENSIONS.includes(extension);
-}
-
-function readAsDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
 }
 
 function documentLabel(kind: OrderAttachment["kind"]) {
@@ -87,7 +90,7 @@ function OrdersPage() {
 
       <p className="mb-4 text-sm text-muted-foreground">
         One order represents one job. Keep its client details, quotation, and drawings
-        together. PDF, XLS, and XLSX files are stored on this device for V1.
+        together. PDF, XLS, and XLSX files are stored in the shared cloud storage.
       </p>
 
       {customers.length === 0 && (
@@ -189,34 +192,23 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       return;
     }
     if (selected.some((file) => file.size > MAX_FILE_SIZE)) {
-      toast.error("Each document must be 2 MB or smaller.");
+      toast.error("Each document must be 10 MB or smaller.");
       return;
     }
-    const selectedSize = selected.reduce((total, file) => total + file.size, 0);
-    const currentSize = attachments.reduce((total, file) => total + file.size, 0);
-    if (currentSize + selectedSize > MAX_DOCUMENTS_SIZE) {
-      toast.error("A document set can contain up to 3 MB of files.");
-      return;
-    }
-    try {
-      const next = await Promise.all(
-        selected.map(async (file) => ({
-          name: file.name,
-          dataUrl: await readAsDataUrl(file),
-          size: file.size,
-          type: file.type,
-          kind,
-        })),
-      );
-      setAttachments((current) => [...current, ...next]);
-    } catch {
-      toast.error("The selected document could not be read.");
-    } finally {
-      if (inputRef.current) inputRef.current.value = "";
-    }
+    setAttachments((current) => [
+      ...current,
+      ...selected.map((file) => ({
+        file,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        kind,
+      })),
+    ]);
+    if (inputRef.current) inputRef.current.value = "";
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!customerId) {
       toast.error("Choose a client first.");
       return;
@@ -225,37 +217,27 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       toast.error("Job totals must be zero or greater.");
       return;
     }
-    const now = new Date().toISOString();
-    const id = uid();
-    setState((state) => ({
-      ...state,
-      orders: [
-        ...state.orders,
-        {
-          id,
-          number: `DOC-${String(state.orders.length + 1).padStart(4, "0")}`,
-          customerId,
-          date,
-          items: [],
-          itemCount,
-          totalArea,
-          total: totalAmount,
-          paid: 0,
-          status: "quotation",
-          notes,
-          createdAt: now,
-          statusHistory: [{ status: "quotation", at: now }],
-          attachments: attachments.map((attachment) => ({
-            ...attachment,
-            id: uid(),
-            uploadedAt: now,
-          })),
-        },
-      ],
-    }));
-    setOpen(false);
-    reset();
-    toast.success("Job saved.");
+    try {
+      const number = `DOC-${String(getState().orders.length + 1).padStart(4, "0")}`;
+      const orderId = await addOrder({
+        number,
+        customerId,
+        date,
+        itemCount,
+        totalArea,
+        total: totalAmount,
+        status: "quotation",
+        notes,
+      });
+      for (const draft of attachments) {
+        await addOrderAttachment(orderId, draft.file, draft.kind);
+      }
+      setOpen(false);
+      reset();
+      toast.success("Job saved.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -376,7 +358,7 @@ function DocumentUploader({
           </Button>
         </div>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">PDF, XLS, or XLSX. Up to 2 MB each and 3 MB per client document set.</p>
+      <p className="mt-3 text-xs text-muted-foreground">PDF, XLS, or XLSX. Up to 10 MB each — stored in the shared cloud storage.</p>
       {attachments.length > 0 && (
         <ul className="mt-3 space-y-2">
           {attachments.map((attachment, index) => (
@@ -406,56 +388,63 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0);
   const remaining = order.total - paidTotal;
 
-  const addPayment = () => {
+  const addPayment = async () => {
     if (!Number.isFinite(payAmount) || payAmount <= 0) {
       toast.error("Enter an amount greater than zero.");
       return;
     }
-    setState((state) => ({
-      ...state,
-      payments: [
-        ...state.payments,
-        { id: uid(), orderId: order.id, amount: payAmount, date: payDate, note: payNote },
-      ],
-      orders: state.orders.map((o) => o.id === order.id ? { ...o, paid: (o.paid || 0) + payAmount } : o),
-    }));
-    setPayAmount(0);
-    setPayNote("");
-    setPayDate(todayISO());
-    toast.success("Payment recorded.");
+    try {
+      await savePayment({ orderId: order.id, amount: payAmount, date: payDate, note: payNote });
+      setPayAmount(0);
+      setPayNote("");
+      setPayDate(todayISO());
+      toast.success("Payment recorded.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const removePayment = (paymentId: string) => {
-    const p = orderPayments.find((x) => x.id === paymentId);
-    if (!p) return;
-    setState((state) => ({
-      ...state,
-      payments: state.payments.filter((x) => x.id !== paymentId),
-      orders: state.orders.map((o) => o.id === order.id ? { ...o, paid: Math.max(0, (o.paid || 0) - p.amount) } : o),
-    }));
+  const removePayment = async (paymentId: string) => {
+    try {
+      await deletePayment(paymentId);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const addFiles = async (files: FileList | null) => {
     if (!files) return;
     const selected = Array.from(files);
-    const totalSize = attachments.reduce((total, file) => total + file.size, 0) + selected.reduce((total, file) => total + file.size, 0);
-    if (selected.some((file) => !isSupported(file)) || selected.some((file) => file.size > MAX_FILE_SIZE) || totalSize > MAX_DOCUMENTS_SIZE) {
-      toast.error("Use PDF, XLS, or XLSX files up to 2 MB each (3 MB total). ");
+    if (selected.some((file) => !isSupported(file)) || selected.some((file) => file.size > MAX_FILE_SIZE)) {
+      toast.error("Use PDF, XLS, or XLSX files up to 10 MB each.");
       return;
     }
     try {
-      const now = new Date().toISOString();
-      const newAttachments = await Promise.all(selected.map(async (file) => ({ id: uid(), name: file.name, dataUrl: await readAsDataUrl(file), size: file.size, type: file.type, kind, uploadedAt: now })));
-      setState((state) => ({ ...state, orders: state.orders.map((item) => item.id === order.id ? { ...item, attachments: [...(item.attachments ?? []), ...newAttachments] } : item) }));
-    } catch {
-      toast.error("The selected document could not be read.");
+      for (const file of selected) {
+        await addOrderAttachment(order.id, file, kind);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (inputRef.current) inputRef.current.value = "";
     }
   };
 
-  const removeAttachment = (attachmentId: string) => {
-    setState((state) => ({ ...state, orders: state.orders.map((item) => item.id === order.id ? { ...item, attachments: (item.attachments ?? []).filter((attachment) => attachment.id !== attachmentId) } : item) }));
+  const removeAttachment = async (attachment: OrderAttachment) => {
+    try {
+      await deleteOrderAttachment(attachment);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openAttachment = async (attachment: OrderAttachment, download = false) => {
+    try {
+      const url = await getAttachmentUrl(attachment, download);
+      window.open(url, "_blank", "noopener");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -521,7 +510,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">Attached documents</h2>
-          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No documents attached yet.</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{documentLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} target="_blank" rel="noreferrer" aria-label={`Open ${attachment.name}`}><Eye className="h-4 w-4" /></a></Button><Button asChild size="icon" variant="outline"><a href={attachment.dataUrl} download={attachment.name} aria-label={`Download ${attachment.name}`}><Download className="h-4 w-4" /></a></Button><Button size="icon" variant="ghost" onClick={() => removeAttachment(attachment.id)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
+          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No documents attached yet.</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{documentLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`Open ${attachment.name}`}><Eye className="h-4 w-4" /></Button><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`Download ${attachment.name}`}><Download className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
         </div>
 
         <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>

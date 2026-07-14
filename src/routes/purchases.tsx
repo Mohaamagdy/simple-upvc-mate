@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { useStore, setState, uid } from "@/lib/store";
+import { useStore } from "@/lib/store";
+import { addPurchase, addSupplierPayment, deletePurchase } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -61,45 +62,43 @@ function Purchases() {
   const supplierName = (id: string) =>
     suppliers.find((s) => s.id === id)?.name ?? "-";
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.supplierId || rows.length === 0 || inventory.length === 0) {
       toast.error("Missing data");
       return;
     }
-    setState((s) => {
-      const inv = [...s.inventory];
-      for (const r of rows) {
-        const idx = inv.findIndex((i) => i.id === r.itemId);
-        if (idx >= 0)
-          inv[idx] = { ...inv[idx], quantity: inv[idx].quantity + r.quantity };
+    try {
+      const purchaseId = await addPurchase({
+        supplierId: form.supplierId,
+        date: form.date,
+        total,
+        notes: form.notes,
+        items: rows,
+      });
+      if (form.paid > 0) {
+        await addSupplierPayment({
+          purchaseId,
+          amount: form.paid,
+          date: form.date,
+          note: "",
+        });
       }
-      return {
-        ...s,
-        inventory: inv,
-        purchases: [
-          ...s.purchases,
-          {
-            id: uid(),
-            supplierId: form.supplierId,
-            date: form.date,
-            items: rows,
-            total,
-            paid: form.paid,
-            notes: form.notes,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      };
-    });
-    setOpen(false);
-    setForm(emptyForm);
-    setRows([{ itemId: inventory[0]?.id ?? "", quantity: 1, price: 0 }]);
-    toast.success(t("save"));
+      setOpen(false);
+      setForm(emptyForm);
+      setRows([{ itemId: inventory[0]?.id ?? "", quantity: 1, price: 0 }]);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (!confirm(t("areYouSure"))) return;
-    setState((s) => ({ ...s, purchases: s.purchases.filter((p) => p.id !== id) }));
+    try {
+      await deletePurchase(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
