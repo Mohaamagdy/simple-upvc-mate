@@ -12,6 +12,7 @@ import {
   updateAccount,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import type { TKey } from "@/lib/i18n";
 import { fmtDate, fmtMoney, startOfMonth, todayISO } from "@/lib/format";
 import {
@@ -156,7 +157,7 @@ function Treasury() {
   };
 
   const removeLedgerEntry = async (entry: LedgerEntry) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     const [prefix, ...rest] = entry.id.split("-");
     const rawId = entry.id.startsWith("trf-")
       ? entry.id.replace(/^trf-(in|out|fee)-/, "")

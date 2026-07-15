@@ -8,6 +8,7 @@ import {
   updatePayrollEntry,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -111,7 +112,7 @@ function Payroll() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deletePayrollEntry(id);
     } catch (e) {

@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, Play, Wrench } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { advanceOrder } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, startOfMonth } from "@/lib/format";
 import {
   fmtDuration,
@@ -47,7 +48,7 @@ function Installation() {
     s.customers.find((c) => c.id === id)?.mobile ?? "";
 
   const move = async (order: Order, to: "installing" | "completed") => {
-    if (to === "completed" && !confirm(t("confirmInstalled"))) return;
+    if (to === "completed" && !(await confirmDialog(t("confirmInstalled")))) return;
     setBusy(order.id);
     try {
       await advanceOrder(order.id, to);

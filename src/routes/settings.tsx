@@ -14,6 +14,7 @@ import {
   deleteUser,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
@@ -115,7 +116,7 @@ function UsersCard() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteUser(id);
       toast.success(t("delete"));
@@ -349,7 +350,7 @@ function EmployeesCard() {
       toast.error(t("employeeHasPayroll"));
       return;
     }
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteEmployee(id);
       toast.success(t("delete"));

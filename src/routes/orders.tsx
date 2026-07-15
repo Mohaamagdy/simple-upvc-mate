@@ -15,6 +15,7 @@ import {
   setOrderStatus,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
 import { fmtDuration, productionTime } from "@/lib/production";
@@ -552,7 +553,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   };
 
   const removeMaterial = async (materialId: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteOrderMaterial(materialId);
     } catch (e) {
@@ -565,8 +566,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
    * and part of the cash forecast. It is a real commitment, so it is confirmed.
    */
   const moveTo = async (next: OrderStatus) => {
-    if (next === "approved" && !confirm(t("confirmApprove"))) return;
-    if (next === "cancelled" && !confirm(t("areYouSure"))) return;
+    if (next === "approved" && !(await confirmDialog(t("confirmApprove")))) return;
+    if (next === "cancelled" && !(await confirmDialog(t("areYouSure")))) return;
     try {
       await setOrderStatus(order.id, next);
       toast.success(t(next));
@@ -576,7 +577,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   };
 
   const removeOrder = async () => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteOrder(order.id);
       onClose();

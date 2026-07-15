@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addExpense, deleteExpense } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -81,7 +82,7 @@ function Expenses() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteExpense(id);
     } catch (e) {

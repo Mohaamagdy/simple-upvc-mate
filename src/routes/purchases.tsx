@@ -12,6 +12,7 @@ import {
   getAttachmentUrl,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -69,7 +70,7 @@ function Purchases() {
     suppliers.find((s) => s.id === id)?.name ?? "—";
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deletePurchase(id);
     } catch (e) {

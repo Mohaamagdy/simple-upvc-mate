@@ -9,6 +9,7 @@ import {
   deleteInventoryItem,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { summariseStocktake } from "@/lib/production";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -69,7 +70,7 @@ function Inventory() {
   const lowCount = items.filter((i) => i.quantity <= i.minStock).length;
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteInventoryItem(id);
       toast.success(t("delete"));

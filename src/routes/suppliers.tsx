@@ -4,6 +4,7 @@ import { Plus, Trash2, Edit2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,7 @@ function Suppliers() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm(t("areYouSure"))) return;
+    if (!(await confirmDialog(t("areYouSure")))) return;
     try {
       await deleteSupplier(id);
       toast.success(t("delete"));

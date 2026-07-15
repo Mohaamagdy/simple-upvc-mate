@@ -15,6 +15,7 @@ import { AppShell } from "@/components/AppShell";
 import { AuthProvider, AuthGate } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { Toaster } from "@/components/ui/sonner";
+import { ConfirmHost } from "@/lib/confirm";
 
 function NotFoundComponent() {
   return (
@@ -146,6 +147,7 @@ function RootComponent() {
         </AuthGate>
       </AuthProvider>
       <Toaster position="top-center" richColors />
+      <ConfirmHost />
     </QueryClientProvider>
   );
 }
