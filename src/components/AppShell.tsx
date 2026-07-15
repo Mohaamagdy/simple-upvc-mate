@@ -18,8 +18,6 @@ import {
   Languages,
   LogOut,
   Menu,
-  Search,
-  Bell,
   Plus,
 } from "lucide-react";
 import { useState } from "react";
@@ -229,18 +227,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             {t((currentItem?.key ?? (isTechnician ? "production" : "dashboard")) as any)}
           </div>
 
-          {/* Global search */}
-          <div className="hidden md:flex flex-1 justify-center px-6">
-            <div className="relative w-full max-w-md">
-              <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
-                type="search"
-                placeholder={t("search")}
-                className="w-full h-9 ps-9 pe-3 rounded-md border border-border bg-muted/50 text-sm outline-none focus:bg-card focus:ring-2 focus:ring-primary/30 focus:border-primary/40 transition"
-              />
-            </div>
-          </div>
-
           <div className="flex items-center gap-1.5 ms-auto">
             <Button
               size="sm"
@@ -251,15 +237,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Plus className="h-4 w-4" />
                 {lang === "ar" ? "طلب جديد" : "New Order"}
               </Link>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="relative"
-              aria-label="Notifications"
-            >
-              <Bell className="h-[18px] w-[18px]" />
-              <span className="absolute top-2 end-2 h-1.5 w-1.5 rounded-full bg-[color:var(--brand-gold)]" />
             </Button>
             <Button variant="ghost" size="sm" onClick={toggleLang} className="gap-1.5">
               <Languages className="h-4 w-4" />
