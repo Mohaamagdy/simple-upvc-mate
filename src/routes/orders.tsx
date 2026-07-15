@@ -4,6 +4,7 @@ import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
+  addCustomer,
   addOrderAttachment,
   addOrderMaterial,
   deleteOrderAttachment,
@@ -364,7 +365,10 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Label>{t("customer")}</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>{t("customer")}</Label>
+                <QuickAddCustomer onCreated={setCustomerId} />
+              </div>
               <Select value={customerId} onValueChange={setCustomerId}>
                 <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
                 <SelectContent>
@@ -1028,7 +1032,10 @@ function EditOrderDialog({
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Label>{t("customer")}</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>{t("customer")}</Label>
+                <QuickAddCustomer onCreated={setCustomerId} />
+              </div>
               <Select value={customerId} onValueChange={setCustomerId}>
                 <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
                 <SelectContent>
@@ -1076,5 +1083,69 @@ function EditOrderDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Quick "add customer" from inside the order dialog, so a walk-in inquiry
+ * doesn't force the user to leave, create the customer elsewhere, and come
+ * back. The new customer is created and immediately selected on the order.
+ */
+function QuickAddCustomer({ onCreated }: { onCreated: (id: string) => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [address, setAddress] = useState("");
+
+  const submit = async () => {
+    if (!name.trim()) {
+      toast.error(t("name"));
+      return;
+    }
+    try {
+      const id = await addCustomer({ name: name.trim(), mobile, address, notes: "" });
+      onCreated(id);
+      setName("");
+      setMobile("");
+      setAddress("");
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)}>
+        <Plus className="h-4 w-4 me-1" /> {t("addCustomer")}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("addCustomer")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>{t("name")}</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div>
+              <Label>{t("mobile")}</Label>
+              <Input value={mobile} onChange={(e) => setMobile(e.target.value)} />
+            </div>
+            <div>
+              <Label>{t("address")}</Label>
+              <Input value={address} onChange={(e) => setAddress(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
+            <Button onClick={submit}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

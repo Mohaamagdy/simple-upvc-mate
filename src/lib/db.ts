@@ -469,12 +469,13 @@ function fail(error: { message: string } | null): void {
 
 // ---------- customers ----------
 
-export async function addCustomer(c: Omit<Customer, "id" | "createdAt">) {
-  const { error } = await supabase.from("customers").insert({
+export async function addCustomer(c: Omit<Customer, "id" | "createdAt">): Promise<string> {
+  const { data, error } = await supabase.from("customers").insert({
     name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
-  });
+  }).select("id").single();
   fail(error);
   await refreshAll();
+  return (data as { id: string }).id;
 }
 
 export async function updateCustomer(id: string, c: Partial<Customer>) {
