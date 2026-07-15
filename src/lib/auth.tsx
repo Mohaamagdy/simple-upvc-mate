@@ -9,6 +9,8 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured, type Profile } from "./supabase";
 import { refreshAll } from "./db";
+import loginBg from "@/assets/login-bg.jpg";
+import logoFull from "@/assets/logo-full-dark.png";
 
 interface AuthState {
   session: Session | null;
