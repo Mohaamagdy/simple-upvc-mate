@@ -50,48 +50,58 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-card: 0 1px 2px rgb(17 24 39 / 0.04), 0 1px 3px rgb(17 24 39 / 0.06);
 }
 
 /*
- * ART Windows & Doors — Official brand identity.
- * Premium dark surfaces with gold accents. Do not introduce additional
- * accent colors outside of the tokens defined here.
+ * ART Windows & Doors — Hybrid enterprise theme.
+ * Light workspace (Odoo/Stripe/Linear feel) with a dark sidebar and
+ * gold reserved as an accent. Do not introduce accents outside the tokens
+ * defined here.
  */
 :root {
-  --radius: 0.5rem;
+  --radius: 0.75rem; /* 12px cards */
 
   /* Brand palette */
   --brand-gold: #d4a23a;
   --brand-gold-2: #c9921a;
   --brand-black: #121212;
-  --brand-surface: #1e1e1e;
-  --brand-border: #2e2e2e;
-  --brand-light: #f5f5f5;
-  --brand-text: #ffffff;
-  --brand-text-muted: #b5b5b5;
+  --brand-sidebar: #161616;
+  --brand-sidebar-hover: #262626;
+
+  /* Workspace surfaces */
+  --brand-bg: #f7f8fa;
+  --brand-card: #ffffff;
+  --brand-border: #e5e7eb;
+  --brand-border-strong: #d1d5db;
+
+  /* Text */
+  --brand-text: #111827;
+  --brand-text-muted: #6b7280;
+
   --brand-error: #d9534f;
   --brand-success: #2e8b57;
+  --brand-info: #2563eb;
 
-  --background: var(--brand-black);
+  --background: var(--brand-bg);
   --foreground: var(--brand-text);
 
-  --card: var(--brand-surface);
+  --card: var(--brand-card);
   --card-foreground: var(--brand-text);
-  --popover: var(--brand-surface);
+  --popover: var(--brand-card);
   --popover-foreground: var(--brand-text);
 
   --primary: var(--brand-gold);
-  --primary-foreground: #121212;
+  --primary-foreground: #ffffff;
 
   --secondary: #ffffff;
-  --secondary-foreground: #121212;
+  --secondary-foreground: var(--brand-text);
 
-  --muted: #1a1a1a;
+  --muted: #f3f4f6;
   --muted-foreground: var(--brand-text-muted);
 
-  --accent: #262626;
-  --accent-foreground: var(--brand-gold);
+  --accent: #fbf3df; /* soft gold tint for hover / highlight */
+  --accent-foreground: #7a5a10;
 
   --destructive: var(--brand-error);
   --destructive-foreground: #ffffff;
@@ -102,26 +112,27 @@
   --warning: var(--brand-gold);
   --warning-foreground: #121212;
 
-  --info: #b5b5b5;
-  --info-foreground: #121212;
+  --info: var(--brand-info);
+  --info-foreground: #ffffff;
 
   --border: var(--brand-border);
-  --input: #262626;
+  --input: #ffffff;
   --ring: var(--brand-gold);
 
   --chart-1: var(--brand-gold);
-  --chart-2: #c9921a;
-  --chart-3: #b5b5b5;
-  --chart-4: #6b6b6b;
-  --chart-5: #f5f5f5;
+  --chart-2: #9ca3af;
+  --chart-3: #c9921a;
+  --chart-4: #d1d5db;
+  --chart-5: #111827;
 
-  --sidebar: #161616;
-  --sidebar-foreground: var(--brand-text);
+  /* Dark sidebar */
+  --sidebar: var(--brand-sidebar);
+  --sidebar-foreground: rgba(255, 255, 255, 0.7);
   --sidebar-primary: var(--brand-gold);
   --sidebar-primary-foreground: #121212;
-  --sidebar-accent: #1e1e1e;
+  --sidebar-accent: var(--brand-sidebar-hover);
   --sidebar-accent-foreground: var(--brand-gold);
-  --sidebar-border: var(--brand-border);
+  --sidebar-border: #2a2a2a;
   --sidebar-ring: var(--brand-gold);
 }
 
@@ -145,6 +156,23 @@
   h2 { font-weight: 600; letter-spacing: -0.015em; }
   h3 { font-weight: 600; letter-spacing: -0.01em; }
   small, .text-xs { font-weight: 500; }
+
+  /* Tables — white, thin borders, roomy, sticky headers when wrapped */
+  table { border-collapse: separate; border-spacing: 0; }
+  thead th {
+    position: sticky;
+    top: 0;
+    background: var(--color-card);
+    color: var(--color-muted-foreground);
+    font-weight: 600;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--color-border);
+    z-index: 1;
+  }
+  tbody tr { transition: background-color 0.15s ease; }
+  tbody tr:hover { background: #fafafa; }
 }
 
 @layer utilities {
@@ -159,5 +187,23 @@
   }
   .text-gold {
     color: var(--brand-gold);
+  }
+  .kpi-value {
+    font-size: 2rem;
+    line-height: 1.1;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--brand-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-value-accent {
+    color: var(--brand-gold);
+  }
+  .kpi-label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--brand-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
   }
 }
