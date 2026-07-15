@@ -893,6 +893,23 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
 }
 
 export async function deletePurchase(id: string) {
+  // A received purchase adds its goods to the warehouse (see addPurchase), so
+  // deleting it must take those goods back out — otherwise the count is left
+  // overstated with stock that was never really there. We clamp at 0 because
+  // some of it may already have been issued or recounted since; the periodic
+  // stocktake stays the source of physical truth for any remainder.
+  const purchase = getState().purchases.find((x) => x.id === id);
+  if (purchase) {
+    for (const it of purchase.items) {
+      const current = getState().inventory.find((x) => x.id === it.itemId);
+      if (!current) continue;
+      const { error: eStock } = await supabase
+        .from("inventory_items")
+        .update({ quantity: Math.max(0, current.quantity - it.quantity) })
+        .eq("id", it.itemId);
+      fail(eStock);
+    }
+  }
   const { error } = await supabase.from("purchases").delete().eq("id", id);
   fail(error);
   await refreshAll();
