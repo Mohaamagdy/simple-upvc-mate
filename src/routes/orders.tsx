@@ -91,10 +91,6 @@ function isSupported(file: File) {
   return extension !== undefined && ACCEPTED_EXTENSIONS.includes(extension);
 }
 
-function documentLabel(kind: OrderAttachment["kind"]) {
-  return kind === "quotation" ? "Quotation" : "Drawing";
-}
-
 function fileSize(size: number) {
   return `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
 }
@@ -489,12 +485,14 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
   if (!order || !cost) return null;
   const attachments = order.attachments ?? [];
+  const kindLabel = (k: OrderAttachment["kind"]) =>
+    k === "quotation" ? t("quotation") : t("drawingKind");
   const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0);
   const remaining = order.total - paidTotal;
 
   const addPayment = async () => {
     if (!Number.isFinite(payAmount) || payAmount <= 0) {
-      toast.error("Enter an amount greater than zero.");
+      toast.error(t("amountPositive"));
       return;
     }
     // Money must land somewhere: cash, wallet or bank.
@@ -513,7 +511,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       setPayAmount(0);
       setPayNote("");
       setPayDate(todayISO());
-      toast.success("Payment recorded.");
+      toast.success(t("paymentRecorded"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -530,11 +528,11 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const issueMaterial = async () => {
     const item = inventory.find((i) => i.id === matItem);
     if (!item || matQty <= 0) {
-      toast.error("Choose a material and a quantity greater than zero.");
+      toast.error(t("chooseMaterialQty"));
       return;
     }
     if (matQty > item.quantity) {
-      toast.error(`Only ${item.quantity} left in stock.`);
+      toast.error(t("notEnoughStock"));
       return;
     }
     try {
@@ -547,7 +545,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       });
       setMatQty(0);
       setMatNote("");
-      toast.success("Material issued to this job.");
+      toast.success(t("materialIssued"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -591,7 +589,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     if (!files) return;
     const selected = Array.from(files);
     if (selected.some((file) => !isSupported(file)) || selected.some((file) => file.size > MAX_FILE_SIZE)) {
-      toast.error("Use PDF, XLS, or XLSX files up to 10 MB each.");
+      toast.error(t("onlyPdfXls"));
       return;
     }
     try {
@@ -677,14 +675,14 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
         <div className="grid gap-3 text-sm sm:grid-cols-2">
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Client</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || "No mobile"}</div><div className="text-muted-foreground">{customer?.address}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Job date</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("customer")}</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || t("noMobile")}</div><div className="text-muted-foreground">{customer?.address}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("orderDate")}</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total items</div><div className="mt-1 text-lg font-bold">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total area</div><div className="mt-1 text-lg font-bold">{order.totalArea ?? 0} m²</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total amount</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("items")}</div><div className="mt-1 text-lg font-bold">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("area")}</div><div className="mt-1 text-lg font-bold">{order.totalArea ?? 0} m²</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("totalAmount")}</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
         </div>
 
         {(order.productionStartedAt || order.installedAt) && (
@@ -711,21 +709,21 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         )}
 
         <div className="mt-4">
-          <h2 className="mb-2 font-semibold">Payments</h2>
+          <h2 className="mb-2 font-semibold">{t("payments")}</h2>
           <div className="grid grid-cols-3 gap-3 text-sm mb-3">
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Paid</div><div className="mt-1 text-lg font-bold text-green-600">{fmtMoney(paidTotal)}</div></div>
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Remaining</div><div className={`mt-1 text-lg font-bold ${remaining > 0 ? "text-orange-600" : "text-green-600"}`}>{fmtMoney(remaining)}</div></div>
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">Total</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("paid")}</div><div className="mt-1 text-lg font-bold text-green-600">{fmtMoney(paidTotal)}</div></div>
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("remaining")}</div><div className={`mt-1 text-lg font-bold ${remaining > 0 ? "text-orange-600" : "text-green-600"}`}>{fmtMoney(remaining)}</div></div>
+            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("total")}</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
           </div>
 
           <div className="rounded-lg border p-3 mb-3">
             <div className="grid gap-2 sm:grid-cols-4">
               <div className="sm:col-span-1">
-                <Label>Amount</Label>
+                <Label>{t("amount")}</Label>
                 <Input type="number" min="0" step="0.01" value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
               </div>
               <div className="sm:col-span-1">
-                <Label>Date</Label>
+                <Label>{t("date")}</Label>
                 <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
               </div>
               <div className="sm:col-span-1">
@@ -736,17 +734,17 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                 />
               </div>
               <div className="sm:col-span-1">
-                <Label>Note</Label>
-                <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Cash, transfer, etc." />
+                <Label>{t("notes")}</Label>
+                <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder={t("notePlaceholder")} />
               </div>
             </div>
             <div className="mt-3 flex justify-end">
-              <Button size="sm" onClick={addPayment}><Plus className="h-4 w-4 me-1" /> Record payment</Button>
+              <Button size="sm" onClick={addPayment}><Plus className="h-4 w-4 me-1" /> {t("addPayment")}</Button>
             </div>
           </div>
 
           {orderPayments.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">No payments recorded yet.</div>
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
           ) : (
             <ul className="space-y-2">
               {orderPayments.map((p) => (
@@ -762,7 +760,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                       {p.note ? ` · ${p.note}` : ""}
                     </div>
                   </div>
-                  <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label="Remove payment"><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                  <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
                 </li>
               ))}
             </ul>
@@ -771,20 +769,20 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
 
         <div className="mt-4">
-          <h2 className="mb-2 font-semibold">Materials used on this job</h2>
+          <h2 className="mb-2 font-semibold">{t("materialsUsed")}</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
             <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">Material cost</div>
+              <div className="text-xs text-muted-foreground">{t("materialCost")}</div>
               <div className="mt-1 text-lg font-bold">{fmtMoney(cost.spent)}</div>
             </div>
             <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">Expected</div>
+              <div className="text-xs text-muted-foreground">{t("expected")}</div>
               <div className="mt-1 text-lg font-bold">
                 {cost.budget > 0 ? fmtMoney(cost.budget) : "—"}
               </div>
             </div>
             <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">Gross profit</div>
+              <div className="text-xs text-muted-foreground">{t("grossProfit")}</div>
               <div
                 className={`mt-1 text-lg font-bold ${
                   cost.grossProfit >= 0 ? "text-success" : "text-destructive"
@@ -794,7 +792,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
               </div>
             </div>
             <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">Margin</div>
+              <div className="text-xs text-muted-foreground">{t("margin")}</div>
               <div className="mt-1 text-lg font-bold">
                 {(cost.grossMargin * 100).toFixed(0)}%
               </div>
@@ -803,23 +801,23 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
           {cost.overBudget && (
             <div className="card-surface border-warning/40 p-3 mb-3 text-sm">
-              This job has consumed more material than the quotation expected
-              ({fmtMoney(cost.spent)} vs {fmtMoney(cost.budget)}).
+              {t("overBudgetMsg")}
+              {" "}({fmtMoney(cost.spent)} {t("vs")} {fmtMoney(cost.budget)}).
             </div>
           )}
 
           {inventory.length === 0 ? (
             <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-              Add items to the warehouse before issuing material.
+              {t("addItemsFirst")}
             </div>
           ) : (
             <div className="rounded-lg border p-3 mb-3">
               <div className="grid gap-2 sm:grid-cols-4">
                 <div className="sm:col-span-2">
-                  <Label>Material</Label>
+                  <Label>{t("material")}</Label>
                   <Select value={matItem} onValueChange={setMatItem}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Choose material" />
+                      <SelectValue placeholder={t("chooseMaterial")} />
                     </SelectTrigger>
                     <SelectContent>
                       {inventory.map((i) => (
@@ -831,7 +829,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                   </Select>
                 </div>
                 <div>
-                  <Label>Quantity</Label>
+                  <Label>{t("quantity")}</Label>
                   <Input
                     type="number"
                     min="0"
@@ -841,13 +839,13 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                   />
                 </div>
                 <div>
-                  <Label>Note</Label>
+                  <Label>{t("notes")}</Label>
                   <Input value={matNote} onChange={(e) => setMatNote(e.target.value)} />
                 </div>
               </div>
               <div className="mt-3 flex justify-end">
                 <Button size="sm" onClick={issueMaterial}>
-                  <Plus className="h-4 w-4 me-1" /> Issue to job
+                  <Plus className="h-4 w-4 me-1" /> {t("issueToOrder")}
                 </Button>
               </div>
             </div>
@@ -855,7 +853,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
           {cost.materials.length === 0 ? (
             <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-              No material issued to this job yet.
+              {t("noMaterialYet")}
             </div>
           ) : (
             <ul className="space-y-2">
@@ -868,7 +866,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                         {item?.name ?? "—"} · {m.quantity}
                       </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
-                        {fmtDate(m.date)} · {fmtMoney(m.unitCost)} each ·{" "}
+                        {fmtDate(m.date)} · {fmtMoney(m.unitCost)} {t("each")} ·{" "}
                         {fmtMoney(m.quantity * m.unitCost)}
                         {m.note ? ` · ${m.note}` : ""}
                       </div>
@@ -877,7 +875,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                       size="icon"
                       variant="ghost"
                       onClick={() => void removeMaterial(m.id)}
-                      aria-label="Return material to stock"
+                      aria-label={t("returnToStock")}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
@@ -889,8 +887,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
         <div className="mt-4">
-          <h2 className="mb-2 font-semibold">Attached documents</h2>
-          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No documents attached yet.</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{documentLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`Open ${attachment.name}`}><Eye className="h-4 w-4" /></Button><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`Download ${attachment.name}`}><Download className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
+          <h2 className="mb-2 font-semibold">{t("attachedDocuments")}</h2>
+          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{t("noDocumentsYet")}</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{kindLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
         </div>
 
         <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>
