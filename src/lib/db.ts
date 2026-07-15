@@ -574,6 +574,7 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
   if (o.number !== undefined) patch.number = o.number;
   if (o.customerId !== undefined) patch.customer_id = o.customerId;
   if (o.date !== undefined) patch.date = o.date;
+  if (o.expectedDate !== undefined) patch.expected_date = o.expectedDate;
   if (o.itemCount !== undefined) patch.item_count = o.itemCount;
   if (o.totalArea !== undefined) patch.total_area = o.totalArea;
   if (o.total !== undefined) patch.total = o.total;

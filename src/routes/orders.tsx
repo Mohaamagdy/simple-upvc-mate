@@ -13,6 +13,7 @@ import {
   deleteOrder,
   getAttachmentUrl,
   setOrderStatus,
+  updateOrder,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
@@ -41,7 +42,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import type { OrderAttachment, OrderStatus } from "@/lib/types";
+import type { Order, OrderAttachment, OrderStatus } from "@/lib/types";
 
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
@@ -510,6 +511,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const [matItem, setMatItem] = useState("");
   const [matQty, setMatQty] = useState(0);
   const [matNote, setMatNote] = useState("");
+  const [editing, setEditing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   if (!order || !cost) return null;
@@ -925,7 +927,130 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           <Button variant="ghost" onClick={() => void removeOrder()}>
             <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
           </Button>
-          <Button variant="outline" onClick={onClose}>{t("close")}</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>
+            <Button variant="outline" onClick={onClose}>{t("close")}</Button>
+          </div>
+        </DialogFooter>
+        <EditOrderDialog order={order} open={editing} setOpen={setEditing} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditOrderDialog({
+  order,
+  open,
+  setOpen,
+}: {
+  order: Order;
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const customers = useStore((s) => s.customers);
+  const [customerId, setCustomerId] = useState(order.customerId);
+  const [date, setDate] = useState(order.date);
+  const [expectedDate, setExpectedDate] = useState(order.expectedDate ?? "");
+  const [itemCount, setItemCount] = useState(order.itemCount ?? 0);
+  const [totalArea, setTotalArea] = useState(order.totalArea ?? 0);
+  const [totalAmount, setTotalAmount] = useState(order.total);
+  const [materialBudget, setMaterialBudget] = useState(order.materialBudget ?? 0);
+  const [notes, setNotes] = useState(order.notes ?? "");
+
+  // Re-sync the form whenever a different order is opened for editing.
+  useMemo(() => {
+    setCustomerId(order.customerId);
+    setDate(order.date);
+    setExpectedDate(order.expectedDate ?? "");
+    setItemCount(order.itemCount ?? 0);
+    setTotalArea(order.totalArea ?? 0);
+    setTotalAmount(order.total);
+    setMaterialBudget(order.materialBudget ?? 0);
+    setNotes(order.notes ?? "");
+  }, [order, open]);
+
+  const submit = async () => {
+    if (!customerId) {
+      toast.error(t("chooseCustomerFirst"));
+      return;
+    }
+    if ([itemCount, totalArea, totalAmount].some((v) => !Number.isFinite(v) || v < 0)) {
+      toast.error(t("totalsNonNegative"));
+      return;
+    }
+    try {
+      await updateOrder(order.id, {
+        customerId,
+        date,
+        expectedDate: expectedDate || null,
+        itemCount,
+        totalArea,
+        total: totalAmount,
+        materialBudget,
+        notes,
+      });
+      setOpen(false);
+      toast.success(t("orderSaved"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("edit")} · {order.number}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label>{t("customer")}</Label>
+              <Select value={customerId} onValueChange={setCustomerId}>
+                <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
+                <SelectContent>
+                  {customers.map((customer) => (
+                    <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("date")}</Label>
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div>
+              <Label>{t("expectedDate")}</Label>
+              <Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label>{t("numItems")}</Label>
+              <Input type="number" min="0" value={itemCount} onChange={(e) => setItemCount(Number(e.target.value))} />
+            </div>
+            <div>
+              <Label>{t("totalAreaField")}</Label>
+              <Input type="number" min="0" step="0.01" value={totalArea} onChange={(e) => setTotalArea(Number(e.target.value))} />
+            </div>
+            <div>
+              <Label>{t("totalAmount")}</Label>
+              <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(e) => setTotalAmount(Number(e.target.value))} />
+            </div>
+          </div>
+          <div>
+            <Label>{t("expectedMaterialCost")}</Label>
+            <Input type="number" min="0" step="0.01" value={materialBudget} onChange={(e) => setMaterialBudget(Number(e.target.value))} />
+          </div>
+          <div>
+            <Label>{t("notes")}</Label>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
+          <Button onClick={submit}>{t("save")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
