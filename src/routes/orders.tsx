@@ -133,15 +133,12 @@ function OrdersPage() {
         title={t("orders")}
         action={
           <Button onClick={() => setOpen(true)} disabled={customers.length === 0}>
-            <Plus className="h-4 w-4 me-1" /> New job
+            <Plus className="h-4 w-4 me-1" /> {t("addOrder")}
           </Button>
         }
       />
 
-      <p className="mb-4 text-sm text-muted-foreground">
-        One order represents one job. Keep its client details, quotation, and drawings
-        together. A job only counts as a sale once it is <strong>approved</strong>.
-      </p>
+      <p className="mb-4 text-sm text-muted-foreground">{t("ordersIntro")}</p>
 
       <div className="mb-3 w-56">
         <Select
@@ -164,28 +161,28 @@ function OrdersPage() {
 
       {customers.length === 0 && (
         <div className="card-surface mb-4 p-3 text-sm text-muted-foreground">
-          Add a customer before creating a job.
+          {t("addCustomerFirst")}
         </div>
       )}
 
       {sortedOrders.length === 0 ? (
         <div className="card-surface">
-          <EmptyState>No jobs yet.</EmptyState>
+          <EmptyState>{t("noOrdersYet")}</EmptyState>
         </div>
       ) : (
         <div className="card-surface overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
-                <th className="p-3 text-start">Reference</th>
-                <th className="p-3 text-start">Client</th>
-                <th className="p-3 text-start">Mobile</th>
-                <th className="p-3 text-start">Date</th>
-                <th className="p-3 text-start">Items</th>
-                <th className="p-3 text-start">Area</th>
-                <th className="p-3 text-start">Amount</th>
+                <th className="p-3 text-start">{t("orderNumber")}</th>
+                <th className="p-3 text-start">{t("customer")}</th>
+                <th className="p-3 text-start">{t("mobile")}</th>
+                <th className="p-3 text-start">{t("date")}</th>
+                <th className="p-3 text-start">{t("items")}</th>
+                <th className="p-3 text-start">{t("area")}</th>
+                <th className="p-3 text-start">{t("amount")}</th>
                 <th className="p-3 text-start">{t("status")}</th>
-                <th className="p-3 text-start">Documents</th>
+                <th className="p-3 text-start">{t("documents")}</th>
                 <th className="p-3 text-start" />
               </tr>
             </thead>
@@ -230,6 +227,7 @@ function OrdersPage() {
 }
 
 function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
+  const t = useT();
   const customers = useStore((s) => s.customers);
   const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
@@ -263,11 +261,11 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
     if (!files) return;
     const selected = Array.from(files);
     if (selected.some((file) => !isSupported(file))) {
-      toast.error("Only PDF, XLS, and XLSX documents can be attached.");
+      toast.error(t("onlyPdfXls"));
       return;
     }
     if (selected.some((file) => file.size > MAX_FILE_SIZE)) {
-      toast.error("Each document must be 10 MB or smaller.");
+      toast.error(t("max10mb"));
       return;
     }
     setAttachments((current) => [
@@ -285,11 +283,11 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
 
   const submit = async () => {
     if (!customerId) {
-      toast.error("Choose a client first.");
+      toast.error(t("chooseCustomerFirst"));
       return;
     }
     if ([itemCount, totalArea, totalAmount].some((value) => !Number.isFinite(value) || value < 0)) {
-      toast.error("Job totals must be zero or greater.");
+      toast.error(t("totalsNonNegative"));
       return;
     }
     try {
@@ -308,7 +306,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       }
       setOpen(false);
       reset();
-      toast.success("Job saved.");
+      toast.success(t("orderSaved"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -318,14 +316,14 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>New job</DialogTitle>
+          <DialogTitle>{t("addOrder")}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Label>Client</Label>
+              <Label>{t("customer")}</Label>
               <Select value={customerId} onValueChange={setCustomerId}>
-                <SelectTrigger><SelectValue placeholder="Choose client" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
                 <SelectContent>
                   {customers.map((customer) => (
                     <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
@@ -334,34 +332,34 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
               </Select>
             </div>
             <div>
-              <Label>Date</Label>
+              <Label>{t("date")}</Label>
               <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
             </div>
           </div>
 
           <div className="rounded-lg border bg-muted/20 p-4">
             <div className="mb-3">
-              <h2 className="font-semibold">Job totals</h2>
+              <h2 className="font-semibold">{t("orderTotals")}</h2>
               <p className="text-xs text-muted-foreground">
-                These figures apply to this one job and its attached quotation and drawings.
+                {t("orderTotalsHint")}
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <Label>Total number of items</Label>
+                <Label>{t("numItems")}</Label>
                 <Input type="number" min="0" value={itemCount} onChange={(event) => setItemCount(Number(event.target.value))} />
               </div>
               <div>
-                <Label>Total area (m²)</Label>
+                <Label>{t("totalAreaField")}</Label>
                 <Input type="number" min="0" step="0.01" value={totalArea} onChange={(event) => setTotalArea(Number(event.target.value))} />
               </div>
               <div>
-                <Label>Total amount</Label>
+                <Label>{t("totalAmount")}</Label>
                 <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(event) => setTotalAmount(Number(event.target.value))} />
               </div>
             </div>
             <div className="mt-3">
-              <Label>Expected material cost</Label>
+              <Label>{t("expectedMaterialCost")}</Label>
               <Input
                 type="number"
                 min="0"
@@ -370,8 +368,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
                 onChange={(event) => setMaterialBudget(Number(event.target.value))}
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                From the quotation breakdown. Used to forecast cash — leave it at 0
-                and this job is excluded from the material side of the forecast.
+                {t("expectedMaterialCostHint")}
               </p>
             </div>
           </div>
@@ -386,13 +383,13 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
           />
 
           <div>
-            <Label>Notes</Label>
+            <Label>{t("notes")}</Label>
             <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={submit}>Save documents</Button>
+          <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
+          <Button onClick={submit}>{t("saveOrder")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -414,11 +411,14 @@ function DocumentUploader({
   onFiles: (files: FileList | null) => void;
   onRemove: (index: number) => void;
 }) {
+  const t = useT();
+  const kindLabel = (k: OrderAttachment["kind"]) =>
+    k === "quotation" ? t("quotation") : t("drawingKind");
   return (
     <div className="rounded-lg border border-dashed border-border p-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Label>Document type</Label>
+          <Label>{t("documentType")}</Label>
           <Select
             value={kind}
             onValueChange={(value) =>
@@ -427,8 +427,8 @@ function DocumentUploader({
           >
             <SelectTrigger className="mt-1 w-44"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="quotation">Quotation</SelectItem>
-              <SelectItem value="drawing">Drawing</SelectItem>
+              <SelectItem value="quotation">{t("quotation")}</SelectItem>
+              <SelectItem value="drawing">{t("drawingKind")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -442,17 +442,17 @@ function DocumentUploader({
             onChange={(event) => void onFiles(event.target.files)}
           />
           <Button type="button" variant="outline" onClick={() => inputRef.current?.click()}>
-            <Upload className="me-1 h-4 w-4" /> Attach {documentLabel(kind)}
+            <Upload className="me-1 h-4 w-4" /> {t("attach")}
           </Button>
         </div>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">PDF, XLS, or XLSX. Up to 10 MB each — stored in the shared cloud storage.</p>
+      <p className="mt-3 text-xs text-muted-foreground">{t("breakdownHint")}</p>
       {attachments.length > 0 && (
         <ul className="mt-3 space-y-2">
           {attachments.map((attachment, index) => (
             <li key={`${attachment.name}-${index}`} className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm">
-              <span className="min-w-0 truncate"><FileText className="me-2 inline h-4 w-4" />{attachment.name} <span className="text-muted-foreground">· {documentLabel(attachment.kind)} · {fileSize(attachment.size)}</span></span>
-              <Button type="button" size="icon" variant="ghost" onClick={() => onRemove(index)} aria-label={`Remove ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+              <span className="min-w-0 truncate"><FileText className="me-2 inline h-4 w-4" />{attachment.name} <span className="text-muted-foreground">· {kindLabel(attachment.kind)} · {fileSize(attachment.size)}</span></span>
+              <Button type="button" size="icon" variant="ghost" onClick={() => onRemove(index)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
             </li>
           ))}
         </ul>
