@@ -4,6 +4,7 @@ import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, startOfMonth } from "@/lib/format";
 import { cashForecast, equitySnapshot, profitAndLoss } from "@/lib/finance";
+import { isDelayed } from "@/lib/production";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -29,6 +30,7 @@ function Dashboard() {
     (o) => o.status === "in_production",
   ).length;
   const installations = s.orders.filter((o) => o.status === "installing").length;
+  const delayedCount = s.orders.filter(isDelayed).length;
 
   const recentOrders = [...s.orders]
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
@@ -66,15 +68,14 @@ function Dashboard() {
           tone="info"
         />
         <StatCard
-          label={t("netProfit")}
-          value={fmtMoney(pl.netProfit)}
-          hint={`${(pl.grossMargin * 100).toFixed(0)}% ${t("grossMargin")}`}
-          tone={pl.netProfit >= 0 ? "success" : "destructive"}
+          label={t("delayedJobs")}
+          value={String(delayedCount)}
+          tone={delayedCount > 0 ? "destructive" : "success"}
         />
         <StatCard
-          label={t("equity")}
-          value={fmtMoney(eq.equity)}
-          tone={eq.equity >= 0 ? "success" : "destructive"}
+          label={t("suppliersDue")}
+          value={fmtMoney(eq.payables)}
+          tone={eq.payables > 0 ? "warning" : "default"}
         />
         <StatCard
           label={t("projectedCash")}
