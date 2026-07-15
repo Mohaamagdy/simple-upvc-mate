@@ -49,6 +49,8 @@ export interface Order {
   number: string;
   customerId: string;
   date: string;
+  /** Promised delivery/installation date (Phase 4). Drives delayed & urgent. */
+  expectedDate?: string | null;
   items: OrderItem[];
   /** Job summary fields for the quotation/drawing workflow. */
   itemCount?: number;

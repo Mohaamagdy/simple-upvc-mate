@@ -18,7 +18,7 @@ import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
-import { fmtDuration, productionTime } from "@/lib/production";
+import { fmtDuration, productionTime, isDelayed, orderUrgency } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
 import { StatusBadge } from "@/components/StatusBadge";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
@@ -108,7 +108,14 @@ function OrdersPage() {
     () =>
       [...orders]
         .filter((o) => filter === "all" || o.status === filter)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .sort((a, b) => {
+          const ua = orderUrgency(a);
+          const ub = orderUrgency(b);
+          if (ua !== ub) return ua - ub;
+          if (a.expectedDate && b.expectedDate && a.expectedDate !== b.expectedDate)
+            return a.expectedDate.localeCompare(b.expectedDate);
+          return b.createdAt.localeCompare(a.createdAt);
+        }),
     [orders, filter],
   );
   const customerName = (customerId: string) =>
@@ -189,10 +196,24 @@ function OrdersPage() {
                 const attachments = order.attachments ?? [];
                 return (
                   <tr key={order.id} className="border-t border-border">
-                    <td className="p-3 font-semibold">{order.number}</td>
+                    <td className="p-3 font-semibold">
+                      {order.number}
+                      {isDelayed(order) && (
+                        <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
+                          {t("delayed")}
+                        </span>
+                      )}
+                    </td>
                     <td className="p-3">{customerName(order.customerId)}</td>
                     <td className="p-3 text-muted-foreground">{customer?.mobile || "—"}</td>
-                    <td className="p-3 text-muted-foreground">{fmtDate(order.date)}</td>
+                    <td className="p-3 text-muted-foreground">
+                      {fmtDate(order.date)}
+                      {order.expectedDate && (
+                        <span className={`block text-xs ${isDelayed(order) ? "font-medium text-destructive" : ""}`}>
+                          {t("expectedDate")}: {fmtDate(order.expectedDate)}
+                        </span>
+                      )}
+                    </td>
                     <td className="p-3">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</td>
                     <td className="p-3">{order.totalArea ?? 0} m²</td>
                     <td className="p-3 font-medium">{fmtMoney(order.total)}</td>
@@ -228,6 +249,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const customers = useStore((s) => s.customers);
   const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
+  const [expectedDate, setExpectedDate] = useState("");
   const [itemCount, setItemCount] = useState(0);
   const [totalArea, setTotalArea] = useState(0);
   const [totalAmount, setTotalAmount] = useState(0);
@@ -240,6 +262,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const reset = () => {
     setCustomerId(customers[0]?.id ?? "");
     setDate(todayISO());
+    setExpectedDate("");
     setItemCount(0);
     setTotalArea(0);
     setTotalAmount(0);
@@ -291,6 +314,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       const orderId = await addOrder({
         customerId,
         date,
+        expectedDate: expectedDate || null,
         itemCount,
         totalArea,
         total: totalAmount,
@@ -331,6 +355,10 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
             <div>
               <Label>{t("date")}</Label>
               <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            </div>
+            <div>
+              <Label>{t("expectedDate")}</Label>
+              <Input type="date" value={expectedDate} onChange={(event) => setExpectedDate(event.target.value)} />
             </div>
           </div>
 
@@ -677,7 +705,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
         <div className="grid gap-3 text-sm sm:grid-cols-2">
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("customer")}</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || t("noMobile")}</div><div className="text-muted-foreground">{customer?.address}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("orderDate")}</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("orderDate")}</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.expectedDate && <div className="mt-1 text-xs text-muted-foreground">{t("expectedDate")}: {fmtDate(order.expectedDate)}</div>}{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-3 text-sm">

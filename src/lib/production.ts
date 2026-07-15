@@ -1,5 +1,6 @@
 import type { AppState, Order, Stocktake } from "./types";
 import { inPeriod, stocktakeVariance, type Period } from "./finance";
+import { todayISO } from "./format";
 
 /**
  * Production & warehouse truth.
@@ -27,6 +28,29 @@ export const isReadyToInstall = (o: Order) => o.status === "ready_for_installati
 export const isInstalling = (o: Order) => o.status === "installing";
 
 export const isInstalled = (o: Order) => o.status === "completed";
+
+/** Still open — work is owed on it (not delivered, not cancelled). */
+export const isOpenJob = (o: Order) =>
+  o.status !== "completed" && o.status !== "cancelled";
+
+/**
+ * Delayed = a promised date that has already passed while the job is still
+ * open. Jobs with no promised date can't be judged late, so they never count
+ * as delayed. Quotations count too: a quote promised for a date that slipped
+ * is exactly the kind of thing an owner wants flagged.
+ */
+export const isDelayed = (o: Order) =>
+  !!o.expectedDate && isOpenJob(o) && o.expectedDate < todayISO();
+
+/**
+ * How the order list should be prioritised: delayed first, then by soonest
+ * promised date, then most recent. Dated jobs sort ahead of undated ones.
+ */
+export function orderUrgency(o: Order): number {
+  if (isDelayed(o)) return 0;
+  if (o.expectedDate && isOpenJob(o)) return 1;
+  return 2;
+}
 
 /** Milliseconds between two stamps, or null if one of them is missing. */
 export function durationMs(from?: string | null, to?: string | null): number | null {

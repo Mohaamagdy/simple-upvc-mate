@@ -209,6 +209,7 @@ async function refreshForTechnician(): Promise<void> {
     number: r.number,
     customerId: r.customer_id,
     date: r.date,
+    expectedDate: r.expected_date ?? null,
     items: [],
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
@@ -342,6 +343,7 @@ export async function refreshAll(): Promise<void> {
     number: r.number,
     customerId: r.customer_id,
     date: r.date,
+    expectedDate: r.expected_date ?? null,
     items: Array.isArray(r.items) ? r.items : [],
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
@@ -536,6 +538,7 @@ export interface NewOrder {
   number?: string;
   customerId: string;
   date: string;
+  expectedDate?: string | null;
   itemCount?: number;
   totalArea?: number;
   total: number;
@@ -550,6 +553,7 @@ export async function addOrder(o: NewOrder): Promise<string> {
     number: o.number ?? nextOrderNumber(),
     customer_id: o.customerId,
     date: o.date,
+    expected_date: o.expectedDate ?? null,
     item_count: o.itemCount ?? null,
     total_area: o.totalArea ?? null,
     total: o.total,
