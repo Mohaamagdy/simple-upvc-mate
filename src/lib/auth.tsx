@@ -81,6 +81,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
+import loginBg from "@/assets/login-bg.jpg";
+import logoFull from "@/assets/logo-full-dark.png";
+
 function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -96,56 +99,85 @@ function LoginPage() {
       password,
     });
     setSubmitting(false);
-    if (err) setError("بيانات الدخول غير صحيحة");
+    if (err) setError("بيانات الدخول غير صحيحة / Invalid credentials");
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm rounded-xl border bg-card p-6 shadow-sm"
-      >
-        <h1 className="text-xl font-bold text-foreground">تسجيل الدخول</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          نظام إدارة ورشة الـ uPVC
-        </p>
+    <div className="relative flex min-h-screen items-center justify-center px-4 py-10 overflow-hidden">
+      <img
+        src={loginBg}
+        alt=""
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+      <div className="absolute inset-0 bg-gradient-to-br from-black/80 via-black/60 to-black/80" />
 
-        <label className="mt-5 block text-sm font-medium text-foreground">
-          البريد الإلكتروني
-          <input
-            type="email"
-            dir="ltr"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
-          />
-        </label>
+      <div className="relative w-full max-w-md">
+        <div className="flex justify-center mb-6">
+          <div className="rounded-xl bg-[#161616] px-6 py-4 shadow-lg ring-1 ring-white/10">
+            <img
+              src={logoFull}
+              alt="ART Windows & Doors"
+              className="h-10 object-contain"
+            />
+          </div>
+        </div>
 
-        <label className="mt-4 block text-sm font-medium text-foreground">
-          كلمة المرور
-          <input
-            type="password"
-            dir="ltr"
-            required
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
-          />
-        </label>
-
-        {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="mt-5 w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+        <form
+          onSubmit={submit}
+          className="rounded-2xl bg-white p-8 shadow-2xl ring-1 ring-black/5"
         >
-          {submitting ? "جاري الدخول..." : "دخول"}
-        </button>
-      </form>
+          <h1 className="text-xl font-bold text-foreground text-center">
+            Welcome to ART Windows and Doors
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground text-center">
+            Professional ERP for Windows &amp; Doors Manufacturing
+          </p>
+
+          <label className="mt-7 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Email
+            <input
+              type="email"
+              dir="ltr"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="mt-1.5 w-full rounded-md border border-border bg-white px-3 py-2.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary normal-case tracking-normal font-normal"
+            />
+          </label>
+
+          <label className="mt-4 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Password
+            <input
+              type="password"
+              dir="ltr"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="mt-1.5 w-full rounded-md border border-border bg-white px-3 py-2.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary normal-case tracking-normal font-normal"
+            />
+          </label>
+
+          {error && (
+            <p className="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="mt-6 w-full rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition"
+          >
+            {submitting ? "Signing in…" : "Sign in"}
+          </button>
+
+          <p className="mt-6 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
+            ART Windows &amp; Doors · Premium Manufacturing
+          </p>
+        </form>
+      </div>
     </div>
   );
 }
