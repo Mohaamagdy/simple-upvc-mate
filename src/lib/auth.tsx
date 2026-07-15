@@ -83,8 +83,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-import loginBg from "@/assets/login-bg.jpg";
-import logoFull from "@/assets/logo-full-dark.png";
 
 function LoginPage() {
   const [email, setEmail] = useState("");
