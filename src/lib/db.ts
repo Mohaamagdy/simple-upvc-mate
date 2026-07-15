@@ -515,8 +515,25 @@ export async function deleteSupplier(id: string) {
 
 // ---------- orders ----------
 
+const ORDER_PREFIX = "DOC-";
+
+/**
+ * The next order reference: the highest existing number + 1 (not the row
+ * count). Counting meant that after an order was deleted the next new one
+ * could reuse a reference that still existed, hit the unique constraint, and
+ * fail the save. Max-plus-one can never collide with a live order.
+ */
+function nextOrderNumber(): string {
+  const maxN = getState().orders.reduce((max, o) => {
+    const digits = o.number.match(/(\d+)\s*$/)?.[1] ?? "0";
+    const n = parseInt(digits, 10);
+    return Number.isFinite(n) && n > max ? n : max;
+  }, 0);
+  return `${ORDER_PREFIX}${String(maxN + 1).padStart(4, "0")}`;
+}
+
 export interface NewOrder {
-  number: string;
+  number?: string;
   customerId: string;
   date: string;
   itemCount?: number;
@@ -530,7 +547,7 @@ export interface NewOrder {
 
 export async function addOrder(o: NewOrder): Promise<string> {
   const { data, error } = await supabase.from("orders").insert({
-    number: o.number,
+    number: o.number ?? nextOrderNumber(),
     customer_id: o.customerId,
     date: o.date,
     item_count: o.itemCount ?? null,

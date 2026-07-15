@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
-import { useStore, getState } from "@/lib/store";
+import { useStore } from "@/lib/store";
 import {
   addOrder,
   addOrderAttachment,
@@ -293,9 +293,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       return;
     }
     try {
-      const number = `DOC-${String(getState().orders.length + 1).padStart(4, "0")}`;
       const orderId = await addOrder({
-        number,
         customerId,
         date,
         itemCount,
