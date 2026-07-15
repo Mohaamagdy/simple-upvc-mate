@@ -44,6 +44,10 @@ import {
 import { toast } from "sonner";
 import type { Order, OrderAttachment, OrderStatus } from "@/lib/types";
 
+// Remembers the account the accountant last took a payment into, so the next
+// payment — even on a different order — defaults to it instead of blank.
+let lastPaymentAccount: string | null = null;
+
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
 });
@@ -121,6 +125,16 @@ function OrdersPage() {
   );
   const customerName = (customerId: string) =>
     customers.find((customer) => customer.id === customerId)?.name ?? "—";
+
+  const approve = async (order: Order) => {
+    if (!(await confirmDialog(t("confirmApprove")))) return;
+    try {
+      await setOrderStatus(order.id, "approved");
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const STATUSES: OrderStatus[] = [
     "quotation",
@@ -227,9 +241,16 @@ function OrdersPage() {
                       </span>
                     </td>
                     <td className="p-3">
-                      <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
-                        <Eye className="h-4 w-4 me-1" /> {t("view")}
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        {order.status === "quotation" && (
+                          <Button size="sm" onClick={() => void approve(order)}>
+                            {t("approveOrder")}
+                          </Button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                          <Eye className="h-4 w-4 me-1" /> {t("view")}
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -507,7 +528,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
   const [payNote, setPayNote] = useState("");
-  const [payAccount, setPayAccount] = useState<string | null>(null);
+  const [payAccount, setPayAccount] = useState<string | null>(lastPaymentAccount);
   const [matItem, setMatItem] = useState("");
   const [matQty, setMatQty] = useState(0);
   const [matNote, setMatNote] = useState("");
@@ -542,6 +563,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       setPayAmount(0);
       setPayNote("");
       setPayDate(todayISO());
+      lastPaymentAccount = payAccount;
       toast.success(t("paymentRecorded"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

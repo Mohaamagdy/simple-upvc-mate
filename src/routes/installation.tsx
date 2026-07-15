@@ -46,6 +46,8 @@ function Installation() {
     s.customers.find((c) => c.id === id)?.name ?? "—";
   const custMobile = (id: string) =>
     s.customers.find((c) => c.id === id)?.mobile ?? "";
+  const custAddress = (id: string) =>
+    s.customers.find((c) => c.id === id)?.address ?? "";
 
   const move = async (order: Order, to: "installing" | "completed") => {
     if (to === "completed" && !(await confirmDialog(t("confirmInstalled")))) return;
@@ -99,6 +101,11 @@ function Installation() {
               <div className="text-sm text-muted-foreground">
                 {custName(o.customerId)} · {custMobile(o.customerId)}
               </div>
+              {custAddress(o.customerId) && (
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {custAddress(o.customerId)}
+                </div>
+              )}
               <div className="mt-2 text-sm">
                 {o.totalArea ?? 0} m² ·{" "}
                 <span className={outstanding(o) > 0 ? "text-destructive" : "text-success"}>
