@@ -206,11 +206,11 @@ function NewPurchaseDialog({
     if (!list) return;
     const selected = Array.from(list);
     if (selected.some((f) => !isSupported(f))) {
-      toast.error("Only PDF, XLS, and XLSX documents can be attached.");
+      toast.error(t("onlyPdfXls"));
       return;
     }
     if (selected.some((f) => f.size > MAX_FILE_SIZE)) {
-      toast.error("Each document must be 10 MB or smaller.");
+      toast.error(t("max10mb"));
       return;
     }
     setFiles((cur) => [...cur, ...selected]);
@@ -526,7 +526,7 @@ function PurchaseDetail({
     if (!list) return;
     const selected = Array.from(list);
     if (selected.some((f) => !isSupported(f) || f.size > MAX_FILE_SIZE)) {
-      toast.error("Use PDF, XLS, or XLSX files up to 10 MB each.");
+      toast.error(t("onlyPdfXls"));
       return;
     }
     try {

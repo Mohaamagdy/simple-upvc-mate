@@ -46,7 +46,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold">Something went wrong</h1>
+        <h1 className="text-xl font-semibold">حدث خطأ ما / Something went wrong</h1>
         <div className="mt-6 flex justify-center gap-2">
           <button
             onClick={() => {
@@ -55,7 +55,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             }}
             className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
           >
-            Try again
+            إعادة المحاولة / Try again
           </button>
         </div>
       </div>

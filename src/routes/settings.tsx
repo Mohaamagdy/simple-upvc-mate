@@ -89,7 +89,7 @@ function UsersCard() {
 
   const submit = async () => {
     if (!form.name.trim() || !form.email.trim() || form.password.length < 8) {
-      toast.error("Name, email, and a password of 8+ characters are required.");
+      toast.error(t("userFieldsRequired"));
       return;
     }
     setBusy(true);

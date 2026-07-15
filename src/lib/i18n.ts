@@ -327,6 +327,7 @@ const dict = {
     noDocumentsYet: "لا توجد مستندات مرفقة بعد.",
     openFile: "فتح",
     download: "تنزيل",
+    userFieldsRequired: "الاسم والبريد وكلمة مرور من 8 أحرف على الأقل مطلوبة.",
   },
   en: {
     appName: "uPVC Workshop",
@@ -653,6 +654,7 @@ const dict = {
     noDocumentsYet: "No documents attached yet.",
     openFile: "Open",
     download: "Download",
+    userFieldsRequired: "Name, email, and a password of 8+ characters are required.",
   },
 } as const;
 
