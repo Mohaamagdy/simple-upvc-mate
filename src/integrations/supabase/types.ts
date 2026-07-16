@@ -231,6 +231,7 @@ export type Database = {
       employees: {
         Row: {
           active: boolean
+          attendance_id: string | null
           base_salary: number
           created_at: string
           id: string
@@ -239,6 +240,7 @@ export type Database = {
         }
         Insert: {
           active?: boolean
+          attendance_id?: string | null
           base_salary?: number
           created_at?: string
           id?: string
@@ -247,6 +249,7 @@ export type Database = {
         }
         Update: {
           active?: boolean
+          attendance_id?: string | null
           base_salary?: number
           created_at?: string
           id?: string
@@ -497,6 +500,7 @@ export type Database = {
           created_at: string
           customer_id: string
           date: string
+          expected_date: string | null
           id: string
           installation_started_at: string | null
           installed_at: string | null
@@ -518,6 +522,7 @@ export type Database = {
           created_at?: string
           customer_id: string
           date: string
+          expected_date?: string | null
           id?: string
           installation_started_at?: string | null
           installed_at?: string | null
@@ -539,6 +544,7 @@ export type Database = {
           created_at?: string
           customer_id?: string
           date?: string
+          expected_date?: string | null
           id?: string
           installation_started_at?: string | null
           installed_at?: string | null

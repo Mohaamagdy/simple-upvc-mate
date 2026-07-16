@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
-import { Banknote, Plus, Trash2, Upload } from "lucide-react";
+import { Banknote, ChevronDown, ChevronRight, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayrollEntry,
@@ -365,36 +365,167 @@ function Payroll() {
   );
 }
 
-type DraftRow = {
+// --- Daily editor types & helpers ------------------------------------------
+
+type DayType = "work" | "weekend" | "holiday";
+
+interface DayRow {
+  date: string; // YYYY-MM-DD
+  weekday: number; // 0..6, Sun=0
+  type: DayType;
+  inMin: number | null;
+  outMin: number | null;
+}
+
+interface EmpDraft {
   employeeId: string;
   name: string;
   baseSalary: number;
-  daysPresent: number;
-  reviewCount: number;
+  days: DayRow[];
+  otherDeduction: number;
+  expanded: boolean;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const dateKey = (d: Date) =>
+  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const clockToMin = (v: string): number | null => {
+  if (!v) return null;
+  const m = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (h < 0 || h > 23 || mm < 0 || mm > 59) return null;
+  return h * 60 + mm;
+};
+const minToClock = (m: number | null): string =>
+  m == null ? "" : `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+
+/** Enumerate every day of month "YYYY-MM". */
+function monthDays(month: string): { date: string; weekday: number }[] {
+  const [y, m] = month.split("-").map((s) => parseInt(s, 10));
+  if (!y || !m) return [];
+  const out: { date: string; weekday: number }[] = [];
+  const last = new Date(y, m, 0).getDate();
+  for (let d = 1; d <= last; d++) {
+    const dt = new Date(y, m - 1, d);
+    out.push({ date: dateKey(dt), weekday: dt.getDay() });
+  }
+  return out;
+}
+
+interface DayCalc {
   lateMin: number;
   otMin: number;
-  otherDeduction: number;
-};
+  netMin: number;
+  status: "ok" | "absent" | "needsInfo" | "off";
+}
+
+function calcDay(day: DayRow): DayCalc {
+  const { type, inMin, outMin, weekday } = day;
+  if (type === "weekend" || type === "holiday") {
+    if (inMin != null && outMin != null && outMin > inMin) {
+      const ot = outMin - inMin;
+      return { lateMin: 0, otMin: ot, netMin: ot * 2, status: "ok" };
+    }
+    return { lateMin: 0, otMin: 0, netMin: 0, status: "off" };
+  }
+  // Workday
+  if (inMin == null && outMin == null)
+    return { lateMin: 0, otMin: 0, netMin: 0, status: "absent" };
+  if (inMin == null || outMin == null || outMin <= inMin)
+    return { lateMin: 0, otMin: 0, netMin: 0, status: "needsInfo" };
+  const end =
+    weekday === 4 ? DEFAULT_RULES.endThuMin : DEFAULT_RULES.endSatWedMin;
+  const late =
+    inMin <= DEFAULT_RULES.startMin + DEFAULT_RULES.lateGraceMin
+      ? 0
+      : inMin - DEFAULT_RULES.startMin;
+  const ot = outMin <= end + DEFAULT_RULES.otGraceMin ? 0 : outMin - end;
+  return { lateMin: late, otMin: ot, netMin: (ot - late) * 2, status: "ok" };
+}
+
+interface EmpTotals {
+  daysWorked: number;
+  totalLate: number;
+  totalOt: number;
+  totalNetMin: number;
+  needsInfo: number;
+  adjustment: number;
+  finalSalary: number;
+}
+
+function totalsFor(emp: EmpDraft): EmpTotals {
+  let daysWorked = 0,
+    totalLate = 0,
+    totalOt = 0,
+    totalNetMin = 0,
+    needsInfo = 0;
+  for (const d of emp.days) {
+    const c = calcDay(d);
+    if (c.status === "ok") daysWorked++;
+    if (c.status === "needsInfo") needsInfo++;
+    totalLate += c.lateMin;
+    totalOt += c.otMin;
+    totalNetMin += c.netMin;
+  }
+  const adjustment = totalNetMin * perMinuteValue(emp.baseSalary);
+  const finalSalary = emp.baseSalary + adjustment - emp.otherDeduction;
+  return {
+    daysWorked,
+    totalLate,
+    totalOt,
+    totalNetMin,
+    needsInfo,
+    adjustment,
+    finalSalary,
+  };
+}
 
 /**
- * Reads the month's fingerprint export, computes a per-employee draft
- * (overtime/late from attendance.ts), lets the accountant correct anything —
- * especially the flagged single-punch days — then writes it into the month's
- * payroll. Everything is a suggestion until Save.
+ * Import fingerprint file → expandable per-employee daily editor. Every day of
+ * the selected month is listed; the accountant fixes In/Out times and toggles
+ * Workday/Weekend/Holiday. Monthly totals roll up live and are written into
+ * the month's payroll on Save.
  */
 function ImportAttendanceDialog({ month }: { month: string }) {
   const t = useT();
   const employees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
   const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<DraftRow[] | null>(null);
+  const [drafts, setDrafts] = useState<EmpDraft[] | null>(null);
   const [unmatched, setUnmatched] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
-    setRows(null);
+    setDrafts(null);
     setUnmatched([]);
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const buildDraft = (
+    emp: { id: string; name: string; baseSalary: number },
+    punchesByDate: Map<string, number[]>,
+  ): EmpDraft => {
+    const days: DayRow[] = monthDays(month).map(({ date, weekday }) => {
+      const punches = punchesByDate.get(date);
+      const sorted = punches ? [...punches].sort((a, b) => a - b) : [];
+      return {
+        date,
+        weekday,
+        type: weekday === 5 ? "weekend" : "work",
+        inMin: sorted.length ? sorted[0] : null,
+        outMin: sorted.length > 1 ? sorted[sorted.length - 1] : null,
+      };
+    });
+    return {
+      employeeId: emp.id,
+      name: emp.name,
+      baseSalary: emp.baseSalary,
+      days,
+      otherDeduction: 0,
+      expanded: false,
+    };
   };
 
   const onFile = async (file: File | undefined) => {
@@ -416,31 +547,44 @@ function ImportAttendanceDialog({ month }: { month: string }) {
           time,
         });
       }
+      // Reuse computeAttendance to enumerate seen employees + validate the file,
+      // but rebuild per-day punch minute lists for the editor (Fridays included
+      // so the accountant can enter Friday OT).
       const att = computeAttendance(punches, DEFAULT_RULES, month);
-      const draft: DraftRow[] = [];
+      const punchesByEmp = new Map<string, Map<string, number[]>>();
+      for (const p of punches) {
+        if (!p.time || isNaN(p.time.getTime())) continue;
+        const key = dateKey(p.time);
+        if (!key.startsWith(month)) continue;
+        let byDate = punchesByEmp.get(p.deviceId);
+        if (!byDate) {
+          byDate = new Map();
+          punchesByEmp.set(p.deviceId, byDate);
+        }
+        const mins = p.time.getHours() * 60 + p.time.getMinutes();
+        const list = byDate.get(key) ?? [];
+        list.push(mins);
+        byDate.set(key, list);
+      }
+      const draft: EmpDraft[] = [];
       const miss: string[] = [];
       for (const a of att) {
         const emp =
-          employees.find((e) => e.attendanceId && e.attendanceId === a.deviceId) ??
           employees.find(
-            (e) => e.name.trim().toLowerCase() === a.name.trim().toLowerCase(),
+            (e) => e.attendanceId && e.attendanceId === a.deviceId,
+          ) ??
+          employees.find(
+            (e) =>
+              e.name.trim().toLowerCase() === a.name.trim().toLowerCase(),
           );
         if (!emp) {
           miss.push(`${a.name} (#${a.deviceId})`);
           continue;
         }
-        draft.push({
-          employeeId: emp.id,
-          name: emp.name,
-          baseSalary: emp.baseSalary,
-          daysPresent: a.daysPresent,
-          reviewCount: a.reviewCount,
-          lateMin: a.totalLateMin,
-          otMin: a.totalOtMin,
-          otherDeduction: 0,
-        });
+        const byDate = punchesByEmp.get(a.deviceId) ?? new Map();
+        draft.push(buildDraft(emp, byDate));
       }
-      setRows(draft);
+      setDrafts(draft);
       setUnmatched(miss);
       if (draft.length === 0) toast.error(t("noMatchedEmployees"));
     } catch (e) {
@@ -448,30 +592,48 @@ function ImportAttendanceDialog({ month }: { month: string }) {
     }
   };
 
-  const setRow = (i: number, patch: Partial<DraftRow>) =>
-    setRows((rs) => (rs ? rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) : rs));
+  const patchEmp = (i: number, patch: Partial<EmpDraft>) =>
+    setDrafts((ds) =>
+      ds ? ds.map((d, idx) => (idx === i ? { ...d, ...patch } : d)) : ds,
+    );
 
-  const adjustmentOf = (r: DraftRow) =>
-    (r.otMin - r.lateMin) * 2 * perMinuteValue(r.baseSalary);
-  const finalOf = (r: DraftRow) => r.baseSalary + adjustmentOf(r) - r.otherDeduction;
+  const patchDay = (empIdx: number, dayIdx: number, patch: Partial<DayRow>) =>
+    setDrafts((ds) =>
+      ds
+        ? ds.map((d, i) =>
+            i === empIdx
+              ? {
+                  ...d,
+                  days: d.days.map((dd, j) =>
+                    j === dayIdx ? { ...dd, ...patch } : dd,
+                  ),
+                }
+              : d,
+          )
+        : ds,
+    );
 
   const save = async () => {
-    if (!rows || rows.length === 0) return;
+    if (!drafts || drafts.length === 0) return;
     try {
-      for (const r of rows) {
-        const adj = adjustmentOf(r);
-        const bonus = Math.max(0, adj);
-        const deduction = Math.max(0, -adj) + r.otherDeduction;
+      for (const emp of drafts) {
+        const tot = totalsFor(emp);
+        const bonus = Math.max(0, tot.adjustment);
+        const deduction = Math.max(0, -tot.adjustment) + emp.otherDeduction;
         const existing = payroll.find(
-          (p) => p.employeeId === r.employeeId && p.month === month,
+          (p) => p.employeeId === emp.employeeId && p.month === month,
         );
         if (existing) {
-          await updatePayrollEntry(existing.id, { salary: r.baseSalary, bonus, deduction });
+          await updatePayrollEntry(existing.id, {
+            salary: emp.baseSalary,
+            bonus,
+            deduction,
+          });
         } else {
           await addPayrollEntry({
-            employeeId: r.employeeId,
+            employeeId: emp.employeeId,
             month,
-            salary: r.baseSalary,
+            salary: emp.baseSalary,
             bonus,
             deduction,
           });
@@ -485,6 +647,12 @@ function ImportAttendanceDialog({ month }: { month: string }) {
     }
   };
 
+  const grandTotal = useMemo(
+    () =>
+      (drafts ?? []).reduce((s, d) => s + totalsFor(d).finalSalary, 0),
+    [drafts],
+  );
+
   return (
     <Dialog
       open={open}
@@ -496,9 +664,11 @@ function ImportAttendanceDialog({ month }: { month: string }) {
       <Button variant="outline" onClick={() => setOpen(true)}>
         <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
       </Button>
-      <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+      <DialogContent className="max-h-[92vh] max-w-6xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t("importAttendance")} · {month}</DialogTitle>
+          <DialogTitle>
+            {t("importAttendance")} · {month}
+          </DialogTitle>
         </DialogHeader>
         <p className="text-xs text-muted-foreground">{t("attendanceHint")}</p>
 
@@ -510,7 +680,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
 
-        {!rows ? (
+        {!drafts ? (
           <div className="py-8 text-center">
             <Button onClick={() => fileRef.current?.click()}>
               <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
@@ -521,63 +691,221 @@ function ImportAttendanceDialog({ month }: { month: string }) {
             {unmatched.length > 0 && (
               <div className="rounded-md border border-warning/40 bg-warning/5 p-3 text-xs">
                 <div className="font-medium">{t("unmatchedWarn")}</div>
-                <div className="mt-1 text-muted-foreground">{unmatched.join(" · ")}</div>
+                <div className="mt-1 text-muted-foreground">
+                  {unmatched.join(" · ")}
+                </div>
               </div>
             )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-xs text-muted-foreground">
-                  <tr>
-                    <th className="p-2 text-start">{t("name")}</th>
-                    <th className="p-2 text-start">{t("daysCol")}</th>
-                    <th className="p-2 text-start">{t("lateMin")}</th>
-                    <th className="p-2 text-start">{t("otMin")}</th>
-                    <th className="p-2 text-start">{t("adjustment")}</th>
-                    <th className="p-2 text-start">{t("otherDeduction")}</th>
-                    <th className="p-2 text-start">{t("finalSalary")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r, i) => (
-                    <tr key={r.employeeId} className="border-t border-border">
-                      <td className="p-2">
-                        <div className="font-medium">{r.name}</div>
-                        {r.reviewCount > 0 && (
-                          <div className="text-xs text-destructive">
-                            {r.reviewCount} {t("reviewDaysWarn")}
-                          </div>
+
+            <div className="flex items-center justify-between px-1 text-sm">
+              <div className="text-muted-foreground">
+                {t("total")} {t("netSalary")}
+              </div>
+              <div className="font-bold">{fmtMoney(grandTotal)}</div>
+            </div>
+
+            <div className="space-y-3">
+              {drafts.map((emp, i) => {
+                const tot = totalsFor(emp);
+                return (
+                  <div
+                    key={emp.employeeId}
+                    className="rounded-md border border-border"
+                  >
+                    <div className="flex flex-wrap items-center gap-3 p-3">
+                      <button
+                        type="button"
+                        onClick={() => patchEmp(i, { expanded: !emp.expanded })}
+                        className="flex items-center gap-1 font-medium hover:text-primary"
+                        aria-label={emp.expanded ? t("collapse") : t("expand")}
+                      >
+                        {emp.expanded ? (
+                          <ChevronDown className="h-4 w-4" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                         )}
-                      </td>
-                      <td className="p-2 text-muted-foreground">{r.daysPresent}</td>
-                      <td className="p-2">
-                        <Input type="number" className="h-8 w-20" value={r.lateMin}
-                          onChange={(e) => setRow(i, { lateMin: Number(e.target.value) })} />
-                      </td>
-                      <td className="p-2">
-                        <Input type="number" className="h-8 w-20" value={r.otMin}
-                          onChange={(e) => setRow(i, { otMin: Number(e.target.value) })} />
-                      </td>
-                      <td className={`p-2 font-medium ${adjustmentOf(r) < 0 ? "text-destructive" : "text-green-600"}`}>
-                        {fmtMoney(adjustmentOf(r))}
-                      </td>
-                      <td className="p-2">
-                        <Input type="number" className="h-8 w-24" value={r.otherDeduction}
-                          onChange={(e) => setRow(i, { otherDeduction: Number(e.target.value) })} />
-                      </td>
-                      <td className="p-2 font-bold">{fmtMoney(finalOf(r))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        {emp.name}
+                      </button>
+                      <div className="text-xs text-muted-foreground">
+                        {tot.daysWorked} {t("daysWorked")} · {tot.totalLate}{" "}
+                        {t("lateMin")} · {tot.totalOt} {t("otMin")}
+                      </div>
+                      {tot.needsInfo > 0 && (
+                        <div className="text-xs text-destructive">
+                          ⚠️ {tot.needsInfo} {t("needsInfoCount")}
+                        </div>
+                      )}
+                      <div className="ms-auto flex flex-wrap items-center gap-3">
+                        <div
+                          className={`text-sm ${tot.adjustment < 0 ? "text-destructive" : "text-success"}`}
+                        >
+                          {t("adjustment")}: {fmtMoney(tot.adjustment)}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Label className="text-xs">
+                            {t("otherDeduction")}
+                          </Label>
+                          <Input
+                            type="number"
+                            className="h-8 w-24"
+                            value={emp.otherDeduction}
+                            onChange={(e) =>
+                              patchEmp(i, {
+                                otherDeduction: Number(e.target.value) || 0,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="text-sm font-bold">
+                          {t("finalSalary")}: {fmtMoney(tot.finalSalary)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {emp.expanded && (
+                      <div className="overflow-x-auto border-t border-border">
+                        <table className="w-full min-w-[720px] text-xs">
+                          <thead className="bg-muted/50 text-muted-foreground">
+                            <tr>
+                              <th className="p-2 text-start">{t("day")}</th>
+                              <th className="p-2 text-start">{t("dayType")}</th>
+                              <th className="p-2 text-start">{t("inTime")}</th>
+                              <th className="p-2 text-start">{t("outTime")}</th>
+                              <th className="p-2 text-start">{t("lateMin")}</th>
+                              <th className="p-2 text-start">{t("otMin")}</th>
+                              <th className="p-2 text-start">
+                                {t("dailyNet")}
+                              </th>
+                              <th className="p-2 text-start">{t("status")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {emp.days.map((d, j) => {
+                              const c = calcDay(d);
+                              const weekdayName = new Date(
+                                d.date + "T00:00:00",
+                              ).toLocaleDateString(undefined, {
+                                weekday: "short",
+                              });
+                              const statusLabel =
+                                c.status === "ok"
+                                  ? ""
+                                  : c.status === "absent"
+                                    ? t("absent")
+                                    : c.status === "needsInfo"
+                                      ? `⚠️ ${t("needsInfo")}`
+                                      : d.type === "holiday"
+                                        ? t("holiday")
+                                        : t("weekend");
+                              const netMoney =
+                                c.netMin * perMinuteValue(emp.baseSalary);
+                              return (
+                                <tr
+                                  key={d.date}
+                                  className="border-t border-border"
+                                >
+                                  <td className="p-2 whitespace-nowrap">
+                                    <div className="font-medium">{d.date}</div>
+                                    <div className="text-muted-foreground">
+                                      {weekdayName}
+                                    </div>
+                                  </td>
+                                  <td className="p-2">
+                                    <Select
+                                      value={d.type}
+                                      onValueChange={(v) =>
+                                        patchDay(i, j, {
+                                          type: v as DayType,
+                                        })
+                                      }
+                                    >
+                                      <SelectTrigger className="h-8 w-32">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="work">
+                                          {t("workday")}
+                                        </SelectItem>
+                                        <SelectItem value="weekend">
+                                          {t("weekend")}
+                                        </SelectItem>
+                                        <SelectItem value="holiday">
+                                          {t("holiday")}
+                                        </SelectItem>
+                                      </SelectContent>
+                                    </Select>
+                                  </td>
+                                  <td className="p-2">
+                                    <Input
+                                      type="time"
+                                      className="h-8 w-28"
+                                      value={minToClock(d.inMin)}
+                                      onChange={(e) =>
+                                        patchDay(i, j, {
+                                          inMin: clockToMin(e.target.value),
+                                        })
+                                      }
+                                    />
+                                  </td>
+                                  <td className="p-2">
+                                    <Input
+                                      type="time"
+                                      className="h-8 w-28"
+                                      value={minToClock(d.outMin)}
+                                      onChange={(e) =>
+                                        patchDay(i, j, {
+                                          outMin: clockToMin(e.target.value),
+                                        })
+                                      }
+                                    />
+                                  </td>
+                                  <td className="p-2">
+                                    {c.status === "ok" ? c.lateMin : "—"}
+                                  </td>
+                                  <td className="p-2">
+                                    {c.status === "ok" ||
+                                    (c.otMin > 0 && d.type !== "work")
+                                      ? c.otMin
+                                      : "—"}
+                                  </td>
+                                  <td
+                                    className={`p-2 font-medium ${netMoney < 0 ? "text-destructive" : netMoney > 0 ? "text-success" : "text-muted-foreground"}`}
+                                  >
+                                    {c.netMin === 0
+                                      ? "—"
+                                      : fmtMoney(netMoney)}
+                                  </td>
+                                  <td className="p-2 text-muted-foreground">
+                                    {statusLabel}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </>
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => { setOpen(false); reset(); }}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setOpen(false);
+              reset();
+            }}
+          >
             {t("cancel")}
           </Button>
-          <Button onClick={save} disabled={!rows || rows.length === 0}>
+          <Button
+            onClick={save}
+            disabled={!drafts || drafts.length === 0}
+          >
             {t("saveToPayroll")}
           </Button>
         </DialogFooter>
@@ -585,3 +913,4 @@ function ImportAttendanceDialog({ month }: { month: string }) {
     </Dialog>
   );
 }
+
