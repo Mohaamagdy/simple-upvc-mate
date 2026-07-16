@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
-import { Banknote, Plus, Trash2, Upload } from "lucide-react";
+import { Banknote, ChevronDown, ChevronRight, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayrollEntry,
