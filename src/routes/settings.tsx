@@ -315,16 +315,18 @@ function EmployeesCard() {
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [salary, setSalary] = useState(0);
+  const [attId, setAttId] = useState("");
 
   const hasPayroll = (id: string) => payroll.some((p) => p.employeeId === id);
 
   const add = async () => {
     if (!name.trim()) return;
     try {
-      await addEmployee({ name, role, baseSalary: salary, active: true });
+      await addEmployee({ name, role, baseSalary: salary, attendanceId: attId || null, active: true });
       setName("");
       setRole("");
       setSalary(0);
+      setAttId("");
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -366,7 +368,7 @@ function EmployeesCard() {
         <h2 className="font-semibold">{t("employees")}</h2>
         <p className="mt-1 text-xs text-muted-foreground">{t("employeesHint")}</p>
       </div>
-      <div className="grid grid-cols-[1fr_1fr_100px_auto] gap-2">
+      <div className="grid grid-cols-[1fr_1fr_90px_90px_auto] gap-2">
         <Input placeholder={t("name")} value={name} onChange={(e) => setName(e.target.value)} />
         <Input placeholder={t("role")} value={role} onChange={(e) => setRole(e.target.value)} />
         <Input
@@ -375,6 +377,7 @@ function EmployeesCard() {
           value={salary}
           onChange={(e) => setSalary(Number(e.target.value))}
         />
+        <Input placeholder={t("deviceId")} value={attId} onChange={(e) => setAttId(e.target.value)} />
         <Button onClick={add} size="icon">
           <Plus className="h-4 w-4" />
         </Button>
@@ -387,7 +390,7 @@ function EmployeesCard() {
                 {e.name}
               </div>
               <div className="text-xs text-muted-foreground">
-                {e.role} • {fmtMoney(e.baseSalary)}
+                {e.role} • {fmtMoney(e.baseSalary)}{e.attendanceId ? ` • #${e.attendanceId}` : ""}
                 {!e.active && ` • ${t("leftTheCompany")}`}
               </div>
             </div>

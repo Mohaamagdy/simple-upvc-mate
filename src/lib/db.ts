@@ -157,6 +157,7 @@ const mapEmployee = (r: any): Employee => ({
   name: r.name,
   role: r.role,
   baseSalary: Number(r.base_salary),
+  attendanceId: r.attendance_id ?? null,
   active: r.active ?? true,
 });
 
@@ -957,7 +958,8 @@ export async function deleteExpense(id: string) {
 
 export async function addEmployee(e: Omit<Employee, "id">) {
   const { error } = await supabase.from("employees").insert({
-    name: e.name, role: e.role, base_salary: e.baseSalary, active: e.active,
+    name: e.name, role: e.role, base_salary: e.baseSalary,
+    attendance_id: e.attendanceId ?? null, active: e.active,
   });
   fail(error);
   await refreshAll();
@@ -968,6 +970,7 @@ export async function updateEmployee(id: string, e: Partial<Employee>) {
   if (e.name !== undefined) patch.name = e.name;
   if (e.role !== undefined) patch.role = e.role;
   if (e.baseSalary !== undefined) patch.base_salary = e.baseSalary;
+  if ("attendanceId" in e) patch.attendance_id = e.attendanceId ?? null;
   if (e.active !== undefined) patch.active = e.active;
   const { error } = await supabase.from("employees").update(patch).eq("id", id);
   fail(error);

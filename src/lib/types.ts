@@ -211,6 +211,8 @@ export interface Employee {
   name: string;
   role: string;
   baseSalary: number;
+  /** Fingerprint device AC-No, used to map monthly attendance imports. */
+  attendanceId?: string | null;
   /** People leave rather than get erased — their salary history must survive. */
   active: boolean;
 }
