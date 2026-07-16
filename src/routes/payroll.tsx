@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Banknote, Plus, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Banknote, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayrollEntry,
@@ -30,6 +30,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import * as XLSX from "xlsx";
+import {
+  computeAttendance,
+  parsePunchTime,
+  perMinuteValue,
+  DEFAULT_RULES,
+  type RawPunch,
+} from "@/lib/attendance";
 
 export const Route = createFileRoute("/payroll")({
   component: Payroll,
@@ -130,23 +138,26 @@ function Payroll() {
       <PageHeader
         title={t("payroll")}
         action={
-          <Button
-            onClick={() => {
-              const first = employees[0];
-              if (first)
-                setForm({
-                  employeeId: first.id,
-                  salary: first.baseSalary,
-                  bonus: 0,
-                  deduction: 0,
-                  accountId: null,
-                });
-              setOpen(true);
-            }}
-            disabled={employees.length === 0}
-          >
-            <Plus className="h-4 w-4 me-1" /> {t("addPayroll")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <ImportAttendanceDialog month={month} />
+            <Button
+              onClick={() => {
+                const first = employees[0];
+                if (first)
+                  setForm({
+                    employeeId: first.id,
+                    salary: first.baseSalary,
+                    bonus: 0,
+                    deduction: 0,
+                    accountId: null,
+                  });
+                setOpen(true);
+              }}
+              disabled={employees.length === 0}
+            >
+              <Plus className="h-4 w-4 me-1" /> {t("addPayroll")}
+            </Button>
+          </div>
         }
       />
 
@@ -351,5 +362,226 @@ function Payroll() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+type DraftRow = {
+  employeeId: string;
+  name: string;
+  baseSalary: number;
+  daysPresent: number;
+  reviewCount: number;
+  lateMin: number;
+  otMin: number;
+  otherDeduction: number;
+};
+
+/**
+ * Reads the month's fingerprint export, computes a per-employee draft
+ * (overtime/late from attendance.ts), lets the accountant correct anything —
+ * especially the flagged single-punch days — then writes it into the month's
+ * payroll. Everything is a suggestion until Save.
+ */
+function ImportAttendanceDialog({ month }: { month: string }) {
+  const t = useT();
+  const employees = useStore((s) => s.employees);
+  const payroll = useStore((s) => s.payroll);
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<DraftRow[] | null>(null);
+  const [unmatched, setUnmatched] = useState<string[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const reset = () => {
+    setRows(null);
+    setUnmatched([]);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const raw = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+      const punches: RawPunch[] = [];
+      for (let i = 1; i < raw.length; i++) {
+        const r = raw[i];
+        if (!r || r[0] == null) continue;
+        const time = parsePunchTime(r[2]);
+        if (!time) continue;
+        punches.push({
+          deviceId: String(r[0]).trim(),
+          name: String(r[1] ?? "").trim(),
+          time,
+        });
+      }
+      const att = computeAttendance(punches, DEFAULT_RULES, month);
+      const draft: DraftRow[] = [];
+      const miss: string[] = [];
+      for (const a of att) {
+        const emp =
+          employees.find((e) => e.attendanceId && e.attendanceId === a.deviceId) ??
+          employees.find(
+            (e) => e.name.trim().toLowerCase() === a.name.trim().toLowerCase(),
+          );
+        if (!emp) {
+          miss.push(`${a.name} (#${a.deviceId})`);
+          continue;
+        }
+        draft.push({
+          employeeId: emp.id,
+          name: emp.name,
+          baseSalary: emp.baseSalary,
+          daysPresent: a.daysPresent,
+          reviewCount: a.reviewCount,
+          lateMin: a.totalLateMin,
+          otMin: a.totalOtMin,
+          otherDeduction: 0,
+        });
+      }
+      setRows(draft);
+      setUnmatched(miss);
+      if (draft.length === 0) toast.error(t("noMatchedEmployees"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const setRow = (i: number, patch: Partial<DraftRow>) =>
+    setRows((rs) => (rs ? rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) : rs));
+
+  const adjustmentOf = (r: DraftRow) =>
+    (r.otMin - r.lateMin) * 2 * perMinuteValue(r.baseSalary);
+  const finalOf = (r: DraftRow) => r.baseSalary + adjustmentOf(r) - r.otherDeduction;
+
+  const save = async () => {
+    if (!rows || rows.length === 0) return;
+    try {
+      for (const r of rows) {
+        const adj = adjustmentOf(r);
+        const bonus = Math.max(0, adj);
+        const deduction = Math.max(0, -adj) + r.otherDeduction;
+        const existing = payroll.find(
+          (p) => p.employeeId === r.employeeId && p.month === month,
+        );
+        if (existing) {
+          await updatePayrollEntry(existing.id, { salary: r.baseSalary, bonus, deduction });
+        } else {
+          await addPayrollEntry({
+            employeeId: r.employeeId,
+            month,
+            salary: r.baseSalary,
+            bonus,
+            deduction,
+          });
+        }
+      }
+      toast.success(t("save"));
+      setOpen(false);
+      reset();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) reset();
+      }}
+    >
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
+      </Button>
+      <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("importAttendance")} · {month}</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground">{t("attendanceHint")}</p>
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,.xls"
+          className="hidden"
+          onChange={(e) => void onFile(e.target.files?.[0])}
+        />
+
+        {!rows ? (
+          <div className="py-8 text-center">
+            <Button onClick={() => fileRef.current?.click()}>
+              <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            {unmatched.length > 0 && (
+              <div className="rounded-md border border-warning/40 bg-warning/5 p-3 text-xs">
+                <div className="font-medium">{t("unmatchedWarn")}</div>
+                <div className="mt-1 text-muted-foreground">{unmatched.join(" · ")}</div>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="p-2 text-start">{t("name")}</th>
+                    <th className="p-2 text-start">{t("daysCol")}</th>
+                    <th className="p-2 text-start">{t("lateMin")}</th>
+                    <th className="p-2 text-start">{t("otMin")}</th>
+                    <th className="p-2 text-start">{t("adjustment")}</th>
+                    <th className="p-2 text-start">{t("otherDeduction")}</th>
+                    <th className="p-2 text-start">{t("finalSalary")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={r.employeeId} className="border-t border-border">
+                      <td className="p-2">
+                        <div className="font-medium">{r.name}</div>
+                        {r.reviewCount > 0 && (
+                          <div className="text-xs text-destructive">
+                            {r.reviewCount} {t("reviewDaysWarn")}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2 text-muted-foreground">{r.daysPresent}</td>
+                      <td className="p-2">
+                        <Input type="number" className="h-8 w-20" value={r.lateMin}
+                          onChange={(e) => setRow(i, { lateMin: Number(e.target.value) })} />
+                      </td>
+                      <td className="p-2">
+                        <Input type="number" className="h-8 w-20" value={r.otMin}
+                          onChange={(e) => setRow(i, { otMin: Number(e.target.value) })} />
+                      </td>
+                      <td className={`p-2 font-medium ${adjustmentOf(r) < 0 ? "text-destructive" : "text-green-600"}`}>
+                        {fmtMoney(adjustmentOf(r))}
+                      </td>
+                      <td className="p-2">
+                        <Input type="number" className="h-8 w-24" value={r.otherDeduction}
+                          onChange={(e) => setRow(i, { otherDeduction: Number(e.target.value) })} />
+                      </td>
+                      <td className="p-2 font-bold">{fmtMoney(finalOf(r))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => { setOpen(false); reset(); }}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={save} disabled={!rows || rows.length === 0}>
+            {t("saveToPayroll")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
