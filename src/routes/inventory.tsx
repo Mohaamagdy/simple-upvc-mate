@@ -1,14 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ClipboardCheck, Plus, Trash2, AlertTriangle } from "lucide-react";
+import {
+  ClipboardCheck,
+  Plus,
+  Trash2,
+  AlertTriangle,
+  Upload,
+  FileDown,
+} from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addInventoryItem,
+  addInventoryItemsBulk,
   addStocktake,
   updateInventoryItem,
   deleteInventoryItem,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useT, useLang } from "@/lib/i18n";
+import * as XLSX from "xlsx";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { summariseStocktake } from "@/lib/production";
@@ -46,6 +55,7 @@ function Inventory() {
   const [cat, setCat] = useState<string>("all");
   const [open, setOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
 
   const history = useMemo(
@@ -85,6 +95,9 @@ function Inventory() {
         title={t("inventory")}
         action={
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4 me-1" /> {t("importFromExcel")}
+            </Button>
             <Button
               variant="outline"
               onClick={() => setCountOpen(true)}
@@ -207,6 +220,7 @@ function Inventory() {
 
       <ItemDialog open={open} setOpen={setOpen} editing={editing} />
       <StocktakeDialog open={countOpen} setOpen={setCountOpen} />
+      <ImportDialog open={importOpen} setOpen={setImportOpen} />
 
       {history.length > 0 && (
         <div className="mt-6">
@@ -574,6 +588,246 @@ function ItemDialog({
             {t("cancel")}
           </Button>
           <Button onClick={submit}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type ParsedRow = {
+  item: Omit<InventoryItem, "id">;
+  status: "ready" | "duplicate" | "error";
+  error?: string;
+};
+
+const FIELD_ALIASES: Record<string, string[]> = {
+  name: ["name", "item name", "الاسم", "اسم الصنف", "الصنف"],
+  category: ["category", "التصنيف", "الفئة", "تصنيف"],
+  quantity: ["quantity", "qty", "الكمية"],
+  purchasePrice: ["purchase price", "price", "سعر الشراء", "السعر"],
+  minStock: ["min stock", "minimum", "min", "الحد الأدنى"],
+  itemCode: ["item code", "code", "sku", "كود الصنف", "الكود", "كود"],
+  brand: ["brand", "الماركة", "ماركة", "العلامة التجارية"],
+  length: ["length", "length (cm)", "الطول", "الطول (سم)"],
+  width: ["width", "width (cm)", "العرض", "العرض (سم)"],
+};
+
+function ImportDialog({
+  open,
+  setOpen,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const t = useT();
+  const lang = useLang();
+  const cats = useStore((s) => s.inventoryCategories);
+  const items = useStore((s) => s.inventory);
+  const [rows, setRows] = useState<ParsedRow[]>([]);
+  const [parsed, setParsed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const reset = () => {
+    setRows([]);
+    setParsed(false);
+    setBusy(false);
+  };
+
+  const close = (v: boolean) => {
+    if (!v) reset();
+    setOpen(v);
+  };
+
+  const templateHeaders =
+    lang === "ar"
+      ? ["الاسم", "التصنيف", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (سم)", "العرض (سم)"]
+      : ["Name", "Category", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (cm)", "Width (cm)"];
+
+  const downloadTemplate = () => {
+    const example = ["Example", cats[0] ?? "", 100, 50, 10, "PRF-001", "Brand X", 600, 6];
+    const ws = XLSX.utils.aoa_to_sheet([templateHeaders, example]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Inventory");
+    XLSX.writeFile(wb, "inventory-template.xlsx");
+  };
+
+  const num = (v: unknown, def: number | undefined) => {
+    if (v == null || v === "") return def;
+    const n = Number(v);
+    return isNaN(n) ? def : n;
+  };
+
+  const onFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const raw = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+      const headers = (raw[0] ?? []).map((h) => String(h ?? "").trim().toLowerCase());
+      const idx: Record<string, number> = {};
+      for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
+        idx[field] = headers.findIndex((h) => aliases.includes(h));
+      }
+      const cell = (r: unknown[], f: string) => (idx[f] >= 0 ? r[idx[f]] : undefined);
+      const catSet = new Set(cats.map((c) => c.toLowerCase()));
+      const existing = new Set(items.map((i) => i.name.trim().toLowerCase()));
+      const seen = new Set<string>();
+      const out: ParsedRow[] = [];
+      for (let i = 1; i < raw.length; i++) {
+        const r = raw[i];
+        if (!r || r.every((c) => c == null || c === "")) continue;
+        const name = String(cell(r, "name") ?? "").trim();
+        const rawCat = String(cell(r, "category") ?? "").trim();
+        const item: Omit<InventoryItem, "id"> = {
+          name,
+          category: rawCat || (cats[0] ?? ""),
+          quantity: num(cell(r, "quantity"), 0) ?? 0,
+          purchasePrice: num(cell(r, "purchasePrice"), 0) ?? 0,
+          minStock: num(cell(r, "minStock"), 0) ?? 0,
+          itemCode: String(cell(r, "itemCode") ?? "").trim() || undefined,
+          brand: String(cell(r, "brand") ?? "").trim() || undefined,
+          length: num(cell(r, "length"), undefined),
+          width: num(cell(r, "width"), undefined),
+        };
+        const lname = name.toLowerCase();
+        let status: ParsedRow["status"] = "ready";
+        let error: string | undefined;
+        if (!name) {
+          status = "error";
+          error = t("errMissingName");
+        } else if (rawCat && !catSet.has(rawCat.toLowerCase())) {
+          status = "error";
+          error = t("errUnknownCategory");
+        } else if (existing.has(lname) || seen.has(lname)) {
+          status = "duplicate";
+        }
+        if (status !== "error") seen.add(lname);
+        out.push({ item, status, error });
+      }
+      setRows(out);
+      setParsed(true);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const readyCount = rows.filter((r) => r.status === "ready").length;
+  const dupCount = rows.filter((r) => r.status === "duplicate").length;
+  const errCount = rows.filter((r) => r.status === "error").length;
+
+  const doImport = async () => {
+    const ready = rows.filter((r) => r.status === "ready").map((r) => r.item);
+    if (ready.length === 0) return;
+    setBusy(true);
+    try {
+      await addInventoryItemsBulk(ready);
+      toast.success(t("importDone"));
+      reset();
+      setOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  const badge = (s: ParsedRow["status"]) =>
+    s === "ready"
+      ? "text-success"
+      : s === "duplicate"
+        ? "text-warning"
+        : "text-destructive";
+
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-w-3xl w-full">
+        <DialogHeader>
+          <DialogTitle>{t("importFromExcel")}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={downloadTemplate}>
+              <FileDown className="h-4 w-4 me-1" /> {t("downloadTemplate")}
+            </Button>
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={(e) => onFile(e.target.files?.[0])}
+              className="text-sm file:me-2 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm"
+            />
+          </div>
+
+          <p className="text-xs text-muted-foreground">{t("importHint")}</p>
+
+          <div className="text-xs text-muted-foreground">
+            {t("allowedCategories")}: {cats.join("، ")}
+          </div>
+
+          {parsed && (
+            <>
+              <div className="flex flex-wrap gap-3 text-sm">
+                <span className="text-success">
+                  {t("ready")}: {readyCount}
+                </span>
+                <span className="text-warning">
+                  {t("duplicates")}: {dupCount}
+                </span>
+                <span className="text-destructive">
+                  {t("errors")}: {errCount}
+                </span>
+              </div>
+
+              {rows.length === 0 ? (
+                <div className="text-sm text-muted-foreground py-4 text-center">
+                  {t("noValidRows")}
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-auto card-surface">
+                  <table className="w-full text-xs">
+                    <thead className="text-muted-foreground bg-muted/50 sticky top-0">
+                      <tr>
+                        <th className="text-start p-2">{t("itemName")}</th>
+                        <th className="text-start p-2">{t("category")}</th>
+                        <th className="text-start p-2">{t("quantity")}</th>
+                        <th className="text-start p-2">{t("purchasePrice")}</th>
+                        <th className="text-start p-2">{t("itemCode")}</th>
+                        <th className="text-start p-2">{t("brand")}</th>
+                        <th className="text-start p-2">{t("importStatus")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r, i) => (
+                        <tr key={i} className="border-t border-border">
+                          <td className="p-2 font-medium">{r.item.name || "—"}</td>
+                          <td className="p-2 text-muted-foreground">{r.item.category || "—"}</td>
+                          <td className="p-2">{r.item.quantity}</td>
+                          <td className="p-2">{r.item.purchasePrice}</td>
+                          <td className="p-2 text-muted-foreground">{r.item.itemCode || "—"}</td>
+                          <td className="p-2 text-muted-foreground">{r.item.brand || "—"}</td>
+                          <td className={"p-2 font-medium " + badge(r.status)}>
+                            {r.status === "ready"
+                              ? t("readyToImport")
+                              : r.status === "duplicate"
+                                ? t("duplicateSkipped")
+                                : r.error ?? t("rowError")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => close(false)}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={doImport} disabled={busy || readyCount === 0}>
+            {t("importItems")}
+            {readyCount > 0 ? " (" + readyCount + ")" : ""}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

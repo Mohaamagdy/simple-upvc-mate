@@ -848,6 +848,25 @@ export async function addInventoryItem(i: Omit<InventoryItem, "id">) {
   await refreshAll();
 }
 
+/** Insert many inventory items in a single request (used by Excel bulk import). */
+export async function addInventoryItemsBulk(items: Omit<InventoryItem, "id">[]) {
+  if (items.length === 0) return;
+  const rows = items.map((i) => ({
+    name: i.name,
+    category: i.category,
+    quantity: i.quantity,
+    purchase_price: i.purchasePrice,
+    min_stock: i.minStock,
+    item_code: i.itemCode ?? null,
+    brand: i.brand ?? null,
+    length: i.length ?? null,
+    width: i.width ?? null,
+  }));
+  const { error } = await supabase.from("inventory_items").insert(rows);
+  fail(error);
+  await refreshAll();
+}
+
 export async function updateInventoryItem(id: string, i: Partial<InventoryItem>) {
   const patch: Record<string, unknown> = {};
   if (i.name !== undefined) patch.name = i.name;
