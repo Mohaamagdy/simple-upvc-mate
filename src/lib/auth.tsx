@@ -12,6 +12,25 @@ import { refreshAll } from "./db";
 import loginBg from "@/assets/login-bg.jpg";
 import logoFull from "@/assets/logo-full-dark.png";
 
+/**
+ * Logins live in Supabase Auth as emails, but people sign in with a plain
+ * username. We attach a hidden internal domain so "mego" becomes a valid login.
+ * If the value already contains "@", it is treated as a real email — this keeps
+ * older email-based logins working.
+ */
+export const LOGIN_DOMAIN = "workshop.local";
+
+export function usernameToEmail(input: string): string {
+  const v = input.trim();
+  if (!v) return v;
+  return v.includes("@") ? v.toLowerCase() : `${v.toLowerCase()}@${LOGIN_DOMAIN}`;
+}
+
+export function emailToUsername(email: string): string {
+  const suffix = `@${LOGIN_DOMAIN}`;
+  return email.endsWith(suffix) ? email.slice(0, -suffix.length) : email;
+}
+
 interface AuthState {
   session: Session | null;
   profile: Profile | null;
@@ -95,7 +114,7 @@ function LoginPage() {
     setError("");
     setSubmitting(true);
     const { error: err } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: usernameToEmail(email),
       password,
     });
     setSubmitting(false);
@@ -134,12 +153,12 @@ function LoginPage() {
           </p>
 
           <label className="mt-7 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Email
+            Username
             <input
-              type="email"
+              type="text"
               dir="ltr"
               required
-              autoComplete="email"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="mt-1.5 w-full rounded-md border border-border bg-white px-3 py-2.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary normal-case tracking-normal font-normal"

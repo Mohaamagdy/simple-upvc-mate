@@ -16,7 +16,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
+import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,22 +81,27 @@ function UsersCard() {
   const isPartner = profile?.role === "partner";
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<{
-    name: string;
-    email: string;
+    username: string;
     password: string;
     role: UserRole;
-  }>({ name: "", email: "", password: "", role: "accountant" });
+  }>({ username: "", password: "", role: "accountant" });
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    if (!form.name.trim() || !form.email.trim() || form.password.length < 8) {
+    const username = form.username.trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(username) || form.password.length < 8) {
       toast.error(t("userFieldsRequired"));
       return;
     }
     setBusy(true);
     try {
-      await createUser(form);
-      setForm({ name: "", email: "", password: "", role: "accountant" });
+      await createUser({
+        name: username,
+        email: usernameToEmail(username),
+        password: form.password,
+        role: form.role,
+      });
+      setForm({ username: "", password: "", role: "accountant" });
       setOpen(false);
       toast.success(t("save"));
     } catch (e) {
@@ -146,7 +151,7 @@ function UsersCard() {
           <thead className="text-xs text-muted-foreground bg-muted/50">
             <tr>
               <th className="text-start p-3">{t("name")}</th>
-              <th className="text-start p-3">{t("email")}</th>
+              <th className="text-start p-3">{t("username")}</th>
               <th className="text-start p-3">{t("role")}</th>
               <th className="text-start p-3"></th>
             </tr>
@@ -160,7 +165,9 @@ function UsersCard() {
                     <span className="ms-2 text-xs text-muted-foreground">•</span>
                   )}
                 </td>
-                <td className="p-3 text-muted-foreground">{u.email}</td>
+                <td className="p-3 text-muted-foreground">
+                  {emailToUsername(u.email)}
+                </td>
                 <td className="p-3">
                   {isPartner ? (
                     <Select
@@ -214,19 +221,15 @@ function UsersCard() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label>{t("name")}</Label>
+              <Label>{t("username")}</Label>
               <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                dir="ltr"
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
               />
-            </div>
-            <div>
-              <Label>{t("email")}</Label>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("usernameHint")}
+              </p>
             </div>
             <div>
               <Label>{t("password")}</Label>
