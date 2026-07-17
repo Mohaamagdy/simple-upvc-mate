@@ -157,6 +157,14 @@ export interface InventoryItem {
   quantity: number;
   purchasePrice: number;
   minStock: number;
+  /** Optional manual item/SKU code. */
+  itemCode?: string;
+  /** Optional brand / manufacturer name. */
+  brand?: string;
+  /** Optional length in centimetres (cm). */
+  length?: number;
+  /** Optional width in centimetres (cm). */
+  width?: number;
 }
 
 export interface PurchaseItem {

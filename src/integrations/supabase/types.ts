@@ -298,31 +298,43 @@ export type Database = {
       }
       inventory_items: {
         Row: {
+          brand: string | null
           category: string
           created_at: string
           id: string
+          item_code: string | null
+          length: number | null
           min_stock: number
           name: string
           purchase_price: number
           quantity: number
+          width: number | null
         }
         Insert: {
+          brand?: string | null
           category?: string
           created_at?: string
           id?: string
+          item_code?: string | null
+          length?: number | null
           min_stock?: number
           name: string
           purchase_price?: number
           quantity?: number
+          width?: number | null
         }
         Update: {
+          brand?: string | null
           category?: string
           created_at?: string
           id?: string
+          item_code?: string | null
+          length?: number | null
           min_stock?: number
           name?: string
           purchase_price?: number
           quantity?: number
+          width?: number | null
         }
         Relationships: []
       }

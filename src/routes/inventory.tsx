@@ -143,6 +143,8 @@ function Inventory() {
             <thead className="text-xs text-muted-foreground bg-muted/50">
               <tr>
                 <th className="text-start p-3">{t("itemName")}</th>
+                <th className="text-start p-3">{t("itemCode")}</th>
+                <th className="text-start p-3">{t("brand")}</th>
                 <th className="text-start p-3">{t("category")}</th>
                 <th className="text-start p-3">{t("quantity")}</th>
                 <th className="text-start p-3">{t("purchasePrice")}</th>
@@ -156,6 +158,12 @@ function Inventory() {
                 return (
                   <tr key={i.id} className="border-t border-border">
                     <td className="p-3 font-medium">{i.name}</td>
+                    <td className="p-3 text-muted-foreground">
+                      {i.itemCode || "—"}
+                    </td>
+                    <td className="p-3 text-muted-foreground">
+                      {i.brand || "—"}
+                    </td>
                     <td className="p-3 text-muted-foreground">{i.category}</td>
                     <td className="p-3">
                       <span
@@ -408,6 +416,10 @@ function ItemDialog({
     quantity: 0,
     purchasePrice: 0,
     minStock: 0,
+    itemCode: "",
+    brand: "",
+    length: undefined,
+    width: undefined,
   });
 
   useMemo(() => {
@@ -421,6 +433,10 @@ function ItemDialog({
         quantity: 0,
         purchasePrice: 0,
         minStock: 0,
+        itemCode: "",
+        brand: "",
+        length: undefined,
+        width: undefined,
       });
     }
   }, [editing, open]);
@@ -473,6 +489,52 @@ function ItemDialog({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label>{t("itemCode")}</Label>
+              <Input
+                value={form.itemCode ?? ""}
+                onChange={(e) => setForm({ ...form, itemCode: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label>{t("brand")}</Label>
+              <Input
+                value={form.brand ?? ""}
+                onChange={(e) => setForm({ ...form, brand: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label>{t("length")}</Label>
+              <Input
+                type="number"
+                value={form.length ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    length:
+                      e.target.value === "" ? undefined : Number(e.target.value),
+                  })
+                }
+              />
+            </div>
+            <div>
+              <Label>{t("width")}</Label>
+              <Input
+                type="number"
+                value={form.width ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    width:
+                      e.target.value === "" ? undefined : Number(e.target.value),
+                  })
+                }
+              />
+            </div>
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>

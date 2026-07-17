@@ -132,6 +132,10 @@ const mapInventory = (r: any): InventoryItem => ({
   quantity: Number(r.quantity),
   purchasePrice: Number(r.purchase_price),
   minStock: Number(r.min_stock),
+  itemCode: r.item_code ?? undefined,
+  brand: r.brand ?? undefined,
+  length: r.length == null ? undefined : Number(r.length),
+  width: r.width == null ? undefined : Number(r.width),
 });
 
 const mapSupplierPayment = (r: any): SupplierPayment => ({
@@ -837,6 +841,8 @@ export async function addInventoryItem(i: Omit<InventoryItem, "id">) {
   const { error } = await supabase.from("inventory_items").insert({
     name: i.name, category: i.category, quantity: i.quantity,
     purchase_price: i.purchasePrice, min_stock: i.minStock,
+    item_code: i.itemCode ?? null, brand: i.brand ?? null,
+    length: i.length ?? null, width: i.width ?? null,
   });
   fail(error);
   await refreshAll();
@@ -849,6 +855,10 @@ export async function updateInventoryItem(id: string, i: Partial<InventoryItem>)
   if (i.quantity !== undefined) patch.quantity = i.quantity;
   if (i.purchasePrice !== undefined) patch.purchase_price = i.purchasePrice;
   if (i.minStock !== undefined) patch.min_stock = i.minStock;
+  if (i.itemCode !== undefined) patch.item_code = i.itemCode || null;
+  if (i.brand !== undefined) patch.brand = i.brand || null;
+  if (i.length !== undefined) patch.length = i.length;
+  if (i.width !== undefined) patch.width = i.width;
   const { error } = await supabase.from("inventory_items").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
