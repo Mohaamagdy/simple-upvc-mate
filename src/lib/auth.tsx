@@ -18,7 +18,7 @@ import logoFull from "@/assets/logo-full-dark.png";
  * If the value already contains "@", it is treated as a real email — this keeps
  * older email-based logins working.
  */
-export const LOGIN_DOMAIN = "workshop.local";
+export const LOGIN_DOMAIN = "artwindows.company";
 
 export function usernameToEmail(input: string): string {
   const v = input.trim();
