@@ -1099,9 +1099,24 @@ export async function createUser(u: {
     body: { action: "create", ...u },
   });
   if (error) {
-    // The function returns a readable message in the body on 4xx.
-    const detail = (data as any)?.error;
-    throw new Error(detail ?? error.message);
+    // supabase-js hides the function's real message on non-2xx; it lives on
+    // error.context (the raw Response). Read it so the user sees the actual
+    // reason (e.g. an invalid email or password rejected by Supabase Auth).
+    let detail = (data as any)?.error as string | undefined;
+    const ctx = (error as any)?.context;
+    if (!detail && ctx && typeof ctx.json === "function") {
+      try {
+        const body = await ctx.json();
+        detail = body?.error;
+      } catch {
+        try {
+          detail = await ctx.text();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    throw new Error(detail || error.message);
   }
   if ((data as any)?.error) throw new Error((data as any).error);
   await refreshAll();
