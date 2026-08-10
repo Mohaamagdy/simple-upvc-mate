@@ -7,7 +7,8 @@ import {
   deletePayrollEntry,
   updatePayrollEntry,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useT, useLang } from "@/lib/i18n";
+import { openAttendanceReport } from "@/lib/attendance-report";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
