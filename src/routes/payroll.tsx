@@ -134,6 +134,42 @@ function Payroll() {
     0,
   );
 
+  /** Printable summary of the month's saved payroll → "Save as PDF". */
+  const exportSavedPdf = () => {
+    if (rows.length === 0) return;
+    const ok = openAttendanceReport({
+      company: company?.name || "ART Windows & Doors",
+      month,
+      rtl: lang === "ar",
+      grandTotal: fmtMoney(totalNet),
+      labels: {
+        title: t("attendanceReportTitle"),
+        employee: t("employee"),
+        daysWorked: t("daysWorked"),
+        lateMin: t("lateMin"),
+        otMin: t("otMin"),
+        adjustment: t("bonus"),
+        otherDeduction: t("deduction"),
+        finalSalary: t("netSalary"),
+        total: t("total"),
+        day: t("day"),
+        dayType: t("dayType"),
+        inTime: t("inTime"),
+        outTime: t("outTime"),
+        dailyNet: t("dailyNet"),
+        status: t("status"),
+      },
+      employees: rows.map((r) => ({
+        name: empName(r.employeeId),
+        adjustment: fmtMoney(r.bonus),
+        otherDeduction: fmtMoney(r.deduction),
+        finalSalary: fmtMoney(r.salary + r.bonus - r.deduction),
+        days: [],
+      })),
+    });
+    if (!ok) toast.error(t("popupBlocked"));
+  };
+
   return (
     <div>
       <PageHeader
@@ -141,6 +177,13 @@ function Payroll() {
         action={
           <div className="flex flex-wrap gap-2">
             <ImportAttendanceDialog month={month} />
+            <Button
+              variant="outline"
+              onClick={exportSavedPdf}
+              disabled={rows.length === 0}
+            >
+              <FileDown className="h-4 w-4 me-1" /> {t("exportPdf")}
+            </Button>
             <Button
               onClick={() => {
                 const first = employees[0];
