@@ -982,6 +982,13 @@ function ImportAttendanceDialog({ month }: { month: string }) {
             {t("cancel")}
           </Button>
           <Button
+            variant="outline"
+            onClick={exportPdf}
+            disabled={!drafts || drafts.length === 0}
+          >
+            <FileDown className="h-4 w-4 me-1" /> {t("exportPdf")}
+          </Button>
+          <Button
             onClick={save}
             disabled={!drafts || drafts.length === 0}
           >
