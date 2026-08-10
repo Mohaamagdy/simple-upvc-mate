@@ -19,9 +19,10 @@ export interface ReportDayRow {
 
 export interface ReportEmployee {
   name: string;
-  daysWorked: number;
-  totalLate: number;
-  totalOt: number;
+  /** Undefined when the source is a saved payroll row (no daily sheet kept). */
+  daysWorked?: number;
+  totalLate?: number;
+  totalOt?: number;
   adjustment: string;
   otherDeduction: string;
   finalSalary: string;
