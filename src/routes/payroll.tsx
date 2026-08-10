@@ -1,13 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
-import { Banknote, ChevronDown, ChevronRight, Plus, Trash2, Upload } from "lucide-react";
+import { Banknote, ChevronDown, ChevronRight, FileDown, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayrollEntry,
   deletePayrollEntry,
   updatePayrollEntry,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useT, useLang } from "@/lib/i18n";
+import { openAttendanceReport } from "@/lib/attendance-report";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -490,8 +491,10 @@ function totalsFor(emp: EmpDraft): EmpTotals {
  */
 function ImportAttendanceDialog({ month }: { month: string }) {
   const t = useT();
+  const lang = useLang();
   const employees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
+  const company = useStore((s) => s.company);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<EmpDraft[] | null>(null);
   const [unmatched, setUnmatched] = useState<string[]>([]);
@@ -652,6 +655,82 @@ function ImportAttendanceDialog({ month }: { month: string }) {
       (drafts ?? []).reduce((s, d) => s + totalsFor(d).finalSalary, 0),
     [drafts],
   );
+
+  /** Printable per-employee summary + daily sheet → browser "Save as PDF". */
+  const exportPdf = () => {
+    if (!drafts || drafts.length === 0) return;
+    const ok = openAttendanceReport({
+      company: company?.name || "ART Windows & Doors",
+      month,
+      rtl: lang === "ar",
+      grandTotal: fmtMoney(grandTotal),
+      labels: {
+        title: t("attendanceReportTitle"),
+        employee: t("employee"),
+        daysWorked: t("daysWorked"),
+        lateMin: t("lateMin"),
+        otMin: t("otMin"),
+        adjustment: t("adjustment"),
+        otherDeduction: t("otherDeduction"),
+        finalSalary: t("finalSalary"),
+        total: t("total"),
+        day: t("day"),
+        dayType: t("dayType"),
+        inTime: t("inTime"),
+        outTime: t("outTime"),
+        dailyNet: t("dailyNet"),
+        status: t("status"),
+      },
+      employees: drafts.map((emp) => {
+        const tot = totalsFor(emp);
+        return {
+          name: emp.name,
+          daysWorked: tot.daysWorked,
+          totalLate: tot.totalLate,
+          totalOt: tot.totalOt,
+          adjustment: fmtMoney(tot.adjustment),
+          otherDeduction: fmtMoney(emp.otherDeduction),
+          finalSalary: fmtMoney(tot.finalSalary),
+          days: emp.days.map((d) => {
+            const c = calcDay(d);
+            return {
+              date: d.date,
+              weekday: new Date(d.date + "T00:00:00").toLocaleDateString(
+                lang === "ar" ? "ar-EG" : "en-US",
+                { weekday: "short" },
+              ),
+              type:
+                d.type === "work"
+                  ? t("workday")
+                  : d.type === "weekend"
+                    ? t("weekend")
+                    : t("holiday"),
+              inTime: minToClock(d.inMin) || "—",
+              outTime: minToClock(d.outMin) || "—",
+              late: c.status === "ok" ? String(c.lateMin) : "—",
+              ot: c.otMin > 0 ? String(c.otMin) : "—",
+              net:
+                c.netMin === 0
+                  ? "—"
+                  : fmtMoney(c.netMin * perMinuteValue(emp.baseSalary)),
+              status:
+                c.status === "ok"
+                  ? ""
+                  : c.status === "absent"
+                    ? t("absent")
+                    : c.status === "needsInfo"
+                      ? t("needsInfo")
+                      : d.type === "holiday"
+                        ? t("holiday")
+                        : t("weekend"),
+            };
+          }),
+        };
+      }),
+    });
+    if (!ok) toast.error(t("popupBlocked"));
+  };
+
 
   return (
     <Dialog
@@ -901,6 +980,13 @@ function ImportAttendanceDialog({ month }: { month: string }) {
             }}
           >
             {t("cancel")}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={exportPdf}
+            disabled={!drafts || drafts.length === 0}
+          >
+            <FileDown className="h-4 w-4 me-1" /> {t("exportPdf")}
           </Button>
           <Button
             onClick={save}
