@@ -491,8 +491,10 @@ function totalsFor(emp: EmpDraft): EmpTotals {
  */
 function ImportAttendanceDialog({ month }: { month: string }) {
   const t = useT();
+  const lang = useLang();
   const employees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
+  const company = useStore((s) => s.company);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<EmpDraft[] | null>(null);
   const [unmatched, setUnmatched] = useState<string[]>([]);
