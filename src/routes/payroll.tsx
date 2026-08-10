@@ -46,6 +46,8 @@ export const Route = createFileRoute("/payroll")({
 
 function Payroll() {
   const t = useT();
+  const lang = useLang();
+  const company = useStore((s) => s.company);
   const allEmployees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
   const accounts = useStore((s) => s.accounts);
