@@ -642,9 +642,9 @@ function ImportAttendanceDialog({ month }: { month: string }) {
           });
         }
       }
+      // The sheet stays open after saving so the accountant can still export
+      // the PDF (the daily detail only lives in this draft).
       toast.success(t("save"));
-      setOpen(false);
-      reset();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
