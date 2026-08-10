@@ -19,9 +19,10 @@ export interface ReportDayRow {
 
 export interface ReportEmployee {
   name: string;
-  daysWorked: number;
-  totalLate: number;
-  totalOt: number;
+  /** Undefined when the source is a saved payroll row (no daily sheet kept). */
+  daysWorked?: number;
+  totalLate?: number;
+  totalOt?: number;
   adjustment: string;
   otherDeduction: string;
   finalSalary: string;
@@ -68,13 +69,14 @@ const esc = (v: unknown) =>
 
 export function buildAttendanceReportHtml(d: AttendanceReportData): string {
   const L = d.labels;
+  const num = (v: number | undefined) => (v == null ? "—" : String(v));
   const summaryRows = d.employees
     .map(
       (e) => `<tr>
         <td class="name">${esc(e.name)}</td>
-        <td>${e.daysWorked}</td>
-        <td>${e.totalLate}</td>
-        <td>${e.totalOt}</td>
+        <td>${num(e.daysWorked)}</td>
+        <td>${num(e.totalLate)}</td>
+        <td>${num(e.totalOt)}</td>
         <td>${esc(e.adjustment)}</td>
         <td>${esc(e.otherDeduction)}</td>
         <td class="strong">${esc(e.finalSalary)}</td>
@@ -83,12 +85,13 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
     .join("");
 
   const detail = d.employees
+    .filter((e) => e.days.length > 0)
     .map(
       (e) => `<section class="emp">
         <h2>${esc(e.name)}</h2>
-        <div class="meta">${esc(L.daysWorked)}: <b>${e.daysWorked}</b> ·
-          ${esc(L.lateMin)}: <b>${e.totalLate}</b> ·
-          ${esc(L.otMin)}: <b>${e.totalOt}</b> ·
+        <div class="meta">${esc(L.daysWorked)}: <b>${num(e.daysWorked)}</b> ·
+          ${esc(L.lateMin)}: <b>${num(e.totalLate)}</b> ·
+          ${esc(L.otMin)}: <b>${num(e.totalOt)}</b> ·
           ${esc(L.adjustment)}: <b>${esc(e.adjustment)}</b> ·
           ${esc(L.finalSalary)}: <b>${esc(e.finalSalary)}</b></div>
         <table>
