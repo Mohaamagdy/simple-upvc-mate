@@ -656,6 +656,82 @@ function ImportAttendanceDialog({ month }: { month: string }) {
     [drafts],
   );
 
+  /** Printable per-employee summary + daily sheet → browser "Save as PDF". */
+  const exportPdf = () => {
+    if (!drafts || drafts.length === 0) return;
+    const ok = openAttendanceReport({
+      company: company?.name || "ART Windows & Doors",
+      month,
+      rtl: lang === "ar",
+      grandTotal: fmtMoney(grandTotal),
+      labels: {
+        title: t("attendanceReportTitle"),
+        employee: t("employee"),
+        daysWorked: t("daysWorked"),
+        lateMin: t("lateMin"),
+        otMin: t("otMin"),
+        adjustment: t("adjustment"),
+        otherDeduction: t("otherDeduction"),
+        finalSalary: t("finalSalary"),
+        total: t("total"),
+        day: t("day"),
+        dayType: t("dayType"),
+        inTime: t("inTime"),
+        outTime: t("outTime"),
+        dailyNet: t("dailyNet"),
+        status: t("status"),
+      },
+      employees: drafts.map((emp) => {
+        const tot = totalsFor(emp);
+        return {
+          name: emp.name,
+          daysWorked: tot.daysWorked,
+          totalLate: tot.totalLate,
+          totalOt: tot.totalOt,
+          adjustment: fmtMoney(tot.adjustment),
+          otherDeduction: fmtMoney(emp.otherDeduction),
+          finalSalary: fmtMoney(tot.finalSalary),
+          days: emp.days.map((d) => {
+            const c = calcDay(d);
+            return {
+              date: d.date,
+              weekday: new Date(d.date + "T00:00:00").toLocaleDateString(
+                lang === "ar" ? "ar-EG" : "en-US",
+                { weekday: "short" },
+              ),
+              type:
+                d.type === "work"
+                  ? t("workday")
+                  : d.type === "weekend"
+                    ? t("weekend")
+                    : t("holiday"),
+              inTime: minToClock(d.inMin) || "—",
+              outTime: minToClock(d.outMin) || "—",
+              late: c.status === "ok" ? String(c.lateMin) : "—",
+              ot: c.otMin > 0 ? String(c.otMin) : "—",
+              net:
+                c.netMin === 0
+                  ? "—"
+                  : fmtMoney(c.netMin * perMinuteValue(emp.baseSalary)),
+              status:
+                c.status === "ok"
+                  ? ""
+                  : c.status === "absent"
+                    ? t("absent")
+                    : c.status === "needsInfo"
+                      ? t("needsInfo")
+                      : d.type === "holiday"
+                        ? t("holiday")
+                        : t("weekend"),
+            };
+          }),
+        };
+      }),
+    });
+    if (!ok) toast.error(t("popupBlocked"));
+  };
+
+
   return (
     <Dialog
       open={open}
