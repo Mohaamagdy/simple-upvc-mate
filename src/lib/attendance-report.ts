@@ -85,7 +85,6 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
     .join("");
 
   const detail = d.employees
-    .filter((e) => e.days.length > 0)
     .map(
       (e) => `<section class="emp">
         <h2>${esc(e.name)}</h2>
@@ -94,7 +93,7 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
           ${esc(L.otMin)}: <b>${num(e.totalOt)}</b> ·
           ${esc(L.adjustment)}: <b>${esc(e.adjustment)}</b> ·
           ${esc(L.finalSalary)}: <b>${esc(e.finalSalary)}</b></div>
-        <table>
+        ${e.days.length > 0 ? `<table>
           <thead><tr>
             <th>${esc(L.day)}</th><th>${esc(L.dayType)}</th><th>${esc(L.inTime)}</th>
             <th>${esc(L.outTime)}</th><th>${esc(L.lateMin)}</th><th>${esc(L.otMin)}</th>
@@ -110,7 +109,14 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
             </tr>`,
             )
             .join("")}</tbody>
-        </table>
+        </table>` : `<table class="employee-summary">
+          <thead><tr>
+            <th>${esc(L.adjustment)}</th><th>${esc(L.otherDeduction)}</th><th>${esc(L.finalSalary)}</th>
+          </tr></thead>
+          <tbody><tr>
+            <td>${esc(e.adjustment)}</td><td>${esc(e.otherDeduction)}</td><td class="strong">${esc(e.finalSalary)}</td>
+          </tr></tbody>
+        </table>`}
       </section>`,
     )
     .join("");
@@ -141,7 +147,8 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
   .grand { text-align: ${d.rtl ? "left" : "right"}; font-weight: 700; margin-bottom: 20px; }
   /* Every employee starts on a fresh sheet. */
   .emp { margin-bottom: 18px; page-break-before: always; break-before: page; }
-  .emp:last-child { page-break-after: auto; }
+  .emp + .emp { page-break-before: always; break-before: page; }
+  .employee-summary { margin-top: 14px; }
   .emp table { page-break-inside: auto; }
   .emp tr { page-break-inside: avoid; }
   thead { display: table-header-group; }
