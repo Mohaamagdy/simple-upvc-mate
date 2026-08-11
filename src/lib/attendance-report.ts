@@ -139,7 +139,12 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
   .name, .strong { font-weight: 700; }
   .dim { color: #6B7280; }
   .grand { text-align: ${d.rtl ? "left" : "right"}; font-weight: 700; margin-bottom: 20px; }
-  .emp { page-break-inside: avoid; margin-bottom: 18px; }
+  /* Every employee starts on a fresh sheet. */
+  .emp { margin-bottom: 18px; page-break-before: always; break-before: page; }
+  .emp:last-child { page-break-after: auto; }
+  .emp table { page-break-inside: auto; }
+  .emp tr { page-break-inside: avoid; }
+  thead { display: table-header-group; }
   @page { size: A4; margin: 12mm; }
 </style>
 </head>
