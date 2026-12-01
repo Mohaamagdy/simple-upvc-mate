@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { replaceState, getState } from "./store";
+import { translateDbError } from "./i18n";
 import type {
   Account,
   AccountTransfer,
@@ -481,7 +482,7 @@ export async function refreshAll(): Promise<void> {
 // ---------- helpers ----------
 
 function fail(error: { message: string } | null): void {
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(translateDbError(error.message));
 }
 
 // ---------- customers ----------
@@ -702,45 +703,24 @@ export async function addOrderMaterial(m: {
   date: string;
   note: string;
 }) {
-  const item = getState().inventory.find((i) => i.id === m.itemId);
-  if (!item) throw new Error("Item not found");
-  const unitCost = m.unitCost ?? item.purchasePrice;
-
-  const { data: u } = await supabase.auth.getUser();
-  const { error } = await supabase.from("order_materials").insert({
-    order_id: m.orderId,
-    item_id: m.itemId,
-    quantity: m.quantity,
-    unit_cost: unitCost,
-    date: m.date,
-    note: m.note,
-    issued_by: u?.user?.id ?? null,
+  // One database call: checks stock under lock, records the issue and takes
+  // it off the shelf together (0018). Never "old quantity − x" from here.
+  const { error } = await supabase.rpc("issue_material", {
+    p_order: m.orderId,
+    p_item: m.itemId,
+    p_quantity: m.quantity,
+    p_unit_cost: m.unitCost ?? null,
+    p_date: m.date,
+    p_note: m.note,
   });
   fail(error);
-
-  const { error: e2 } = await supabase
-    .from("inventory_items")
-    .update({ quantity: item.quantity - m.quantity })
-    .eq("id", m.itemId);
-  fail(e2);
-
   await refreshAll();
 }
 
 /** Undo an issue: the material goes back on the shelf. */
 export async function deleteOrderMaterial(id: string) {
-  const m = getState().orderMaterials.find((x) => x.id === id);
-  const { error } = await supabase.from("order_materials").delete().eq("id", id);
+  const { error } = await supabase.rpc("return_material", { p_material: id });
   fail(error);
-  if (m) {
-    const item = getState().inventory.find((i) => i.id === m.itemId);
-    if (item) {
-      await supabase
-        .from("inventory_items")
-        .update({ quantity: item.quantity + m.quantity })
-        .eq("id", m.itemId);
-    }
-  }
   await refreshAll();
 }
 
@@ -789,45 +769,16 @@ export async function addStocktake(s: {
   lines: { itemId: string; countedQty: number }[];
 }) {
   if (s.lines.length === 0) throw new Error("Nothing was counted");
-
-  const inventory = getState().inventory;
-  const { data: u } = await supabase.auth.getUser();
-
-  const { data, error } = await supabase
-    .from("stocktakes")
-    .insert({ date: s.date, note: s.note, counted_by: u?.user?.id ?? null })
-    .select("id")
-    .single();
-  fail(error);
-  const stocktakeId = (data as any).id as string;
-
-  const rows = s.lines.flatMap((l) => {
-    const item = inventory.find((i) => i.id === l.itemId);
-    if (!item) return [];
-    return [{
-      stocktake_id: stocktakeId,
-      item_id: l.itemId,
-      system_qty: item.quantity,
-      counted_qty: l.countedQty,
-      unit_cost: item.purchasePrice,
-    }];
+  // The system quantity is read by the database at the moment of saving,
+  // under lock — not from what this browser loaded earlier (0018).
+  const { data, error } = await supabase.rpc("apply_stocktake", {
+    p_date: s.date,
+    p_note: s.note,
+    p_lines: s.lines.map((l) => ({ item_id: l.itemId, counted_qty: l.countedQty })),
   });
-
-  const { error: e2 } = await supabase.from("stocktake_lines").insert(rows);
-  fail(e2);
-
-  // The shelf is right, the app is wrong. Correct the app.
-  for (const r of rows) {
-    if (r.counted_qty === r.system_qty) continue;
-    const { error: e3 } = await supabase
-      .from("inventory_items")
-      .update({ quantity: r.counted_qty })
-      .eq("id", r.item_id);
-    fail(e3);
-  }
-
+  fail(error);
   await refreshAll();
-  return stocktakeId;
+  return data as string;
 }
 
 // ---------- payments (money in) ----------
@@ -944,53 +895,28 @@ export interface NewPurchase {
 }
 
 export async function addPurchase(p: NewPurchase): Promise<string> {
-  const { data, error } = await supabase.from("purchases").insert({
-    supplier_id: p.supplierId, date: p.date, total: p.total, notes: p.notes,
-  }).select("id").single();
+  // Purchase, its lines and the stock increase happen in ONE transaction (0018).
+  const { data, error } = await supabase.rpc("add_purchase", {
+    p_supplier: p.supplierId,
+    p_date: p.date,
+    p_total: p.total,
+    p_notes: p.notes,
+    p_items: p.items.map((it) => ({
+      item_id: it.itemId,
+      quantity: it.quantity,
+      price: it.price,
+    })),
+  });
   fail(error);
-  const purchaseId = (data as any).id as string;
-  if (p.items.length > 0) {
-    const { error: e2 } = await supabase.from("purchase_items").insert(
-      p.items.map((it) => ({
-        purchase_id: purchaseId,
-        item_id: it.itemId,
-        quantity: it.quantity,
-        price: it.price,
-      })),
-    );
-    fail(e2);
-    // Receiving a purchase adds the goods to the warehouse.
-    for (const it of p.items) {
-      const current = getState().inventory.find((x) => x.id === it.itemId);
-      if (!current) continue;
-      await supabase.from("inventory_items")
-        .update({ quantity: current.quantity + it.quantity, purchase_price: it.price })
-        .eq("id", it.itemId);
-    }
-  }
   await refreshAll();
-  return purchaseId;
+  return data as string;
 }
 
 export async function deletePurchase(id: string) {
-  // A received purchase adds its goods to the warehouse (see addPurchase), so
-  // deleting it must take those goods back out — otherwise the count is left
-  // overstated with stock that was never really there. We clamp at 0 because
-  // some of it may already have been issued or recounted since; the periodic
-  // stocktake stays the source of physical truth for any remainder.
-  const purchase = getState().purchases.find((x) => x.id === id);
-  if (purchase) {
-    for (const it of purchase.items) {
-      const current = getState().inventory.find((x) => x.id === it.itemId);
-      if (!current) continue;
-      const { error: eStock } = await supabase
-        .from("inventory_items")
-        .update({ quantity: Math.max(0, current.quantity - it.quantity) })
-        .eq("id", it.itemId);
-      fail(eStock);
-    }
-  }
-  const { error } = await supabase.from("purchases").delete().eq("id", id);
+  // Takes the goods back off the shelf, atomically. If some were already
+  // issued to jobs the database refuses (PURCHASE_STOCK_USED) instead of
+  // clamping at zero — a stocktake is the honest way to correct that.
+  const { error } = await supabase.rpc("delete_purchase", { p_purchase: id });
   fail(error);
   await refreshAll();
 }

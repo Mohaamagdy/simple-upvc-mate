@@ -1,4 +1,4 @@
-import { useStore } from "./store";
+import { useStore, getState } from "./store";
 
 const dict = {
   ar: {
@@ -106,6 +106,8 @@ const dict = {
     paymentConfirmed: "تم تأكيد الدفعة.",
     paymentRejected: "تم رفض الدفعة.",
     recordedBy: "سجّلها",
+    orderHasMaterials: "لا يمكن حذف طلب صُرفت له خامات. أرجِع الخامات للمخزن أولاً، أو ألغِ الطلب بدلاً من حذفه.",
+    purchaseStockUsed: "لا يمكن حذف فاتورة الشراء: جزء من خاماتها صُرف بالفعل. صحّح الكمية بالجرد بدلاً من الحذف.",
     addOrder: "طلب جديد",
     addCustomer: "عميل جديد",
     addSupplier: "مورد جديد",
@@ -508,6 +510,8 @@ const dict = {
     paymentConfirmed: "Payment confirmed.",
     paymentRejected: "Payment rejected.",
     recordedBy: "Recorded by",
+    orderHasMaterials: "This job has materials issued to it. Return them to stock first, or cancel the job instead of deleting it.",
+    purchaseStockUsed: "Can't delete this purchase: some of its stock has already been issued. Correct the count with a stocktake instead.",
     addOrder: "New Order",
     addCustomer: "New Customer",
     addSupplier: "New Supplier",
@@ -815,4 +819,27 @@ export function useT() {
 
 export function useLang() {
   return useStore((s) => s.language);
+}
+
+/**
+ * The database raises stable codes (see migration 0018); turn them into a
+ * sentence in the current language. Anything unrecognised passes through.
+ */
+const DB_ERROR_CODES: Record<string, TKey> = {
+  NOT_ENOUGH_STOCK: "notEnoughStock",
+  PURCHASE_STOCK_USED: "purchaseStockUsed",
+  ORDER_HAS_MATERIALS: "orderHasMaterials",
+};
+
+export function translateDbError(message: string): string {
+  const lang = getState().language;
+  for (const [code, key] of Object.entries(DB_ERROR_CODES)) {
+    if (message.includes(code)) {
+      const text = (dict[lang] as Record<string, string>)[key] ?? message;
+      // PURCHASE_STOCK_USED: <item name> → keep the item name.
+      const detail = message.split(`${code}:`)[1]?.trim();
+      return detail ? `${text} (${detail})` : text;
+    }
+  }
+  return message;
 }
