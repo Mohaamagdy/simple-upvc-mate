@@ -7,6 +7,10 @@ import type {
   AppUser,
   CapitalMovement,
   Customer,
+  CustomerActivity,
+  CustomerStage,
+  NextActionType,
+  ActivityType,
   Supplier,
   Order,
   OrderMaterial,
@@ -38,6 +42,20 @@ const mapCustomer = (r: any): Customer => ({
   address: r.address,
   notes: r.notes,
   createdAt: r.created_at,
+  assignedTo: r.assigned_to ?? null,
+  stage: (r.stage ?? "lead") as CustomerStage,
+  lostReason: r.lost_reason ?? "",
+  nextActionType: (r.next_action_type ?? null) as NextActionType | null,
+  nextActionDate: r.next_action_date ?? null,
+});
+
+const mapActivity = (r: any): CustomerActivity => ({
+  id: r.id,
+  customerId: r.customer_id,
+  type: r.type as ActivityType,
+  note: r.note ?? "",
+  at: r.at,
+  createdBy: r.created_by ?? null,
 });
 
 const mapSupplier = (r: any): Supplier => ({
@@ -285,6 +303,7 @@ async function refreshForTechnician(): Promise<void> {
 
   replaceState({
     customers,
+    activities: [],
     orders,
     suppliers: [],
     orderMaterials: [],
@@ -327,7 +346,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps, mats, pAtts, stks, stkLines, profs,
+    accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -352,9 +371,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("stocktakes", "date"),
     selectAll("stocktake_lines"),
     selectAll("profiles", "created_at"),
+    selectAll("customer_activities", "at"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -474,6 +494,7 @@ export async function refreshAll(): Promise<void> {
   const prev = getState();
   replaceState({
     customers: (cust.data ?? []).map(mapCustomer),
+    activities: (acts.data ?? []).map(mapActivity).reverse(), // newest first
     suppliers: (supp.data ?? []).map(mapSupplier),
     orders,
     orderMaterials: (mats.data ?? []).map(mapOrderMaterial),
@@ -514,7 +535,9 @@ function fail(error: { message: string } | null): void {
 
 // ---------- customers ----------
 
-export async function addCustomer(c: Omit<Customer, "id" | "createdAt">): Promise<string> {
+export type NewCustomer = Pick<Customer, "name" | "mobile" | "address" | "notes">;
+
+export async function addCustomer(c: NewCustomer): Promise<string> {
   const { data, error } = await supabase.from("customers").insert({
     name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
   }).select("id").single();
@@ -533,6 +556,70 @@ export async function updateCustomer(id: string, c: Partial<Customer>) {
 
 export async function deleteCustomer(id: string) {
   const { error } = await supabase.from("customers").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- CRM (0021) ----------
+
+/** Stage, lost reason and the next action. The owner, partner or accountant. */
+export async function updateCustomerCrm(
+  id: string,
+  c: {
+    stage?: CustomerStage;
+    lostReason?: string;
+    nextActionType?: NextActionType | null;
+    nextActionDate?: string | null;
+  },
+) {
+  const patch: Record<string, unknown> = {};
+  if (c.stage !== undefined) patch.stage = c.stage;
+  if (c.lostReason !== undefined) patch.lost_reason = c.lostReason;
+  if (c.nextActionType !== undefined) patch.next_action_type = c.nextActionType;
+  if (c.nextActionDate !== undefined) patch.next_action_date = c.nextActionDate;
+  const { error } = await supabase.from("customers").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Hand a customer to someone else. Partners only — the database enforces it. */
+export async function assignCustomer(id: string, userId: string | null) {
+  const { error } = await supabase.from("customers").update({ assigned_to: userId }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/**
+ * Log what happened with a customer AND set what happens next, in one go.
+ * `next` = null clears the next action (nothing planned).
+ */
+export async function logActivity(a: {
+  customerId: string;
+  type: ActivityType;
+  note: string;
+  next: { type: NextActionType; date: string } | null;
+}) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("customer_activities").insert({
+    customer_id: a.customerId,
+    type: a.type,
+    note: a.note,
+    created_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  const { error: e2 } = await supabase
+    .from("customers")
+    .update({
+      next_action_type: a.next?.type ?? null,
+      next_action_date: a.next?.date ?? null,
+    })
+    .eq("id", a.customerId);
+  fail(e2);
+  await refreshAll();
+}
+
+export async function deleteActivity(id: string) {
+  const { error } = await supabase.from("customer_activities").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

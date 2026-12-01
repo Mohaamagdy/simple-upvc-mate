@@ -10,6 +10,7 @@ const LANG_KEY = "upvc-workshop-lang";
 
 const defaultState: AppState = {
   customers: [],
+  activities: [],
   suppliers: [],
   orders: [],
   orderMaterials: [],

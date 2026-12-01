@@ -24,6 +24,7 @@ import { useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { crmAttentionCount } from "@/lib/crm";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -118,6 +119,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pendingPayments = useStore(
     (s) => s.paymentRequests.filter((p) => p.status === "pending").length,
   );
+  // Overdue + due today + never contacted, among the customers this user sees.
+  const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
   const filteredGroups = limitedPaths
     ? navGroups
@@ -192,6 +195,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       <Icon className="h-[15px] w-[15px] shrink-0" />
                       <span className="truncate">{t(it.key)}</span>
+                      {it.key === "customers" && !isTechnician && crmAttention > 0 && (
+                        <span
+                          className="ms-auto rounded-full bg-red-500 px-1.5 text-[10px] font-bold leading-[18px] text-white"
+                          aria-label={t("myFollowUps")}
+                        >
+                          {crmAttention}
+                        </span>
+                      )}
                       {it.key === "payments" && isMoneyUser && pendingPayments > 0 && (
                         <span
                           className="ms-auto rounded-full bg-amber-400 px-1.5 text-[10px] font-bold leading-[18px] text-black"

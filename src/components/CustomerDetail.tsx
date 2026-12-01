@@ -1,0 +1,326 @@
+import { useMemo, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { useStore } from "@/lib/store";
+import { useT, type TKey } from "@/lib/i18n";
+import { useAuth } from "@/lib/auth";
+import { assignCustomer, deleteActivity, logActivity, updateCustomerCrm } from "@/lib/db";
+import { ALL_STAGES, localDay } from "@/lib/crm";
+import { confirmDialog } from "@/lib/confirm";
+import { fmtDate, fmtMoney } from "@/lib/format";
+import type { ActivityType, CustomerStage, NextActionType } from "@/lib/types";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const ACTIVITY_TYPES: ActivityType[] = ["call", "whatsapp", "visit", "inspection", "note"];
+const NEXT_TYPES: NextActionType[] = ["call", "whatsapp", "visit", "inspection"];
+const LOST_REASONS = ["price", "competitor", "postponed", "notSerious", "other"] as const;
+const NONE = "__none__";
+
+export const stageKey = (s: CustomerStage) => `stage_${s}` as TKey;
+export const actKey = (a: ActivityType) => `act_${a}` as TKey;
+
+export function StageBadge({ stage }: { stage: CustomerStage }) {
+  const t = useT();
+  const tone: Record<CustomerStage, string> = {
+    lead: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+    inspection: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
+    quoted: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200",
+    negotiating: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
+    won: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200",
+    lost: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200",
+  };
+  return (
+    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${tone[stage]}`}>
+      {t(stageKey(stage))}
+    </span>
+  );
+}
+
+/**
+ * Everything about one customer: where the deal stands, who owns it, what's
+ * planned next, and what has happened so far.
+ */
+export function CustomerDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const t = useT();
+  const { profile } = useAuth();
+  const isPartner = profile?.role === "partner";
+  const customer = useStore((s) => s.customers.find((c) => c.id === id) ?? null);
+  const allActivities = useStore((s) => s.activities);
+  const allOrders = useStore((s) => s.orders);
+  const users = useStore((s) => s.users);
+
+  const activities = useMemo(
+    () => allActivities.filter((a) => a.customerId === id),
+    [allActivities, id],
+  );
+  const orders = useMemo(() => allOrders.filter((o) => o.customerId === id), [allOrders, id]);
+  const assignable = useMemo(
+    () => users.filter((u) => u.role === "sales" || u.role === "partner"),
+    [users],
+  );
+
+  // log-activity form
+  const [type, setType] = useState<ActivityType>("call");
+  const [note, setNote] = useState("");
+  const [nextType, setNextType] = useState<NextActionType | typeof NONE>("call");
+  const [nextDate, setNextDate] = useState("");
+  // lost form
+  const [losing, setLosing] = useState(false);
+  const [reason, setReason] = useState<(typeof LOST_REASONS)[number] | "">("");
+  const [reasonNote, setReasonNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (!customer) return null;
+  const stage = customer.stage ?? "lead";
+  const nameOf = (uid?: string | null) => users.find((u) => u.id === uid)?.name;
+
+  const run = async (fn: () => Promise<void>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) toast.success(ok);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeStage = (s: CustomerStage) => {
+    if (s === "lost") {
+      setLosing(true);
+      return;
+    }
+    void run(() => updateCustomerCrm(customer.id, { stage: s }), t("save"));
+  };
+
+  const confirmLost = () => {
+    if (!reason) {
+      toast.error(t("lostReasonRequired"));
+      return;
+    }
+    const text = t(`reason_${reason}` as TKey) + (reasonNote.trim() ? ` — ${reasonNote.trim()}` : "");
+    void run(async () => {
+      await updateCustomerCrm(customer.id, {
+        stage: "lost",
+        lostReason: text,
+        nextActionType: null,
+        nextActionDate: null,
+      });
+      setLosing(false);
+    }, t("save"));
+  };
+
+  const submitActivity = () => {
+    const next =
+      nextType !== NONE && nextDate ? { type: nextType, date: nextDate } : null;
+    void run(async () => {
+      await logActivity({ customerId: customer.id, type, note: note.trim(), next });
+      setNote("");
+      setNextDate("");
+    }, t("activityLogged"));
+  };
+
+  const removeActivity = async (aid: string) => {
+    if (!(await confirmDialog(t("areYouSure")))) return;
+    void run(() => deleteActivity(aid));
+  };
+
+  const overdue = customer.nextActionDate && customer.nextActionDate < localDay();
+
+  return (
+    <Dialog open={!!id} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            {customer.name} <StageBadge stage={stage} />
+          </DialogTitle>
+          <p className="text-xs text-muted-foreground">
+            {[customer.mobile, customer.address].filter(Boolean).join(" • ")}
+          </p>
+        </DialogHeader>
+
+        {/* ---- stage, owner, next action ---- */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <Label>{t("stage")}</Label>
+            <Select value={stage} onValueChange={(v) => changeStage(v as CustomerStage)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {ALL_STAGES.map((s) => (
+                  <SelectItem key={s} value={s}>{t(stageKey(s))}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label>{t("assignedTo")}</Label>
+            {isPartner ? (
+              <Select
+                value={customer.assignedTo ?? NONE}
+                onValueChange={(v) =>
+                  void run(() => assignCustomer(customer.id, v === NONE ? null : v), t("save"))
+                }
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>{t("unassigned")}</SelectItem>
+                  {assignable.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <div className="mt-2 text-sm font-medium">{nameOf(customer.assignedTo) ?? t("unassigned")}</div>
+            )}
+          </div>
+          <div>
+            <Label>{t("nextAction")}</Label>
+            <div className={`mt-2 text-sm font-medium ${overdue ? "text-destructive" : ""}`}>
+              {customer.nextActionType && customer.nextActionDate
+                ? `${t(actKey(customer.nextActionType))} — ${fmtDate(customer.nextActionDate)}`
+                : t("noNextAction")}
+            </div>
+          </div>
+        </div>
+
+        {stage === "lost" && customer.lostReason && !losing && (
+          <p className="mt-2 rounded-md bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">
+            {t("lostReason")}: {customer.lostReason}
+          </p>
+        )}
+
+        {losing && (
+          <div className="mt-3 rounded-lg border border-red-200 p-3 dark:border-red-900">
+            <Label>{t("lostReason")}</Label>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {LOST_REASONS.map((r) => (
+                <Button
+                  key={r}
+                  size="sm"
+                  variant={reason === r ? "default" : "outline"}
+                  onClick={() => setReason(r)}
+                >
+                  {t(`reason_${r}` as TKey)}
+                </Button>
+              ))}
+            </div>
+            <Input
+              className="mt-2"
+              value={reasonNote}
+              onChange={(e) => setReasonNote(e.target.value)}
+              placeholder={t("notes")}
+            />
+            <div className="mt-2 flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setLosing(false)}>{t("cancel")}</Button>
+              <Button size="sm" variant="destructive" disabled={busy} onClick={confirmLost}>{t("save")}</Button>
+            </div>
+          </div>
+        )}
+
+        {/* ---- log what happened + plan what's next ---- */}
+        <div className="mt-4 rounded-lg border p-3">
+          <h3 className="mb-2 text-sm font-semibold">{t("logActivity")}</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {ACTIVITY_TYPES.map((a) => (
+              <Button key={a} size="sm" variant={type === a ? "default" : "outline"} onClick={() => setType(a)}>
+                {t(actKey(a))}
+              </Button>
+            ))}
+          </div>
+          <Textarea
+            className="mt-2"
+            rows={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={t("whatHappened")}
+          />
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div>
+              <Label>{t("nextAction")}</Label>
+              <Select value={nextType} onValueChange={(v) => setNextType(v as NextActionType | typeof NONE)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>{t("noNextAction")}</SelectItem>
+                  {NEXT_TYPES.map((a) => (
+                    <SelectItem key={a} value={a}>{t(actKey(a))}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("nextActionDate")}</Label>
+              <Input
+                type="date"
+                value={nextDate}
+                disabled={nextType === NONE}
+                onChange={(e) => setNextDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button size="sm" disabled={busy} onClick={submitActivity}>{t("logActivity")}</Button>
+          </div>
+        </div>
+
+        {/* ---- timeline ---- */}
+        <div className="mt-4">
+          <h3 className="mb-2 text-sm font-semibold">{t("activityLog")}</h3>
+          {activities.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+              {t("noActivitiesYet")}
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {activities.map((a) => (
+                <li key={a.id} className="flex items-start justify-between gap-3 rounded-lg border p-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span className="font-semibold text-foreground">{t(actKey(a.type))}</span>
+                      <span>{fmtDate(a.at)}</span>
+                      {nameOf(a.createdBy) && <span>· {nameOf(a.createdBy)}</span>}
+                    </div>
+                    {a.note && <div className="mt-1 whitespace-pre-wrap">{a.note}</div>}
+                  </div>
+                  {isPartner && (
+                    <Button size="icon" variant="ghost" onClick={() => void removeActivity(a.id)} aria-label={t("delete")}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* ---- this customer's orders ---- */}
+        {orders.length > 0 && (
+          <div className="mt-4">
+            <h3 className="mb-2 text-sm font-semibold">{t("customerOrders")}</h3>
+            <ul className="space-y-1.5">
+              {orders.map((o) => (
+                <li key={o.id} className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+                  <span className="font-medium">{o.number}</span>
+                  <StatusBadge status={o.status} />
+                  <span className="text-muted-foreground">{fmtMoney(o.total)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

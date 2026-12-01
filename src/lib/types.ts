@@ -14,6 +14,26 @@ export interface Customer {
   address: string;
   notes: string;
   createdAt: string;
+  // ---- CRM (0021). Optional only because the technician's view lacks them.
+  /** The one person responsible for this customer. Only a partner changes it. */
+  assignedTo?: string | null;
+  stage?: CustomerStage;
+  lostReason?: string;
+  nextActionType?: NextActionType | null;
+  nextActionDate?: string | null;
+}
+
+export type CustomerStage = "lead" | "inspection" | "quoted" | "negotiating" | "won" | "lost";
+export type NextActionType = "call" | "visit" | "inspection" | "whatsapp";
+export type ActivityType = NextActionType | "note";
+
+export interface CustomerActivity {
+  id: string;
+  customerId: string;
+  type: ActivityType;
+  note: string;
+  at: string;
+  createdBy: string | null;
 }
 
 export interface Supplier {
@@ -271,6 +291,8 @@ export interface AppUser {
 
 export interface AppState {
   customers: Customer[];
+  /** CRM activity log, newest first. */
+  activities: CustomerActivity[];
   suppliers: Supplier[];
   orders: Order[];
   orderMaterials: OrderMaterial[];
