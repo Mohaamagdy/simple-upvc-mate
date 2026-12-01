@@ -197,6 +197,33 @@ async function currentUserRole(): Promise<UserRole | null> {
   return ((data as any)?.role as UserRole) ?? null;
 }
 
+// ---------- reading whole tables, past the 1000-row cap ----------
+
+/**
+ * Supabase returns at most 1000 rows per request. A plain `.select("*")`
+ * silently stops there — and every balance, total and report built on it is
+ * quietly wrong once a table grows past that (status history gets there after
+ * ~170 orders). This reads a table in pages until it runs out.
+ *
+ * `id` is added as a tie-break so rows sharing a date can't slip between pages.
+ */
+const PAGE_SIZE = 1000;
+
+async function selectAll(
+  table: string,
+  orderBy?: string,
+): Promise<{ data: any[] | null; error: { message: string } | null }> {
+  const rows: any[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let q = supabase.from(table).select("*");
+    if (orderBy) q = q.order(orderBy);
+    const { data, error } = await q.order("id").range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 /**
  * The technician's world: jobs, and nothing else.
  *
@@ -206,9 +233,9 @@ async function currentUserRole(): Promise<UserRole | null> {
  */
 async function refreshForTechnician(): Promise<void> {
   const [jobs, comp, profs] = await Promise.all([
-    supabase.from("production_jobs").select("*").order("date"),
+    selectAll("production_jobs", "date"),
     supabase.from("company_settings").select("*").limit(1),
-    supabase.from("profiles").select("*").order("created_at"),
+    selectAll("profiles", "created_at"),
   ]);
 
   const firstError = [jobs, comp, profs].find((r) => r.error)?.error;
@@ -302,29 +329,29 @@ export async function refreshAll(): Promise<void> {
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs,
   ] = await Promise.all([
-    supabase.from("customers").select("*").order("created_at"),
-    supabase.from("suppliers").select("*").order("created_at"),
-    supabase.from("orders").select("*").order("created_at"),
-    supabase.from("order_status_history").select("*").order("at"),
-    supabase.from("order_attachments").select("*").order("uploaded_at"),
-    supabase.from("payments").select("*").order("date"),
-    supabase.from("inventory_items").select("*").order("name"),
-    supabase.from("purchases").select("*").order("created_at"),
-    supabase.from("purchase_items").select("*"),
-    supabase.from("supplier_payments").select("*").order("date"),
-    supabase.from("expenses").select("*").order("date"),
-    supabase.from("employees").select("*").order("name"),
-    supabase.from("payroll_entries").select("*").order("month"),
+    selectAll("customers", "created_at"),
+    selectAll("suppliers", "created_at"),
+    selectAll("orders", "created_at"),
+    selectAll("order_status_history", "at"),
+    selectAll("order_attachments", "uploaded_at"),
+    selectAll("payments", "date"),
+    selectAll("inventory_items", "name"),
+    selectAll("purchases", "created_at"),
+    selectAll("purchase_items"),
+    selectAll("supplier_payments", "date"),
+    selectAll("expenses", "date"),
+    selectAll("employees", "name"),
+    selectAll("payroll_entries", "month"),
     supabase.from("company_settings").select("*").limit(1),
-    supabase.from("categories").select("*"),
-    supabase.from("accounts").select("*").order("created_at"),
-    supabase.from("account_transfers").select("*").order("date"),
-    supabase.from("capital_movements").select("*").order("date"),
-    supabase.from("order_materials").select("*").order("date"),
-    supabase.from("purchase_attachments").select("*").order("uploaded_at"),
-    supabase.from("stocktakes").select("*").order("date"),
-    supabase.from("stocktake_lines").select("*"),
-    supabase.from("profiles").select("*").order("created_at"),
+    selectAll("categories"),
+    selectAll("accounts", "created_at"),
+    selectAll("account_transfers", "date"),
+    selectAll("capital_movements", "date"),
+    selectAll("order_materials", "date"),
+    selectAll("purchase_attachments", "uploaded_at"),
+    selectAll("stocktakes", "date"),
+    selectAll("stocktake_lines"),
+    selectAll("profiles", "created_at"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs];
