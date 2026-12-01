@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, AlertTriangle, CalendarClock, CalendarDays, PhoneOff } from "lucide-react";
+import { Plus, Trash2, Edit2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { ALL_STAGES, OPEN_STAGES, crmAlerts, localDay } from "@/lib/crm";
+import { ALL_STAGES, OPEN_STAGES, localDay } from "@/lib/crm";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,6 @@ function Customers() {
   const isPartner = profile?.role === "partner";
   const isMoneyUser = isPartner || profile?.role === "accountant";
   const customers = useStore((s) => s.customers);
-  const activities = useStore((s) => s.activities);
   const orders = useStore((s) => s.orders);
   const users = useStore((s) => s.users);
   const [q, setQ] = useState("");
@@ -54,7 +53,6 @@ function Customers() {
   const [editing, setEditing] = useState<Customer | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
 
-  const alerts = useMemo(() => crmAlerts(customers, activities), [customers, activities]);
   const nameOf = (uid?: string | null) => users.find((u) => u.id === uid)?.name;
   const today = localDay();
 
@@ -69,24 +67,6 @@ function Customers() {
       ),
     [customers, q, stageFilter, ownerFilter],
   );
-
-  // Partner overview: one row per owner, a column per stage.
-  const overview = useMemo(() => {
-    if (!isPartner) return [];
-    const overdueIds = new Set(alerts.overdue.map((c) => c.id));
-    const uncontactedIds = new Set(alerts.uncontacted.map((c) => c.id));
-    const rows = new Map<string, { owner: string | null; counts: Record<string, number>; overdue: number; uncontacted: number }>();
-    for (const c of customers) {
-      const key = c.assignedTo ?? NONE;
-      const r = rows.get(key) ?? { owner: c.assignedTo ?? null, counts: {}, overdue: 0, uncontacted: 0 };
-      const st = c.stage ?? "lead";
-      r.counts[st] = (r.counts[st] ?? 0) + 1;
-      if (overdueIds.has(c.id)) r.overdue++;
-      if (uncontactedIds.has(c.id)) r.uncontacted++;
-      rows.set(key, r);
-    }
-    return [...rows.values()];
-  }, [isPartner, customers, alerts]);
 
   const stats = (id: string) => {
     const os = orders.filter((o) => o.customerId === id && o.status !== "cancelled");
@@ -105,48 +85,6 @@ function Customers() {
     }
   };
 
-  const AlertGroup = ({
-    title,
-    items,
-    tone,
-    icon: Icon,
-    showDate = true,
-  }: {
-    title: string;
-    items: Customer[];
-    tone: string;
-    icon: typeof AlertTriangle;
-    showDate?: boolean;
-  }) =>
-    items.length === 0 ? null : (
-      <div>
-        <div className={`mb-1.5 flex items-center gap-1.5 text-xs font-semibold ${tone}`}>
-          <Icon className="h-3.5 w-3.5" /> {title} ({items.length})
-        </div>
-        <ul className="space-y-1">
-          {items.map((c) => (
-            <li key={c.id}>
-              <button
-                type="button"
-                onClick={() => setViewId(c.id)}
-                className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-start text-sm hover:bg-muted/60"
-              >
-                <span className="font-medium">{c.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {showDate && c.nextActionType && c.nextActionDate
-                    ? `${t(actKey(c.nextActionType))} — ${fmtDate(c.nextActionDate)}`
-                    : t(stageKey(c.stage ?? "lead"))}
-                  {isMoneyUser && ` · ${nameOf(c.assignedTo) ?? t("unassigned")}`}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-
-  const anyAlert =
-    alerts.overdue.length + alerts.today.length + alerts.upcoming.length + alerts.uncontacted.length > 0;
 
   return (
     <div>
@@ -163,52 +101,6 @@ function Customers() {
           </Button>
         }
       />
-
-      {/* ---- follow-ups: what needs doing ---- */}
-      <div className="card-surface mb-4 p-4">
-        <h2 className="mb-3 font-semibold">{t("myFollowUps")}</h2>
-        {!anyAlert ? (
-          <p className="text-sm text-muted-foreground">{t("noFollowUps")}</p>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {AlertGroup({ title: t("followOverdue"), items: alerts.overdue, tone: "text-destructive", icon: AlertTriangle })}
-            {AlertGroup({ title: t("followToday"), items: alerts.today, tone: "text-amber-600", icon: CalendarClock })}
-            {AlertGroup({ title: t("followUpcoming"), items: alerts.upcoming, tone: "text-sky-600", icon: CalendarDays })}
-            {AlertGroup({ title: t("followUncontacted"), items: alerts.uncontacted, tone: "text-muted-foreground", icon: PhoneOff, showDate: false })}
-          </div>
-        )}
-      </div>
-
-      {/* ---- partner: the whole team at a glance ---- */}
-      {isPartner && overview.length > 0 && (
-        <div className="card-surface mb-4 overflow-x-auto">
-          <h2 className="px-4 pt-4 font-semibold">{t("salesOverview")}</h2>
-          <table className="mt-2 w-full text-sm">
-            <thead className="bg-muted/50 text-xs text-muted-foreground">
-              <tr>
-                <th className="p-2 text-start">{t("assignedTo")}</th>
-                {ALL_STAGES.map((s) => (
-                  <th key={s} className="p-2 text-center">{t(stageKey(s))}</th>
-                ))}
-                <th className="p-2 text-center text-destructive">{t("overdueCol")}</th>
-                <th className="p-2 text-center">{t("followUncontacted")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {overview.map((r) => (
-                <tr key={r.owner ?? NONE} className="border-t border-border">
-                  <td className="p-2 font-medium">{nameOf(r.owner) ?? t("unassigned")}</td>
-                  {ALL_STAGES.map((s) => (
-                    <td key={s} className="p-2 text-center">{r.counts[s] ?? "—"}</td>
-                  ))}
-                  <td className={`p-2 text-center font-semibold ${r.overdue ? "text-destructive" : ""}`}>{r.overdue || "—"}</td>
-                  <td className="p-2 text-center">{r.uncontacted || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
 
       {/* ---- filters ---- */}
       <div className="mb-3 flex flex-wrap gap-2">

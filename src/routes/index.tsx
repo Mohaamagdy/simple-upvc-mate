@@ -7,12 +7,22 @@ import { cashForecast, equitySnapshot, profitAndLoss } from "@/lib/finance";
 import { isDelayed } from "@/lib/production";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { StatusBadge } from "@/components/StatusBadge";
+import { SalesDashboard } from "@/components/SalesDashboard";
+import { PartnerSalesSection } from "@/components/PartnerSalesSection";
+import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/")({
   component: Dashboard,
 });
 
+/** Sales get their own day; everyone else the business overview. */
 function Dashboard() {
+  const { profile } = useAuth();
+  if (profile?.role === "sales") return <SalesDashboard />;
+  return <OwnerDashboard isPartner={profile?.role === "partner"} />;
+}
+
+function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
   const t = useT();
   const s = useStore((x) => x);
 
@@ -94,6 +104,9 @@ function Dashboard() {
           hint={`${installations} ${t("installationsInProgress")}`}
         />
       </div>
+
+      {/* Partner only: how the sales team is doing (not shown to the accountant). */}
+      {isPartner && <PartnerSalesSection />}
 
       <div className="grid lg:grid-cols-3 gap-4 mt-6">
         <div className="card-surface p-4 lg:col-span-2">

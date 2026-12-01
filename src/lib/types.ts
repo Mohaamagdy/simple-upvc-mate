@@ -21,6 +21,8 @@ export interface Customer {
   lostReason?: string;
   nextActionType?: NextActionType | null;
   nextActionDate?: string | null;
+  /** When the customer reached its current stage (0022). */
+  stageChangedAt?: string | null;
 }
 
 export type CustomerStage = "lead" | "inspection" | "quoted" | "negotiating" | "won" | "lost";

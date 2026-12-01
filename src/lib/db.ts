@@ -47,6 +47,7 @@ const mapCustomer = (r: any): Customer => ({
   lostReason: r.lost_reason ?? "",
   nextActionType: (r.next_action_type ?? null) as NextActionType | null,
   nextActionDate: r.next_action_date ?? null,
+  stageChangedAt: r.stage_changed_at ?? null,
 });
 
 const mapActivity = (r: any): CustomerActivity => ({

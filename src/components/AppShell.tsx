@@ -103,7 +103,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production"];
-const SALES_PATHS = ["/orders", "/customers"];
+const SALES_PATHS = ["/", "/orders", "/customers"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -132,7 +132,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     : navGroups;
 
   const allItems = filteredGroups.flatMap((g) => g.items);
-  const allowed = !limitedPaths || limitedPaths.some((p) => path.startsWith(p));
+  // "/" must match exactly — every path starts with "/".
+  const allowed =
+    !limitedPaths ||
+    limitedPaths.some((p) => (p === "/" ? path === "/" : path.startsWith(p)));
 
   const currentItem = allItems.find((n) =>
     n.exact ? path === n.to : path.startsWith(n.to),
