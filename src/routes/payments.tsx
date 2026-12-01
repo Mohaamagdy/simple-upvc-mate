@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
+import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +68,13 @@ function Payments() {
     () => [...s.payments].sort((a, b) => (a.date < b.date ? 1 : -1)),
     [s.payments],
   );
+  const pendingRequests = useMemo(
+    () =>
+      s.paymentRequests
+        .filter((p) => p.status === "pending")
+        .sort((a, b) => (a.date < b.date ? -1 : 1)), // oldest waiting first
+    [s.paymentRequests],
+  );
   const paidOut = useMemo(
     () => [...s.supplierPayments].sort((a, b) => (a.date < b.date ? 1 : -1)),
     [s.supplierPayments],
@@ -114,6 +122,24 @@ function Payments() {
           tone="destructive"
         />
       </div>
+
+      {/* Sales-recorded payments wait here until someone confirms the money
+          really arrived. Only pending ones; rejected stay on their order. */}
+      {pendingRequests.length > 0 && (
+        <>
+          <h2 className="mt-6 mb-3 font-semibold flex items-center gap-2">
+            {t("pendingPayments")}
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+              {pendingRequests.length}
+            </span>
+          </h2>
+          <ul className="space-y-2">
+            {pendingRequests.map((p) => (
+              <PaymentRequestRow key={p.id} payment={p} showOrder />
+            ))}
+          </ul>
+        </>
+      )}
 
       <h2 className="mt-6 mb-3 font-semibold">{t("collections")}</h2>
       {collections.length === 0 ? (

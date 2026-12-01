@@ -12,6 +12,7 @@ import type {
   OrderStatus,
   OrderAttachment,
   Payment,
+  PaymentStatus,
   InventoryItem,
   Stocktake,
   StocktakeLine,
@@ -54,6 +55,11 @@ const mapPayment = (r: any): Payment => ({
   date: r.date,
   note: r.note,
   accountId: r.account_id ?? null,
+  status: (r.status ?? "confirmed") as PaymentStatus,
+  createdBy: r.created_by ?? null,
+  reviewedBy: r.reviewed_by ?? null,
+  reviewedAt: r.reviewed_at ?? null,
+  rejectionReason: r.rejection_reason ?? "",
 });
 
 const mapAccount = (r: any): Account => ({
@@ -256,6 +262,7 @@ async function refreshForTechnician(): Promise<void> {
     orderMaterials: [],
     stocktakes: [],
     payments: [],
+    paymentRequests: [],
     accounts: [],
     transfers: [],
     capitalMovements: [],
@@ -323,7 +330,11 @@ export async function refreshAll(): Promise<void> {
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
-  const payments = (pays.data ?? []).map(mapPayment);
+  // Only CONFIRMED money is real. Pending/rejected (recorded by sales) live in
+  // paymentRequests and are never summed into paid, treasury or reports.
+  const allPayments = (pays.data ?? []).map(mapPayment);
+  const payments = allPayments.filter((p) => p.status === "confirmed");
+  const paymentRequests = allPayments.filter((p) => p.status !== "confirmed");
   const paidByOrder = new Map<string, number>();
   for (const p of payments) {
     paidByOrder.set(p.orderId, (paidByOrder.get(p.orderId) ?? 0) + p.amount);
@@ -440,6 +451,7 @@ export async function refreshAll(): Promise<void> {
     orderMaterials: (mats.data ?? []).map(mapOrderMaterial),
     stocktakes,
     payments,
+    paymentRequests,
     accounts: (accs.data ?? []).map(mapAccount),
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
@@ -820,10 +832,42 @@ export async function addStocktake(s: {
 
 // ---------- payments (money in) ----------
 
-export async function addPayment(p: Omit<Payment, "id">) {
+export type NewPayment = Pick<Payment, "orderId" | "amount" | "date" | "note" | "accountId">;
+
+/** A partner/accountant records money that really arrived: confirmed. */
+export async function addPayment(p: NewPayment) {
   const { error } = await supabase.from("payments").insert({
     order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/**
+ * Sales records a payment the customer says they made. It lands as PENDING,
+ * with no account, and counts nowhere until a partner/accountant confirms it.
+ * The database refuses anything else from a sales user (0017).
+ */
+export async function requestPayment(p: Omit<NewPayment, "accountId">) {
+  const { error } = await supabase.from("payments").insert({
+    order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
+    status: "pending", account_id: null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/** Confirm (with the account it landed in) or reject (with a reason). */
+export async function reviewPayment(
+  id: string,
+  decision: { approve: true; accountId: string } | { approve: false; reason: string },
+) {
+  const { error } = await supabase.rpc("review_payment", {
+    p_payment: id,
+    p_approve: decision.approve,
+    p_account: decision.approve ? decision.accountId : null,
+    p_reason: decision.approve ? "" : decision.reason,
   });
   fail(error);
   await refreshAll();

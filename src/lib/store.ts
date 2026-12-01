@@ -15,6 +15,7 @@ const defaultState: AppState = {
   orderMaterials: [],
   stocktakes: [],
   payments: [],
+  paymentRequests: [],
   accounts: [],
   transfers: [],
   capitalMovements: [],

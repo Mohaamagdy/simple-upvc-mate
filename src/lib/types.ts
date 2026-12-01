@@ -112,7 +112,16 @@ export interface Payment {
   note: string;
   /** Which money pot received it (Phase 1). Null for pre-Phase-1 rows. */
   accountId?: string | null;
+  /** pending = recorded by sales, awaiting a partner/accountant.
+   *  Only confirmed payments count anywhere (treasury, paid, reports). */
+  status: PaymentStatus;
+  createdBy?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  rejectionReason?: string;
 }
+
+export type PaymentStatus = "pending" | "confirmed" | "rejected";
 
 /** A place money sits: cash in hand, a mobile wallet, a bank account. */
 export type AccountKind = "cash" | "wallet" | "bank" | "other";
@@ -266,7 +275,10 @@ export interface AppState {
   orders: Order[];
   orderMaterials: OrderMaterial[];
   stocktakes: Stocktake[];
+  /** CONFIRMED payments only — everything that sums money reads this. */
   payments: Payment[];
+  /** Pending and rejected payments (sales-recorded). Never summed. */
+  paymentRequests: Payment[];
   accounts: Account[];
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];

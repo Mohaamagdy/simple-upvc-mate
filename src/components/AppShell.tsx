@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
-import { setLanguage } from "@/lib/store";
+import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -113,6 +113,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isTechnician = profile?.role === "technician";
   const isSales = profile?.role === "sales";
+  const isMoneyUser = profile?.role === "partner" || profile?.role === "accountant";
+  // A number, not an array: a fresh array from a selector re-renders forever.
+  const pendingPayments = useStore(
+    (s) => s.paymentRequests.filter((p) => p.status === "pending").length,
+  );
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
   const filteredGroups = limitedPaths
     ? navGroups
@@ -187,6 +192,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       <Icon className="h-[15px] w-[15px] shrink-0" />
                       <span className="truncate">{t(it.key)}</span>
+                      {it.key === "payments" && isMoneyUser && pendingPayments > 0 && (
+                        <span
+                          className="ms-auto rounded-full bg-amber-400 px-1.5 text-[10px] font-bold leading-[18px] text-black"
+                          aria-label={t("pendingPayments")}
+                        >
+                          {pendingPayments}
+                        </span>
+                      )}
                     </Link>
                   );
                 })}

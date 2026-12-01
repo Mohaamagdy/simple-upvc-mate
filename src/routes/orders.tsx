@@ -10,6 +10,7 @@ import {
   deleteOrderAttachment,
   deleteOrderMaterial,
   addPayment as savePayment,
+  requestPayment,
   deletePayment,
   deleteOrder,
   getAttachmentUrl,
@@ -22,6 +23,8 @@ import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
 import { fmtDuration, productionTime, isDelayed, orderUrgency } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
+import { PaymentRequestRow } from "@/components/PaymentRequests";
+import { useAuth } from "@/lib/auth";
 import { StatusBadge } from "@/components/StatusBadge";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -519,10 +522,25 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const customer = s.customers.find((item) => item.id === order?.customerId);
   const accounts = s.accounts;
   const allPayments = s.payments;
+  const allRequests = s.paymentRequests;
   const inventory = s.inventory;
+  const { profile } = useAuth();
+  // Sales: records payments for confirmation, edits only while a quotation,
+  // never sees materials/costs (the database would refuse those anyway).
+  const isSales = profile?.role === "sales";
   const orderPayments = useMemo(
     () => allPayments.filter((p) => p.orderId === id),
     [allPayments, id],
+  );
+  const orderRequests = useMemo(
+    () =>
+      allRequests
+        .filter((p) => p.orderId === id)
+        // pending first, then rejected, newest first within each
+        .sort((a, b) =>
+          a.status === b.status ? (a.date < b.date ? 1 : -1) : a.status === "pending" ? -1 : 1,
+        ),
+    [allRequests, id],
   );
   const cost = useMemo(
     () => (id ? orderCost(s, id) : null),
@@ -549,6 +567,24 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const addPayment = async () => {
     if (!Number.isFinite(payAmount) || payAmount <= 0) {
       toast.error(t("amountPositive"));
+      return;
+    }
+    if (isSales) {
+      // No account: the accountant decides where it landed when confirming.
+      try {
+        await requestPayment({
+          orderId: order.id,
+          amount: payAmount,
+          date: payDate,
+          note: payNote,
+        });
+        setPayAmount(0);
+        setPayNote("");
+        setPayDate(todayISO());
+        toast.success(t("paymentSentForReview"));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
       return;
     }
     // Money must land somewhere: cash, wallet or bank.
@@ -690,7 +726,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
               <StatusBadge status={order.status} />
             </div>
             <div className="flex flex-wrap gap-2">
-              {NEXT_STATUS[order.status].map((step) => (
+              {/* Sales cannot move stages (advance_order_stage refuses them). */}
+              {!isSales && NEXT_STATUS[order.status].map((step) => (
                 <Button
                   key={step.to}
                   size="sm"
@@ -783,22 +820,37 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                 <Label>{t("date")}</Label>
                 <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
               </div>
-              <div className="sm:col-span-1">
-                <AccountSelect
-                  label={t("receivedIn")}
-                  value={payAccount}
-                  onChange={setPayAccount}
-                />
-              </div>
-              <div className="sm:col-span-1">
+              {!isSales && (
+                <div className="sm:col-span-1">
+                  <AccountSelect
+                    label={t("receivedIn")}
+                    value={payAccount}
+                    onChange={setPayAccount}
+                  />
+                </div>
+              )}
+              <div className={isSales ? "sm:col-span-2" : "sm:col-span-1"}>
                 <Label>{t("notes")}</Label>
                 <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder={t("notePlaceholder")} />
               </div>
             </div>
-            <div className="mt-3 flex justify-end">
-              <Button size="sm" onClick={addPayment}><Plus className="h-4 w-4 me-1" /> {t("addPayment")}</Button>
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <p className="text-xs text-muted-foreground">
+                {isSales ? t("paymentPendingNote") : ""}
+              </p>
+              <Button size="sm" onClick={addPayment}>
+                <Plus className="h-4 w-4 me-1" /> {isSales ? t("recordPaymentForReview") : t("addPayment")}
+              </Button>
             </div>
           </div>
+
+          {orderRequests.length > 0 && (
+            <ul className="space-y-2 mb-3">
+              {orderRequests.map((p) => (
+                <PaymentRequestRow key={p.id} payment={p} />
+              ))}
+            </ul>
+          )}
 
           {orderPayments.length === 0 ? (
             <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
@@ -817,7 +869,9 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                       {p.note ? ` · ${p.note}` : ""}
                     </div>
                   </div>
-                  <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                  {!isSales && (
+                    <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -825,6 +879,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
 
+        {!isSales && (
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">{t("materialsUsed")}</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
@@ -942,6 +997,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             </ul>
           )}
         </div>
+        )}
 
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">{t("attachedDocuments")}</h2>
@@ -950,11 +1006,17 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
 
         <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>
         <DialogFooter className="sm:justify-between">
-          <Button variant="ghost" onClick={() => void removeOrder()}>
-            <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
-          </Button>
+          {!isSales ? (
+            <Button variant="ghost" onClick={() => void removeOrder()}>
+              <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
+            </Button>
+          ) : (
+            <span />
+          )}
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>
+            {(!isSales || order.status === "quotation") && (
+              <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>
+            )}
             <Button variant="outline" onClick={onClose}>{t("close")}</Button>
           </div>
         </DialogFooter>
