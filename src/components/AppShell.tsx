@@ -140,7 +140,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed lg:static z-40 top-0 h-screen w-[248px] bg-sidebar border-e border-sidebar-border transition-transform lg:translate-x-0 flex flex-col",
+          "fixed lg:sticky z-40 top-0 h-screen shrink-0 w-[248px] bg-sidebar border-e border-sidebar-border transition-transform lg:translate-x-0 flex flex-col",
           lang === "ar"
             ? open
               ? "translate-x-0 right-0"
@@ -150,7 +150,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               : "-translate-x-full left-0 lg:translate-x-0",
         )}
       >
-        <div className="h-20 flex flex-col justify-center px-5 border-b border-sidebar-border">
+        <div className="h-16 shrink-0 flex flex-col justify-center px-5 border-b border-sidebar-border">
           <div className="text-[15px] font-bold tracking-tight text-white leading-tight truncate">
             {brandTitle}
           </div>
@@ -158,12 +158,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             {brandSubtitle}
           </div>
         </div>
-        <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-5">
+        {/* No visible scrollbar: nav is sized to fit. overflow-y-auto stays only as a hidden safety net for very short screens. */}
+        <nav className="flex-1 min-h-0 px-3 py-3 space-y-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {filteredGroups.map((group) => (
             <div key={group.label.en}>
-              <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40">
-                {lang === "ar" ? group.label.ar : group.label.en}
-              </div>
+              {group.items.length > 1 && (
+                <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40">
+                  {lang === "ar" ? group.label.ar : group.label.en}
+                </div>
+              )}
               <div className="space-y-0.5">
                 {group.items.map((it) => {
                   const active = it.exact
@@ -176,7 +179,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       to={it.to}
                       onClick={() => setOpen(false)}
                       className={cn(
-                        "flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition-colors",
+                        "flex items-center gap-3 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
                         active
                           ? "bg-primary text-primary-foreground shadow-sm"
                           : "text-white/70 hover:bg-sidebar-accent hover:text-white",
@@ -191,21 +194,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           ))}
         </nav>
-        {profile && (
-          <div className="border-t border-sidebar-border px-4 py-3 flex items-center gap-3">
-            <div className="h-8 w-8 rounded-full brand-gradient-gold flex items-center justify-center text-[12px] font-bold text-[color:var(--brand-black)]">
-              {profile.name?.charAt(0)?.toUpperCase() ?? "U"}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12px] font-semibold text-white truncate">
-                {profile.name}
-              </div>
-              <div className="text-[10px] uppercase tracking-wider text-white/40 truncate">
-                {profile.role}
-              </div>
-            </div>
-          </div>
-        )}
       </aside>
 
       {open && (
@@ -245,6 +233,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Languages className="h-4 w-4" />
               {lang === "ar" ? "EN" : "AR"}
             </Button>
+            {profile && (
+              <div className="flex items-center gap-2 ps-2 ms-1 border-s border-border">
+                <div className="h-8 w-8 shrink-0 rounded-full brand-gradient-gold flex items-center justify-center text-[12px] font-bold text-[color:var(--brand-black)]">
+                  {profile.name?.charAt(0)?.toUpperCase() ?? "U"}
+                </div>
+                <div className="hidden md:block min-w-0 max-w-[140px] leading-tight">
+                  <div className="text-[12px] font-semibold text-foreground truncate">
+                    {profile.name}
+                  </div>
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground truncate">
+                    {profile.role}
+                  </div>
+                </div>
+              </div>
+            )}
             {isSupabaseConfigured && (
               <Button
                 variant="ghost"
