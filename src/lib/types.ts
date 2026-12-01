@@ -244,7 +244,7 @@ export interface CompanyInfo {
   currency: string;
 }
 
-export type UserRole = "partner" | "accountant" | "technician";
+export type UserRole = "partner" | "accountant" | "technician" | "sales";
 
 /**
  * A login on the system.

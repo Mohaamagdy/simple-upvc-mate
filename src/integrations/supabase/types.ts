@@ -210,6 +210,7 @@ export type Database = {
         Row: {
           address: string
           created_at: string
+          created_by: string | null
           id: string
           mobile: string
           name: string
@@ -219,6 +220,7 @@ export type Database = {
         Insert: {
           address?: string
           created_at?: string
+          created_by?: string | null
           id?: string
           mobile?: string
           name: string
@@ -227,6 +229,7 @@ export type Database = {
         Update: {
           address?: string
           created_at?: string
+          created_by?: string | null
           id?: string
           mobile?: string
           name?: string
@@ -522,6 +525,7 @@ export type Database = {
       orders: {
         Row: {
           created_at: string
+          created_by: string | null
           customer_id: string
           date: string
           expected_date: string | null
@@ -545,6 +549,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           created_at?: string
+          created_by?: string | null
           customer_id: string
           date: string
           expected_date?: string | null
@@ -567,6 +572,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          created_by?: string | null
           customer_id?: string
           date?: string
           expected_date?: string | null
@@ -1065,6 +1071,9 @@ export type Database = {
         Returns: string
       }
       is_money_user: { Args: Record<PropertyKey, never>; Returns: boolean }
+      is_sales_user: { Args: Record<PropertyKey, never>; Returns: boolean }
+      owns_customer: { Args: { p_customer: string }; Returns: boolean }
+      owns_order: { Args: { p_order: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

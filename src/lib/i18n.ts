@@ -291,6 +291,7 @@ const dict = {
     partnerRole: "شريك (صلاحيات كاملة)",
     accountantRole: "محاسب (إضافة وتعديل بدون حذف)",
     technicianRole: "فني إنتاج (بدء/إنهاء فقط — بدون أي بيانات مالية)",
+    salesRole: "مبيعات (عملاءه وطلباتهم فقط)",
     notYourScreen: "هذه الشاشة غير متاحة لصلاحيتك.",
     employeesHint:
       "للرواتب فقط — لا يعني أن لديه حساب دخول. من ترك العمل يُوقَّف ولا يُحذف.",
@@ -678,6 +679,7 @@ const dict = {
     partnerRole: "Partner (full access)",
     accountantRole: "Accountant (add & edit, no delete)",
     technicianRole: "Technician (start/end production only — no money)",
+    salesRole: "Sales (own customers and their orders only)",
     notYourScreen: "This screen isn't available for your role.",
     employeesHint:
       "For payroll only — this does not give anyone a login. People who leave are deactivated, not deleted.",

@@ -55,9 +55,9 @@ Deno.serve(async (req: Request) => {
       if (!email || !password || !name) {
         return json({ error: "Email, password and name are required" }, 400);
       }
-      if (role !== "partner" && role !== "accountant" && role !== "technician") {
+      if (role !== "partner" && role !== "accountant" && role !== "technician" && role !== "sales") {
         return json(
-          { error: "Role must be partner, accountant or technician" },
+          { error: "Role must be partner, accountant, technician or sales" },
           400,
         );
       }

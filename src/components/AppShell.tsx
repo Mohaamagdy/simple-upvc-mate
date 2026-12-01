@@ -102,6 +102,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production"];
+const SALES_PATHS = ["/orders", "/customers"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -111,17 +112,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { profile, signOut } = useAuth();
 
   const isTechnician = profile?.role === "technician";
-  const filteredGroups = isTechnician
+  const isSales = profile?.role === "sales";
+  const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
+  const filteredGroups = limitedPaths
     ? navGroups
         .map((g) => ({
           ...g,
-          items: g.items.filter((i) => TECHNICIAN_PATHS.includes(i.to)),
+          items: g.items.filter((i) => limitedPaths.includes(i.to)),
         }))
         .filter((g) => g.items.length > 0)
     : navGroups;
 
   const allItems = filteredGroups.flatMap((g) => g.items);
-  const allowed = !isTechnician || TECHNICIAN_PATHS.includes(path);
+  const allowed = !limitedPaths || limitedPaths.some((p) => path.startsWith(p));
 
   const currentItem = allItems.find((n) =>
     n.exact ? path === n.to : path.startsWith(n.to),
@@ -224,7 +227,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Menu className="h-5 w-5" />
           </Button>
           <div className="text-sm font-semibold text-foreground truncate">
-            {t((currentItem?.key ?? (isTechnician ? "production" : "dashboard")) as any)}
+            {t((currentItem?.key ?? (isTechnician ? "production" : isSales ? "orders" : "dashboard")) as any)}
           </div>
 
           <div className="flex items-center gap-1.5 ms-auto">
@@ -261,10 +264,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="card-surface p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("notYourScreen")}</p>
               <Link
-                to="/production"
+                to={isSales ? "/orders" : "/production"}
                 className="mt-3 inline-block text-sm text-primary"
               >
-                {t("production")} →
+                {t(isSales ? "orders" : "production")} →
               </Link>
             </div>
           )}

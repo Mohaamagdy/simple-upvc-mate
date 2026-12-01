@@ -185,6 +185,7 @@ function UsersCard() {
                         <SelectItem value="technician">
                           {t("technicianRole")}
                         </SelectItem>
+                        <SelectItem value="sales">{t("salesRole")}</SelectItem>
                       </SelectContent>
                     </Select>
                   ) : (
@@ -193,7 +194,9 @@ function UsersCard() {
                         ? t("partnerRole")
                         : u.role === "accountant"
                           ? t("accountantRole")
-                          : t("technicianRole")}
+                          : u.role === "sales"
+                            ? t("salesRole")
+                            : t("technicianRole")}
                     </span>
                   )}
                 </td>
@@ -255,6 +258,7 @@ function UsersCard() {
                   <SelectItem value="partner">{t("partnerRole")}</SelectItem>
                   <SelectItem value="accountant">{t("accountantRole")}</SelectItem>
                   <SelectItem value="technician">{t("technicianRole")}</SelectItem>
+                  <SelectItem value="sales">{t("salesRole")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
