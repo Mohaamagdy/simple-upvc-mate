@@ -1122,7 +1122,8 @@ export async function createUser(u: {
   await refreshAll();
 }
 
-/** Role changes are guarded by RLS too: an accountant's update simply fails. */
+/** Only a partner can change a role — enforced in the DB by the
+ *  guard_profile_update trigger (0016); anyone else's update raises. */
 export async function updateUserRole(id: string, role: UserRole) {
   const { error } = await supabase.from("profiles").update({ role }).eq("id", id);
   fail(error);
