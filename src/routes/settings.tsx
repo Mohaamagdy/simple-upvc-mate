@@ -18,6 +18,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney } from "@/lib/format";
 import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
+import { AuditLogCard } from "@/components/AuditLog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,6 +47,7 @@ export const Route = createFileRoute("/settings")({
 function Settings() {
   const t = useT();
   const s = useStore((x) => x);
+  const { profile } = useAuth();
 
   return (
     <div>
@@ -64,6 +66,8 @@ function Settings() {
           items={s.inventoryCategories}
           kind="inventory"
         />
+        {/* Partners only — the database refuses anyone else anyway (0020). */}
+        {profile?.role === "partner" && <AuditLogCard />}
       </div>
     </div>
   );
