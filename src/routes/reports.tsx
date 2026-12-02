@@ -1,7 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { useAuth } from "@/lib/auth";
+import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
+import { FileSpreadsheet, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { fmtMoney, startOfMonth, startOfWeek } from "@/lib/format";
 import {
   cashForecast,
@@ -9,6 +13,7 @@ import {
   isSold,
   orderProfitability,
   profitAndLoss,
+  salesBySalesperson,
 } from "@/lib/finance";
 import { PageHeader, StatCard } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -23,6 +28,9 @@ export const Route = createFileRoute("/reports")({
 
 function Reports() {
   const t = useT();
+  const lang = useLang();
+  const { profile } = useAuth();
+  const isPartner = profile?.role === "partner";
   const s = useStore((x) => x);
   const [range, setRange] = useState<Range>("month");
   const [from, setFrom] = useState("");
@@ -70,6 +78,148 @@ function Reports() {
     })
     .filter((b) => b.total > 0);
 
+  const sales = useMemo(() => (isPartner ? salesBySalesperson(s, period) : []), [s, period, isPartner]);
+  const userName = (uid: string | null) =>
+    uid ? (s.users.find((u) => u.id === uid)?.name ?? "—") : t("unassigned");
+  const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
+
+  /** The same numbers as the screen, as one printable / exportable report. */
+  const buildModel = (): ReportModel => {
+    const m: ReportModel = {
+      title: t("reports"),
+      subtitle: periodLabel(period.start, period.end, lang),
+      fileName: `report-${period.start.getTime() > 0 ? isoDay(period.start) : "all"}-${isoDay(period.end)}`,
+      sections: [],
+    };
+    const pnl: [string, number][] = [
+      [t("revenue"), pl.revenue],
+      [t("cogs"), pl.cogs],
+      [t("grossProfit"), pl.grossProfit],
+      [t("totalExpenses"), pl.expenses],
+      [t("payroll"), pl.payroll],
+      [t("stockLoss"), pl.stockLoss],
+    ];
+    if (pl.cashShortage !== 0) pnl.push([t("cashShortage"), pl.cashShortage]);
+    pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("pipelineValue"), pl.pipeline]);
+    m.sections.push({ title: t("netProfitReport"), kv: pnl });
+    m.sections.push({
+      title: t("equity"),
+      kv: [
+        [t("totalPosition"), eq.cash],
+        [t("inventoryValue"), eq.inventoryValue],
+        [t("receivables"), eq.receivables],
+        [t("assets"), eq.assets],
+        [t("payables"), eq.payables],
+        [t("unpaidSalaries"), eq.unpaidSalaries],
+        [t("liabilities"), eq.liabilities],
+        [t("capitalIn"), eq.capitalIn],
+        [t("drawing"), eq.drawings],
+        [t("equity"), eq.equity],
+      ],
+    });
+    m.sections.push({
+      title: t("forecast"),
+      kv: [
+        [t("cashNow"), fc.cashNow],
+        [t("toCollect"), fc.toCollect],
+        [t("materialToSpend"), fc.materialToSpend],
+        [t("netExpected"), fc.netExpected],
+        [t("projectedCash"), fc.projectedCash],
+      ],
+      table: {
+        headers: [t("orderNumber"), t("customer"), t("status"), t("toCollect"), t("materialCost"), t("materialToSpend"), t("netExpected")],
+        rows: fc.rows.map((r) => [
+          r.order.number,
+          custName(r.order.customerId),
+          t(r.order.status),
+          r.toCollect,
+          r.materialSpent,
+          r.unbudgeted ? "—" : r.materialToSpend,
+          r.netExpected,
+        ]),
+      },
+    });
+    m.sections.push({
+      title: t("jobProfitability"),
+      table: {
+        headers: [t("orderNumber"), t("customer"), t("total"), t("costFromStock"), t("costDirectPurchases"), t("costJobExpenses"), t("grossProfit"), t("margin")],
+        rows: jobs.map((j) => [
+          j.order.number,
+          custName(j.order.customerId),
+          j.order.total,
+          j.materialsCost,
+          j.directPurchasesCost,
+          j.expensesCost,
+          j.grossProfit,
+          j.spent === 0 ? t("noCostsYet") : `${(j.grossMargin * 100).toFixed(0)}%`,
+        ]),
+        footer: [
+          t("total"), "",
+          jobs.reduce((a, j) => a + j.order.total, 0),
+          jobs.reduce((a, j) => a + j.materialsCost, 0),
+          jobs.reduce((a, j) => a + j.directPurchasesCost, 0),
+          jobs.reduce((a, j) => a + j.expensesCost, 0),
+          jobs.reduce((a, j) => a + j.grossProfit, 0),
+          "",
+        ],
+      },
+    });
+    if (isPartner) {
+      m.sections.push({
+        title: t("salesBySalesperson"),
+        table: {
+          headers: [t("salesperson"), t("newCustomers"), t("wonDeals"), t("lostDeals"), t("conversion"), t("soldValue"), t("collectedValue"), t("openQuotesValue")],
+          rows: sales.map((r) => [userName(r.owner), r.newCustomers, r.won, r.lost, pct(r.conversion), r.soldValue, r.collected, r.openQuotesValue]),
+          footer: [
+            t("total"),
+            sales.reduce((a, r) => a + r.newCustomers, 0),
+            sales.reduce((a, r) => a + r.won, 0),
+            sales.reduce((a, r) => a + r.lost, 0),
+            "",
+            sales.reduce((a, r) => a + r.soldValue, 0),
+            sales.reduce((a, r) => a + r.collected, 0),
+            sales.reduce((a, r) => a + r.openQuotesValue, 0),
+          ],
+          plain: [1, 2, 3],
+        },
+        note: t("salesAttributionNote"),
+      });
+    }
+    type BalRow = { c: { name: string; customerNo?: number }; total: number; paid: number; rem: number };
+    const bal = (title: string, rows: BalRow[], numbered: boolean) => ({
+      title,
+      table: {
+        headers: [t("name"), t("total"), t("paid"), t("remaining")],
+        rows: rows.map((b) => [
+          numbered && b.c.customerNo ? `${b.c.name} (${b.c.customerNo})` : b.c.name,
+          b.total,
+          b.paid,
+          b.rem,
+        ]),
+        footer: [
+          t("total"),
+          rows.reduce((a, b) => a + b.total, 0),
+          rows.reduce((a, b) => a + b.paid, 0),
+          rows.reduce((a, b) => a + b.rem, 0),
+        ],
+      },
+    });
+    m.sections.push(bal(t("customerBalances"), custBalances, true));
+    m.sections.push(bal(t("supplierBalances"), supBalances, false));
+    return m;
+  };
+
+  const doPrint = () => {
+    if (!printReport(buildModel(), lang)) toast.error(t("popupBlocked"));
+  };
+  const doExcel = () => {
+    try {
+      exportReportXlsx(buildModel(), lang);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
     <div>
       <PageHeader title={t("reports")} />
@@ -105,6 +255,14 @@ function Reports() {
             </div>
           </>
         )}
+        <div className="ms-auto flex gap-2">
+          <Button variant="outline" size="sm" onClick={doPrint}>
+            <Printer className="h-4 w-4 me-1" /> {t("print")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={doExcel}>
+            <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
+          </Button>
+        </div>
       </div>
 
       {/* ---- Profit & loss: revenue starts at 'approved', cost is what was consumed ---- */}
@@ -296,6 +454,48 @@ function Reports() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* ---- Sales by salesperson (partner only) ---- */}
+      {isPartner && (
+        <>
+          <h2 className="mt-8 mb-1 font-semibold">{t("salesBySalesperson")}</h2>
+          <p className="mb-3 text-xs text-muted-foreground">{t("salesAttributionNote")}</p>
+          {sales.length === 0 ? (
+            <div className="card-surface p-4 text-sm text-muted-foreground">{t("empty")}</div>
+          ) : (
+            <div className="card-surface overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="p-3 text-start">{t("salesperson")}</th>
+                    <th className="p-3 text-start">{t("newCustomers")}</th>
+                    <th className="p-3 text-start">{t("wonDeals")}</th>
+                    <th className="p-3 text-start">{t("lostDeals")}</th>
+                    <th className="p-3 text-start">{t("conversion")}</th>
+                    <th className="p-3 text-start">{t("soldValue")}</th>
+                    <th className="p-3 text-start">{t("collectedValue")}</th>
+                    <th className="p-3 text-start">{t("openQuotesValue")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sales.map((r) => (
+                    <tr key={r.owner ?? "none"} className="border-t border-border">
+                      <td className={`p-3 font-medium ${r.owner ? "" : "text-muted-foreground"}`}>{userName(r.owner)}</td>
+                      <td className="p-3">{r.newCustomers}</td>
+                      <td className="p-3 text-success">{r.won}</td>
+                      <td className="p-3 text-destructive">{r.lost}</td>
+                      <td className="p-3">{pct(r.conversion)}</td>
+                      <td className="p-3 font-semibold">{fmtMoney(r.soldValue)}</td>
+                      <td className="p-3 text-success">{fmtMoney(r.collected)}</td>
+                      <td className="p-3 text-muted-foreground">{fmtMoney(r.openQuotesValue)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
 
       {/* ---- Who owes whom ---- */}

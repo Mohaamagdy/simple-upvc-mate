@@ -376,3 +376,71 @@ export function orderProfitability(s: AppState, p?: Period) {
     .map((o) => ({ order: o, ...orderCost(s, o.id) }))
     .sort((a, b) => a.grossMargin - b.grossMargin);
 }
+
+// ---------- sales by salesperson ----------
+
+export interface SalespersonRow {
+  /** Null = customers nobody owns. */
+  owner: string | null;
+  newCustomers: number;
+  won: number;
+  lost: number;
+  /** won / (won + lost) in the period, or null when nothing was decided. */
+  conversion: number | null;
+  /** Orders sold (approved onwards) dated in the period. */
+  soldValue: number;
+  /** Confirmed payments dated in the period, on this owner's customers. */
+  collected: number;
+  /** Quotations still open right now (not period-bound). */
+  openQuotesValue: number;
+}
+
+/**
+ * Per-salesperson results for a period. Everything is attributed to the
+ * person CURRENTLY assigned to the customer — there is no history of who
+ * owned a customer before a reassignment.
+ */
+export function salesBySalesperson(s: AppState, p: Period): SalespersonRow[] {
+  const ownerOf = new Map(s.customers.map((c) => [c.id, c.assignedTo ?? null]));
+  const orderOwner = new Map(s.orders.map((o) => [o.id, ownerOf.get(o.customerId) ?? null]));
+  const rows = new Map<string, SalespersonRow>();
+  const row = (owner: string | null) => {
+    const k = owner ?? "";
+    let r = rows.get(k);
+    if (!r) {
+      r = { owner, newCustomers: 0, won: 0, lost: 0, conversion: null, soldValue: 0, collected: 0, openQuotesValue: 0 };
+      rows.set(k, r);
+    }
+    return r;
+  };
+  // Every salesperson gets a row, even on a quiet month.
+  for (const u of s.users) if (u.role === "sales") row(u.id);
+
+  for (const c of s.customers) {
+    const r = row(c.assignedTo ?? null);
+    if (inPeriod(c.createdAt, p)) r.newCustomers++;
+    if (c.stageChangedAt && inPeriod(c.stageChangedAt, p)) {
+      if (c.stage === "won") r.won++;
+      if (c.stage === "lost") r.lost++;
+    }
+  }
+  for (const o of s.orders) {
+    const r = row(ownerOf.get(o.customerId) ?? null);
+    if (isSold(o) && inPeriod(o.date, p)) r.soldValue += o.total;
+    if (o.status === "quotation") r.openQuotesValue += o.total;
+  }
+  for (const pay of s.payments) {
+    if (!inPeriod(pay.date, p)) continue;
+    row(orderOwner.get(pay.orderId) ?? null).collected += pay.amount;
+  }
+  for (const r of rows.values()) {
+    const decided = r.won + r.lost;
+    r.conversion = decided > 0 ? r.won / decided : null;
+  }
+  // Drop the "nobody" row when it has nothing in it.
+  const empty = (r: SalespersonRow) =>
+    !r.newCustomers && !r.won && !r.lost && !r.soldValue && !r.collected && !r.openQuotesValue;
+  return [...rows.values()]
+    .filter((r) => r.owner !== null || !empty(r))
+    .sort((a, b) => b.soldValue - a.soldValue || b.collected - a.collected);
+}

@@ -228,6 +228,60 @@ export function totalPosition(
   return total;
 }
 
+export interface StatementLine extends LedgerEntry {
+  /** Balance right after this movement. */
+  running: number;
+}
+
+export interface AccountStatement {
+  opening: number;
+  lines: StatementLine[];
+  totalIn: number;
+  totalOut: number;
+  closing: number;
+}
+
+/**
+ * Bank-style statement for one account between two days (inclusive,
+ * yyyy-mm-dd). Opening = the account's starting balance plus everything that
+ * moved before `fromISO`; lines run oldest-first with a running balance.
+ */
+export function accountStatement(
+  s: AppState,
+  accountId: string,
+  fromISO: string,
+  toISO: string,
+  ledger = buildLedger(s),
+): AccountStatement {
+  const acc = s.accounts.find((a) => a.id === accountId);
+  let opening = acc?.openingBalance ?? 0;
+  const inRange: LedgerEntry[] = [];
+  for (const e of ledger) {
+    if (e.accountId !== accountId) continue;
+    const d = e.date.slice(0, 10);
+    if (d < fromISO) opening += e.direction === "in" ? e.amount : -e.amount;
+    else if (d <= toISO) inRange.push(e);
+  }
+  // Oldest first; same-day movements keep a stable order (money in before out).
+  inRange.sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : a.direction === b.direction ? 0 : a.direction === "in" ? -1 : 1,
+  );
+  let running = opening;
+  let totalIn = 0;
+  let totalOut = 0;
+  const lines = inRange.map((e) => {
+    if (e.direction === "in") {
+      running += e.amount;
+      totalIn += e.amount;
+    } else {
+      running -= e.amount;
+      totalOut += e.amount;
+    }
+    return { ...e, running };
+  });
+  return { opening, lines, totalIn, totalOut, closing: running };
+}
+
 /** Movements that were never tagged with an account — the honesty check. */
 export function unassigned(ledger: LedgerEntry[]): LedgerEntry[] {
   return ledger.filter((e) => e.accountId === null);

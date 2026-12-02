@@ -27,6 +27,7 @@ import {
 import type { Account, AccountKind } from "@/lib/types";
 import { AccountSelect } from "@/components/AccountSelect";
 import { CashCountDialog, CashCountHistory, LastCount } from "@/components/CashCount";
+import { AccountStatementDialog, KIND_LABEL } from "@/components/AccountStatement";
 import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,19 +53,6 @@ export const Route = createFileRoute("/treasury")({
   component: Treasury,
 });
 
-const KIND_LABEL: Record<LedgerKind, TKey> = {
-  payment: "kPayment",
-  supplier_payment: "kSupplierPayment",
-  expense: "kExpense",
-  salary: "kSalary",
-  transfer_in: "kTransferIn",
-  transfer_out: "kTransferOut",
-  transfer_fee: "kTransferFee",
-  capital_in: "kCapitalIn",
-  drawing: "kDrawing",
-  count_adjustment: "kCountAdjustment",
-};
-
 const ACCOUNT_KINDS: AccountKind[] = ["cash", "wallet", "bank", "other"];
 
 const emptyAccount = (): Omit<Account, "id"> => ({
@@ -81,6 +69,7 @@ function Treasury() {
   const t = useT();
   const s = useStore((x) => x);
   const [counting, setCounting] = useState<Account | null>(null);
+  const [statementOf, setStatementOf] = useState<Account | null>(null);
 
   const ledger = useMemo(() => buildLedger(s), [s]);
   const balances = useMemo(() => accountBalances(s, ledger), [s, ledger]);
@@ -277,9 +266,14 @@ function Treasury() {
                 {/* Is the money really there? (0025) */}
                 <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2 text-xs">
                   <LastCount accountId={a.id} />
-                  <Button size="sm" variant="outline" className="h-7" onClick={() => setCounting(a)}>
-                    {t("countNow")}
-                  </Button>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="ghost" className="h-7" onClick={() => setStatementOf(a)}>
+                      {t("accountStatement")}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-7" onClick={() => setCounting(a)}>
+                      {t("countNow")}
+                    </Button>
+                  </div>
                 </div>
               </div>
             );
@@ -469,6 +463,7 @@ function Treasury() {
       <TransferDialog open={transferOpen} setOpen={setTransferOpen} />
       <CapitalDialog open={capitalOpen} setOpen={setCapitalOpen} />
       <CashCountDialog account={counting} onClose={() => setCounting(null)} />
+      <AccountStatementDialog account={statementOf} onClose={() => setStatementOf(null)} />
     </div>
   );
 }
