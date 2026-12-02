@@ -53,6 +53,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
+  // Whose profile has been fetched. Until it matches the signed-in user we
+  // don't know their role, so we keep showing "loading" — otherwise the app
+  // briefly renders as if they were a partner (full sidebar, owner dashboard).
+  const [profileFor, setProfileFor] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -70,15 +74,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     if (!session?.user) {
       setProfile(null);
+      setProfileFor(null);
       return;
     }
+    const uid = session.user.id;
     supabase
       .from("profiles")
       .select("*")
-      .eq("id", session.user.id)
+      .eq("id", uid)
       .single()
       .then(({ data }) => {
-        if (!cancelled) setProfile((data as Profile | null) ?? null);
+        if (cancelled) return;
+        setProfile((data as Profile | null) ?? null);
+        setProfileFor(uid);
       });
     return () => {
       cancelled = true;
@@ -96,7 +104,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session, profile, loading, signOut }}>
+    <AuthContext.Provider
+      value={{
+        session,
+        profile,
+        loading: loading || (!!session?.user && profileFor !== session.user.id),
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
