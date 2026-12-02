@@ -17,7 +17,8 @@ export type LedgerKind =
   | "transfer_out"
   | "transfer_fee"
   | "capital_in" // partner put money in
-  | "drawing"; // partner took money out
+  | "drawing" // partner took money out
+  | "count_adjustment"; // a cash count found more or less than recorded
 
 export interface LedgerEntry {
   id: string;
@@ -159,6 +160,23 @@ export function buildLedger(s: AppState): LedgerEntry[] {
     });
   }
 
+  // A count makes the account agree with what was physically there: the
+  // difference becomes a movement of its own (shortage = out, surplus = in).
+  for (const c of s.cashCounts) {
+    const diff = c.counted - c.systemBalance;
+    if (Math.abs(diff) < 0.005) continue;
+    entries.push({
+      id: `cnt-${c.id}`,
+      date: c.date,
+      kind: "count_adjustment",
+      direction: diff > 0 ? "in" : "out",
+      amount: Math.abs(diff),
+      accountId: c.accountId,
+      label: "",
+      note: c.note,
+    });
+  }
+
   return entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
@@ -224,8 +242,9 @@ export function flow(
   let outSum = 0;
   for (const e of ledger) {
     if (e.date < fromISO) continue;
-    // Transfers move money between our own pots — they are not real in/out.
-    if (e.kind === "transfer_in" || e.kind === "transfer_out") continue;
+    // Transfers move money between our own pots, and count adjustments are
+    // corrections, not business — neither is real money in or out.
+    if (e.kind === "transfer_in" || e.kind === "transfer_out" || e.kind === "count_adjustment") continue;
     if (e.direction === "in") inSum += e.amount;
     else outSum += e.amount;
   }

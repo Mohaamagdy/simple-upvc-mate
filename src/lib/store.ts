@@ -18,6 +18,7 @@ const defaultState: AppState = {
   payments: [],
   paymentRequests: [],
   accounts: [],
+  cashCounts: [],
   transfers: [],
   capitalMovements: [],
   inventory: [],

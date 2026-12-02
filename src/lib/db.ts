@@ -1,11 +1,13 @@
 import { supabase } from "./supabase";
 import { replaceState, getState } from "./store";
 import { translateDbError } from "./i18n";
+import { accountBalances } from "./treasury";
 import type {
   Account,
   AccountTransfer,
   AppUser,
   CapitalMovement,
+  CashCount,
   Customer,
   CustomerActivity,
   CustomerStage,
@@ -49,6 +51,17 @@ const mapCustomer = (r: any): Customer => ({
   nextActionType: (r.next_action_type ?? null) as NextActionType | null,
   nextActionDate: r.next_action_date ?? null,
   stageChangedAt: r.stage_changed_at ?? null,
+});
+
+const mapCashCount = (r: any): CashCount => ({
+  id: r.id,
+  accountId: r.account_id,
+  date: r.date,
+  counted: Number(r.counted),
+  systemBalance: Number(r.system_balance),
+  note: r.note ?? "",
+  countedBy: r.counted_by ?? null,
+  createdAt: r.created_at,
 });
 
 const mapActivity = (r: any): CustomerActivity => ({
@@ -314,6 +327,7 @@ async function refreshForTechnician(): Promise<void> {
     payments: [],
     paymentRequests: [],
     accounts: [],
+    cashCounts: [],
     transfers: [],
     capitalMovements: [],
     inventory: [],
@@ -349,7 +363,7 @@ export async function refreshAll(): Promise<void> {
   const [
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
-    accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts,
+    accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -375,9 +389,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("stocktake_lines"),
     selectAll("profiles", "created_at"),
     selectAll("customer_activities", "at"),
+    selectAll("cash_counts", "date"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -511,6 +526,7 @@ export async function refreshAll(): Promise<void> {
     payments,
     paymentRequests,
     accounts: (accs.data ?? []).map(mapAccount),
+    cashCounts: (cnts.data ?? []).map(mapCashCount).reverse(), // newest first
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
     inventory: (inv.data ?? []).map(mapInventory),
@@ -565,6 +581,35 @@ export async function updateCustomer(id: string, c: Partial<Customer>) {
 
 export async function deleteCustomer(id: string) {
   const { error } = await supabase.from("customers").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- cash counts (0025) ----------
+
+/**
+ * Record what was physically in an account. The expected balance is taken
+ * from freshly reloaded data at the moment of saving, never from a screen
+ * that may have been open for an hour.
+ */
+export async function addCashCount(c: { accountId: string; counted: number; note: string; date: string }) {
+  await refreshAll();
+  const expected = accountBalances(getState()).get(c.accountId)?.balance ?? 0;
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("cash_counts").insert({
+    account_id: c.accountId,
+    date: c.date,
+    counted: c.counted,
+    system_balance: Math.round(expected * 100) / 100,
+    note: c.note,
+    counted_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteCashCount(id: string) {
+  const { error } = await supabase.from("cash_counts").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

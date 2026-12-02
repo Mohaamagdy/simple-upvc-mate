@@ -131,6 +131,14 @@ function Reports() {
           tone={pl.stockLoss > 0 ? "destructive" : "default"}
           hint={t("stocktake")}
         />
+        {pl.cashShortage !== 0 && (
+          <StatCard
+            label={t("cashShortage")}
+            value={fmtMoney(pl.cashShortage)}
+            tone={pl.cashShortage > 0 ? "destructive" : "success"}
+            hint={t("cashCounts")}
+          />
+        )}
         <StatCard
           label={t("netProfit")}
           value={fmtMoney(pl.netProfit)}

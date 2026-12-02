@@ -243,6 +243,21 @@ export interface SupplierPayment {
   accountId?: string | null;
 }
 
+/**
+ * Someone counted the money in an account (0025). The counted amount wins;
+ * `systemBalance` is what the app expected, so the difference stays visible.
+ */
+export interface CashCount {
+  id: string;
+  accountId: string;
+  date: string;
+  counted: number;
+  systemBalance: number;
+  note: string;
+  countedBy: string | null;
+  createdAt: string;
+}
+
 export interface Expense {
   id: string;
   date: string;
@@ -313,6 +328,8 @@ export interface AppState {
   /** Pending and rejected payments (sales-recorded). Never summed. */
   paymentRequests: Payment[];
   accounts: Account[];
+  /** Cash counts, newest first. */
+  cashCounts: CashCount[];
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];
   inventory: InventoryItem[];

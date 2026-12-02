@@ -90,6 +90,8 @@ export interface ProfitAndLoss {
   payroll: number;
   /** Stock that went missing, priced. Positive = a loss (Phase 3). */
   stockLoss: number;
+  /** Cash counts: money missing from accounts. Positive = a shortage (0025). */
+  cashShortage: number;
   netProfit: number;
   /** Money bought in this period — cash-flow context, NOT a cost of sales. */
   purchases: number;
@@ -141,6 +143,9 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
 
   const grossProfit = revenue - cogs;
   const loss = stockLoss(s, p);
+  const cashShortage = s.cashCounts
+    .filter((c) => inPeriod(c.date, p))
+    .reduce((a, c) => a + (c.systemBalance - c.counted), 0);
 
   return {
     revenue,
@@ -151,7 +156,8 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     expenses,
     payroll,
     stockLoss: loss,
-    netProfit: grossProfit - expenses - payroll - loss,
+    cashShortage,
+    netProfit: grossProfit - expenses - payroll - loss - cashShortage,
     purchases,
     collected,
   };
