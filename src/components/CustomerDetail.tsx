@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
-import { useT, type TKey } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { assignCustomer, deleteActivity, logActivity, updateCustomerCrm } from "@/lib/db";
 import { ALL_STAGES, localDay } from "@/lib/crm";
@@ -27,6 +27,29 @@ const ACTIVITY_TYPES: ActivityType[] = ["call", "whatsapp", "visit", "inspection
 const NEXT_TYPES: NextActionType[] = ["call", "whatsapp", "visit", "inspection"];
 const LOST_REASONS = ["price", "competitor", "postponed", "notSerious", "other"] as const;
 const NONE = "__none__";
+
+const QUICK_DAYS: { days: number; key: TKey }[] = [
+  { days: 1, key: "tomorrow" },
+  { days: 2, key: "inTwoDays" },
+  { days: 7, key: "inAWeek" },
+];
+
+/** Today + n days, as the local YYYY-MM-DD the date input uses. */
+function inDays(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return localDay(d);
+}
+
+/** "الخميس 3 ديسمبر 2026" / "Thursday 3 December 2026". */
+function spellDate(day: string, lang: "ar" | "en"): string {
+  return new Date(`${day}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
 
 export const stageKey = (s: CustomerStage) => `stage_${s}` as TKey;
 export const actKey = (a: ActivityType) => `act_${a}` as TKey;
@@ -54,6 +77,7 @@ export function StageBadge({ stage }: { stage: CustomerStage }) {
  */
 export function CustomerDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const t = useT();
+  const lang = useLang();
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
   const customer = useStore((s) => s.customers.find((c) => c.id === id) ?? null);
@@ -124,6 +148,11 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   };
 
   const submitActivity = () => {
+    // A follow-up in the past is always a typo (03/12 read as March 12, etc.).
+    if (nextType !== NONE && nextDate && nextDate < localDay()) {
+      toast.error(t("nextActionInPast"));
+      return;
+    }
     const next =
       nextType !== NONE && nextDate ? { type: nextType, date: nextDate } : null;
     void run(async () => {
@@ -265,9 +294,32 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
               <Input
                 type="date"
                 value={nextDate}
+                min={localDay()}
                 disabled={nextType === NONE}
                 onChange={(e) => setNextDate(e.target.value)}
               />
+              {nextType !== NONE && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {QUICK_DAYS.map((q) => (
+                    <Button
+                      key={q.days}
+                      type="button"
+                      size="sm"
+                      variant={nextDate === inDays(q.days) ? "default" : "outline"}
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setNextDate(inDays(q.days))}
+                    >
+                      {t(q.key)}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {/* Spelled out, so a day/month mix-up is visible before saving. */}
+              {nextType !== NONE && nextDate && (
+                <div className={`mt-1 text-xs font-medium ${nextDate < localDay() ? "text-destructive" : "text-primary"}`}>
+                  {spellDate(nextDate, lang)}
+                </div>
+              )}
             </div>
           </div>
           <div className="mt-3 flex justify-end">
