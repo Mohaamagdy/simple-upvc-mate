@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   Languages,
   LogOut,
+  KeyRound,
   Menu,
   Plus,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { BRAND } from "@/lib/brand";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ChangePasswordDialog } from "@/components/ChangePassword";
 
 type NavKey =
   | "dashboard"
@@ -115,6 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const lang = useLang();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const { profile, signOut } = useAuth();
 
   const isTechnician = profile?.role === "technician";
@@ -127,20 +130,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Overdue + due today + never contacted, among the customers this user sees.
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
-  const filteredGroups = limitedPaths
-    ? navGroups
-        .map((g) => ({
-          ...g,
-          items: g.items.filter((i) => limitedPaths.includes(i.to)),
-        }))
-        .filter((g) => g.items.length > 0)
-    : navGroups;
+  // Settings (users, company, categories, audit log) are the partners' only.
+  const hiddenPaths = profile?.role === "accountant" ? ["/settings"] : [];
+  const filteredGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (i) => (!limitedPaths || limitedPaths.includes(i.to)) && !hiddenPaths.includes(i.to),
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
 
   const allItems = filteredGroups.flatMap((g) => g.items);
   // "/" must match exactly — every path starts with "/".
   const allowed =
-    !limitedPaths ||
-    limitedPaths.some((p) => (p === "/" ? path === "/" : path.startsWith(p)));
+    (!limitedPaths ||
+      limitedPaths.some((p) => (p === "/" ? path === "/" : path.startsWith(p)))) &&
+    !hiddenPaths.some((p) => path.startsWith(p));
 
   const currentItem = allItems.find((n) =>
     n.exact ? path === n.to : path.startsWith(n.to),
@@ -247,20 +253,22 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Menu className="h-5 w-5" />
           </Button>
           <div className="text-sm font-semibold text-foreground truncate">
-            {t((currentItem?.key ?? (isTechnician ? "production" : isSales ? "orders" : "dashboard")) as any)}
+            {t((currentItem?.key ?? (isTechnician ? "production" : isSales ? "quotations" : "dashboard")) as any)}
           </div>
 
           <div className="flex items-center gap-1.5 ms-auto">
-            <Button
-              size="sm"
-              className="hidden sm:inline-flex bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5"
-              asChild
-            >
-              <Link to="/quotations" hash="new">
-                <Plus className="h-4 w-4" />
-                {lang === "ar" ? "عرض سعر جديد" : "New Quotation"}
-              </Link>
-            </Button>
+            {!isTechnician && (
+              <Button
+                size="sm"
+                className="hidden sm:inline-flex bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5"
+                asChild
+              >
+                <Link to="/quotations" hash="new">
+                  <Plus className="h-4 w-4" />
+                  {lang === "ar" ? "عرض سعر جديد" : "New Quotation"}
+                </Link>
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={toggleLang} className="gap-1.5">
               <Languages className="h-4 w-4" />
               {lang === "ar" ? "EN" : "AR"}
@@ -279,6 +287,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </div>
                 </div>
               </div>
+            )}
+            {isSupabaseConfigured && profile && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setPwOpen(true)}
+                aria-label={t("changePassword")}
+                title={t("changePassword")}
+              >
+                <KeyRound className="h-[18px] w-[18px]" />
+              </Button>
             )}
             {isSupabaseConfigured && (
               <Button
@@ -299,15 +318,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="card-surface p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("notYourScreen")}</p>
               <Link
-                to={isSales ? "/quotations" : "/production"}
+                to={isSales ? "/quotations" : isTechnician ? "/production" : "/"}
                 className="mt-3 inline-block text-sm text-primary"
               >
-                {t(isSales ? "quotations" : "production")} →
+                {t(isSales ? "quotations" : isTechnician ? "production" : "dashboard")} →
               </Link>
             </div>
           )}
         </main>
       </div>
+      <ChangePasswordDialog open={pwOpen} setOpen={setPwOpen} />
     </div>
   );
 }

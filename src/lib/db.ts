@@ -345,6 +345,7 @@ async function refreshForTechnician(): Promise<void> {
       email: r.email ?? "",
       role: r.role,
       createdAt: r.created_at,
+      active: r.active !== false,
     })),
     ...(compRow
       ? {
@@ -551,6 +552,7 @@ export async function refreshAll(): Promise<void> {
       email: r.email ?? "",
       role: r.role,
       createdAt: r.created_at,
+      active: r.active !== false,
     })),
     ...(company ? { company } : {}),
   });
@@ -1240,9 +1242,16 @@ export async function createUser(u: {
   password: string;
   role: UserRole;
 }) {
-  const { data, error } = await supabase.functions.invoke("admin-users", {
-    body: { action: "create", ...u },
-  });
+  await adminUsers({ action: "create", ...u });
+}
+
+/**
+ * Call the admin-users edge function (partner only). supabase-js hides the
+ * function's real message on non-2xx; it lives on error.context (the raw
+ * Response), so read it and show the actual reason.
+ */
+async function adminUsers(body: Record<string, unknown>) {
+  const { data, error } = await supabase.functions.invoke("admin-users", { body });
   if (error) {
     // supabase-js hides the function's real message on non-2xx; it lives on
     // error.context (the raw Response). Read it so the user sees the actual
@@ -1261,9 +1270,9 @@ export async function createUser(u: {
         }
       }
     }
-    throw new Error(detail || error.message);
+    throw new Error(translateDbError(detail || error.message));
   }
-  if ((data as any)?.error) throw new Error((data as any).error);
+  if ((data as any)?.error) throw new Error(translateDbError((data as any).error));
   await refreshAll();
 }
 
@@ -1282,12 +1291,31 @@ export async function updateUserName(id: string, name: string) {
 }
 
 export async function deleteUser(id: string) {
-  const { data, error } = await supabase.functions.invoke("admin-users", {
-    body: { action: "delete", id },
-  });
-  if (error) throw new Error((data as any)?.error ?? error.message);
-  if ((data as any)?.error) throw new Error((data as any).error);
-  await refreshAll();
+  await adminUsers({ action: "delete", id });
+}
+
+/** Partner sets a new password for another user (forgotten password). */
+export async function resetUserPassword(id: string, password: string) {
+  await adminUsers({ action: "set_password", id, password });
+}
+
+/** Partner deactivates / reactivates a login (0031). */
+export async function setUserActive(id: string, active: boolean) {
+  await adminUsers({ action: "set_active", id, active });
+}
+
+/**
+ * Anyone changes their own password. The current one is checked first by
+ * signing in with it, so a borrowed open session can't take the account over.
+ */
+export async function changeOwnPassword(current: string, next: string) {
+  const { data: u } = await supabase.auth.getUser();
+  const email = u.user?.email;
+  if (!email) throw new Error("Not signed in");
+  const { error: signErr } = await supabase.auth.signInWithPassword({ email, password: current });
+  if (signErr) throw new Error(translateDbError("WRONG_PASSWORD"));
+  const { error } = await supabase.auth.updateUser({ password: next });
+  if (error) throw new Error(error.message);
 }
 
 // ---------- PHASE 1: accounts, transfers, partner capital ----------

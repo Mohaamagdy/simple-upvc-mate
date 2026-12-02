@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Plus, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { KeyRound, Plus, Trash2, UserCheck, UserMinus, UserPlus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   updateCompany,
@@ -12,6 +12,8 @@ import {
   createUser,
   updateUserRole,
   deleteUser,
+  resetUserPassword,
+  setUserActive,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
@@ -124,6 +126,35 @@ function UsersCard() {
     }
   };
 
+  // Reset someone's password (they forgot it) — partner only, via the edge function.
+  const [pwFor, setPwFor] = useState<{ id: string; name: string } | null>(null);
+  const [newPw, setNewPw] = useState("");
+  const savePassword = async () => {
+    if (!pwFor) return;
+    if (newPw.length < 8) return void toast.error(t("passwordMin8"));
+    setBusy(true);
+    try {
+      await resetUserPassword(pwFor.id, newPw);
+      toast.success(t("passwordChanged"));
+      setPwFor(null);
+      setNewPw("");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleActive = async (id: string, active: boolean) => {
+    if (!active && !(await confirmDialog(t("confirmDeactivateUser")))) return;
+    try {
+      await setUserActive(id, active);
+      toast.success(t(active ? "userReactivatedMsg" : "userDeactivatedMsg"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const remove = async (id: string) => {
     if (!(await confirmDialog(t("areYouSure")))) return;
     try {
@@ -157,12 +188,13 @@ function UsersCard() {
               <th className="text-start p-3">{t("name")}</th>
               <th className="text-start p-3">{t("username")}</th>
               <th className="text-start p-3">{t("role")}</th>
+              <th className="text-start p-3">{t("status")}</th>
               <th className="text-start p-3"></th>
             </tr>
           </thead>
           <tbody>
             {users.map((u) => (
-              <tr key={u.id} className="border-t border-border">
+              <tr key={u.id} className={`border-t border-border ${u.active ? "" : "opacity-60"}`}>
                 <td className="p-3 font-medium">
                   {u.name}
                   {u.id === profile?.id && (
@@ -205,14 +237,46 @@ function UsersCard() {
                   )}
                 </td>
                 <td className="p-3">
-                  {isPartner && u.id !== profile?.id && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => void remove(u.id)}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-xs font-medium ${
+                      u.active ? "bg-success/15 text-success" : "bg-destructive/10 text-destructive"
+                    }`}
+                  >
+                    {t(u.active ? "userActive" : "userInactive")}
+                  </span>
+                </td>
+                <td className="p-3">
+                  {isPartner && (
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setNewPw("");
+                          setPwFor({ id: u.id, name: u.name });
+                        }}
+                      >
+                        <KeyRound className="h-4 w-4 me-1" /> {t("resetPassword")}
+                      </Button>
+                      {u.id !== profile?.id && (
+                        <>
+                          <Button variant="ghost" size="sm" onClick={() => void toggleActive(u.id, !u.active)}>
+                            {u.active ? (
+                              <>
+                                <UserMinus className="h-4 w-4 me-1" /> {t("deactivateUser")}
+                              </>
+                            ) : (
+                              <>
+                                <UserCheck className="h-4 w-4 me-1" /> {t("reactivateUser")}
+                              </>
+                            )}
+                          </Button>
+                          <Button variant="ghost" size="icon" onClick={() => void remove(u.id)} aria-label={t("delete")}>
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </td>
               </tr>
@@ -220,6 +284,25 @@ function UsersCard() {
           </tbody>
         </table>
       </div>
+
+      <Dialog open={!!pwFor} onOpenChange={(o) => !o && setPwFor(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {t("resetPassword")} — {pwFor?.name}
+            </DialogTitle>
+          </DialogHeader>
+          <div>
+            <Label>{t("newPassword")}</Label>
+            <Input dir="ltr" type="text" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+            <p className="mt-1 text-xs text-muted-foreground">{t("resetPasswordHint")}</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPwFor(null)}>{t("cancel")}</Button>
+            <Button onClick={() => void savePassword()} disabled={busy}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

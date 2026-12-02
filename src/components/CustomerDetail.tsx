@@ -93,7 +93,8 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   );
   const orders = useMemo(() => allOrders.filter((o) => o.customerId === id), [allOrders, id]);
   const assignable = useMemo(
-    () => users.filter((u) => u.role === "sales" || u.role === "partner"),
+    // Deactivated logins can't take new customers (0031).
+    () => users.filter((u) => u.active && (u.role === "sales" || u.role === "partner")),
     [users],
   );
 

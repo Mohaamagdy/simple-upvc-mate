@@ -34,4 +34,5 @@ export interface Profile {
   name: string;
   role: UserRole;
   created_at: string;
+  active?: boolean;
 }

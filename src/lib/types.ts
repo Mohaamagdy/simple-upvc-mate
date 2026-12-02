@@ -321,6 +321,8 @@ export interface AppUser {
   email: string;
   role: UserRole;
   createdAt: string;
+  /** False = deactivated: cannot sign in or read anything (0031). */
+  active: boolean;
 }
 
 export interface AppState {

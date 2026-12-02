@@ -32,6 +32,9 @@ export function emailToUsername(email: string): string {
   return email.endsWith(suffix) ? email.slice(0, -suffix.length) : email;
 }
 
+/** Set just before signing a deactivated user out, read by the login page. */
+let signedOutReason = "";
+
 interface AuthState {
   session: Session | null;
   profile: Profile | null;
@@ -86,6 +89,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .single()
       .then(({ data }) => {
         if (cancelled) return;
+        // Deactivated (0031): the database already refuses them everything;
+        // sign them out instead of showing an empty app.
+        if ((data as Profile | null)?.active === false) {
+          signedOutReason = "الحساب ده موقوف. كلم الشريك. / This account is deactivated.";
+          void supabase.auth.signOut();
+          return;
+        }
         setProfile((data as Profile | null) ?? null);
         setProfileFor(uid);
       });
@@ -122,7 +132,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => {
+    const r = signedOutReason;
+    signedOutReason = "";
+    return r;
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async (e: FormEvent) => {
@@ -134,7 +148,12 @@ function LoginPage() {
       password,
     });
     setSubmitting(false);
-    if (err) setError("بيانات الدخول غير صحيحة / Invalid credentials");
+    if (err)
+      setError(
+        /banned/i.test(err.message)
+          ? "الحساب ده موقوف. كلم الشريك. / This account is deactivated."
+          : "بيانات الدخول غير صحيحة / Invalid credentials",
+      );
   };
 
   return (

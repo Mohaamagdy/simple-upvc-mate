@@ -2,10 +2,12 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 /**
- * Creating a login requires the service-role key, which must NEVER reach the
- * browser. So it lives here, on the server, behind two checks:
- *   1. the caller must be signed in (verify_jwt is on), and
- *   2. the caller's profile role must be 'partner'.
+ * Managing logins (create, delete, reset a password, deactivate) requires the
+ * service-role key, which must NEVER reach the browser. So it lives here, on
+ * the server, behind two checks:
+ *   1. the caller's token must belong to a real signed-in user (checked below
+ *      with auth.getUser — the gateway's verify_jwt is off), and
+ *   2. the caller's profile must be an ACTIVE partner.
  * An accountant calling this gets a 403, even with a valid token.
  *
  * Deployed to the Supabase project as the `admin-users` function.
@@ -39,11 +41,11 @@ Deno.serve(async (req: Request) => {
 
     const { data: profile } = await admin
       .from("profiles")
-      .select("role")
+      .select("role, active")
       .eq("id", caller.user.id)
       .single();
 
-    if (profile?.role !== "partner") {
+    if (profile?.role !== "partner" || profile?.active === false) {
       return json({ error: "Partners only" }, 403);
     }
 
@@ -95,6 +97,42 @@ Deno.serve(async (req: Request) => {
       }
       const { error } = await admin.auth.admin.deleteUser(id);
       if (error) return json({ error: error.message }, 400);
+      return json({ ok: true });
+    }
+
+    // The partner sets a new password for someone who forgot theirs.
+    if (action === "set_password") {
+      const { id, password } = body;
+      if (!id) return json({ error: "id is required" }, 400);
+      if (String(password ?? "").length < 8) {
+        return json({ error: "Password must be at least 8 characters" }, 400);
+      }
+      const { error } = await admin.auth.admin.updateUserById(id, { password });
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true });
+    }
+
+    // Deactivate / reactivate (0031). The profile flag cuts all data access
+    // at once; the ban stops them signing in again. The trigger refuses
+    // deactivating the last partner.
+    if (action === "set_active") {
+      const { id, active } = body;
+      if (!id || typeof active !== "boolean") {
+        return json({ error: "id and active are required" }, 400);
+      }
+      if (id === caller.user.id) {
+        return json({ error: "CANNOT_DEACTIVATE_SELF" }, 400);
+      }
+      const { error: pErr } = await admin.from("profiles").update({ active }).eq("id", id);
+      if (pErr) return json({ error: pErr.message }, 400);
+      const { error } = await admin.auth.admin.updateUserById(id, {
+        ban_duration: active ? "none" : "876000h",
+      });
+      if (error) {
+        // Keep the two in step: undo the flag if the login could not follow.
+        await admin.from("profiles").update({ active: !active }).eq("id", id);
+        return json({ error: error.message }, 400);
+      }
       return json({ ok: true });
     }
 
