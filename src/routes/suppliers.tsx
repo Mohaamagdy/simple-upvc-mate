@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2 } from "lucide-react";
+import { Plus, Trash2, Edit2, Printer } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { printSupplierStatement } from "@/lib/print-docs";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -27,6 +28,8 @@ export const Route = createFileRoute("/suppliers")({
 
 function Suppliers() {
   const t = useT();
+  const lang = useLang();
+  const state = useStore((x) => x);
   const suppliers = useStore((s) => s.suppliers);
   const purchases = useStore((s) => s.purchases);
   const [q, setQ] = useState("");
@@ -99,6 +102,15 @@ function Suppliers() {
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title={t("supplierStatement")}
+                      aria-label={t("supplierStatement")}
+                      onClick={() => printSupplierStatement(state, c.id, (k) => t(k as TKey), lang)}
+                    >
+                      <Printer className="h-4 w-4" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"

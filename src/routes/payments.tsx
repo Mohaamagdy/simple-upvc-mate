@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Plus, Trash2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Plus, Printer, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayment,
@@ -8,7 +8,8 @@ import {
   deletePayment,
   deleteSupplierPayment,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { printReceipt } from "@/lib/print-docs";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -44,6 +45,7 @@ export const Route = createFileRoute("/payments")({
  */
 function Payments() {
   const t = useT();
+  const lang = useLang();
   const s = useStore((x) => x);
   const [collectOpen, setCollectOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
@@ -172,13 +174,26 @@ function Payments() {
                     +{fmtMoney(p.amount)}
                   </td>
                   <td className="p-3">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => void deletePayment(p.id)}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      {p.receiptNo && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title={`${t("printReceipt")} ${p.receiptNo}`}
+                          aria-label={t("printReceipt")}
+                          onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}
+                        >
+                          <Printer className="h-4 w-4" />
+                        </Button>
+                      )}
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => void deletePayment(p.id)}
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}

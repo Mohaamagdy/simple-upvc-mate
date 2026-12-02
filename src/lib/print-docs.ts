@@ -1,0 +1,210 @@
+/**
+ * Printable business documents: cash receipt, customer statement, supplier
+ * statement. Each builds a self-contained HTML page and opens the browser's
+ * print dialog (where it can be saved as PDF) — same approach as the payroll
+ * report, no dependencies.
+ */
+import type { AppState, Payment } from "./types";
+import { isSold } from "./finance";
+import { arabicAmountWords, englishAmountWords } from "./amount-words";
+
+type T = (k: string) => string;
+
+const esc = (v: unknown) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string,
+  );
+
+const money = (n: number, lang: "ar" | "en") =>
+  `${n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${lang === "ar" ? "ج.م" : "EGP"}`;
+
+const day = (d: string, lang: "ar" | "en") =>
+  new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
+    day: "numeric", month: "long", year: "numeric",
+  });
+
+function page(lang: "ar" | "en", title: string, body: string, s: AppState): string {
+  const rtl = lang === "ar";
+  const c = s.company;
+  return `<!doctype html>
+<html lang="${lang}" dir="${rtl ? "rtl" : "ltr"}">
+<head>
+<meta charset="utf-8" />
+<title>${esc(title)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Cairo, system-ui, sans-serif; color: #111827; margin: 0; font-size: 12px; }
+  .doc { padding: 10mm 12mm; }
+  header { display: flex; justify-content: space-between; align-items: flex-start;
+           border-bottom: 2px solid #D4A23A; padding-bottom: 8px; margin-bottom: 12px; }
+  .brand { font-size: 18px; font-weight: 700; }
+  .contact { color: #6B7280; font-size: 11px; line-height: 1.5; text-align: ${rtl ? "left" : "right"}; }
+  h1 { font-size: 16px; margin: 0 0 10px; display: flex; justify-content: space-between; }
+  h1 .no { color: #B45309; }
+  .row { display: flex; gap: 8px; margin: 6px 0; }
+  .row .k { color: #6B7280; min-width: 110px; }
+  .row .v { font-weight: 600; border-bottom: 1px dotted #9CA3AF; flex: 1; padding-bottom: 2px; }
+  .amount { font-size: 20px; font-weight: 700; border: 2px solid #111827; padding: 6px 12px; display: inline-block; margin: 6px 0; }
+  .words { background: #F7F8FA; padding: 6px 10px; border-radius: 4px; }
+  .sign { display: flex; justify-content: space-between; margin-top: 26px; }
+  .sign div { width: 40%; border-top: 1px solid #111827; text-align: center; padding-top: 4px; color: #374151; }
+  .copy { font-size: 10px; color: #6B7280; text-align: center; margin-top: 6px; }
+  .cut { border-top: 1px dashed #9CA3AF; margin: 6mm 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { border: 1px solid #E5E7EB; padding: 5px 7px; text-align: ${rtl ? "right" : "left"}; }
+  th { background: #F7F8FA; font-weight: 600; }
+  td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tfoot td { font-weight: 700; background: #FEF7E6; }
+  .summary { display: flex; gap: 10px; margin: 8px 0; }
+  .summary div { flex: 1; border: 1px solid #E5E7EB; border-radius: 6px; padding: 6px 10px; }
+  .summary b { display: block; font-size: 15px; }
+  .muted { color: #6B7280; }
+  @page { size: A4; margin: 0; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+</style>
+</head>
+<body>
+${body.replaceAll("%%HEADER%%", `<header>
+  <div class="brand">${esc(c.name)}</div>
+  <div class="contact">${esc(c.address)}${c.phone ? `<br />${esc(c.phone)}` : ""}</div>
+</header>`)}
+<script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 500); });<\/script>
+</body>
+</html>`;
+}
+
+function open(html: string): boolean {
+  const w = window.open("", "_blank");
+  if (!w) return false;
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Cash receipt — two copies on one A4: original for the customer, copy for us.
+// ---------------------------------------------------------------------------
+export function printReceipt(s: AppState, p: Payment, t: T, lang: "ar" | "en"): boolean {
+  const html = receiptHtml(s, p, t, lang);
+  return html ? open(html) : false;
+}
+
+export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): string | null {
+  if (p.status !== "confirmed" || !p.receiptNo) return null;
+  const order = s.orders.find((o) => o.id === p.orderId);
+  const customer = s.customers.find((c) => c.id === order?.customerId);
+  const account = s.accounts.find((a) => a.id === p.accountId);
+  const receivedBy = s.users.find((u) => u.id === (p.reviewedBy ?? p.createdBy))?.name ?? "";
+  // Remaining AS OF this payment, so a reprint months later shows the same
+  // figure the customer was given that day.
+  const paidUpTo = s.payments
+    .filter((x) => x.orderId === p.orderId && x.receiptNo != null && x.receiptNo <= p.receiptNo!)
+    .reduce((a, x) => a + x.amount, 0);
+  const remaining = order ? Math.max(0, order.total - paidUpTo) : 0;
+  const words = lang === "ar" ? arabicAmountWords(p.amount) : englishAmountWords(p.amount);
+
+  const one = (copy: string) => `<div class="doc">
+  %%HEADER%%
+  <h1><span>${esc(t("cashReceipt"))}</span><span class="no">${esc(t("receiptNo"))} ${p.receiptNo}</span></h1>
+  <div class="row"><span class="k">${esc(t("date"))}</span><span class="v">${esc(day(p.date, lang))}</span></div>
+  <div class="row"><span class="k">${esc(t("receivedFrom"))}</span><span class="v">${esc(customer?.name ?? "—")}${customer?.mobile ? ` — ${esc(customer.mobile)}` : ""}</span></div>
+  <div class="amount">${esc(money(p.amount, lang))}</div>
+  <div class="words">${esc(words)}</div>
+  <div class="row"><span class="k">${esc(t("forOrder"))}</span><span class="v">${esc(order?.number ?? "—")}${order ? ` — ${esc(t("orderTotal"))}: ${esc(money(order.total, lang))} · ${esc(t("remaining"))}: ${esc(money(remaining, lang))}` : ""}</span></div>
+  <div class="row"><span class="k">${esc(t("paymentMethod"))}</span><span class="v">${esc(account ? `${account.name}` : "—")}</span></div>
+  ${p.note ? `<div class="row"><span class="k">${esc(t("notes"))}</span><span class="v">${esc(p.note)}</span></div>` : ""}
+  <div class="sign"><div>${esc(t("receiver"))}${receivedBy ? `: ${esc(receivedBy)}` : ""}</div><div>${esc(t("customerSignature"))}</div></div>
+  <div class="copy">${esc(copy)}</div>
+</div>`;
+
+  return page(lang, `${t("cashReceipt")} ${p.receiptNo}`,
+    `${one(t("originalCopy"))}<div class="cut"></div>${one(t("officeCopy"))}`, s);
+}
+
+// ---------------------------------------------------------------------------
+// Statements: dated lines with a running balance.
+// ---------------------------------------------------------------------------
+interface Line { date: string; text: string; debit: number; credit: number }
+
+function statement(
+  s: AppState, t: T, lang: "ar" | "en",
+  title: string, party: string, partyContact: string,
+  debitLabel: string, creditLabel: string, lines: Line[],
+): string {
+  lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  let bal = 0;
+  const rows = lines.map((l) => {
+    bal += l.debit - l.credit;
+    return `<tr>
+      <td class="n">${esc(day(l.date, lang))}</td>
+      <td>${esc(l.text)}</td>
+      <td class="n">${l.debit ? esc(money(l.debit, lang)) : ""}</td>
+      <td class="n">${l.credit ? esc(money(l.credit, lang)) : ""}</td>
+      <td class="n">${esc(money(bal, lang))}</td>
+    </tr>`;
+  }).join("");
+  const debit = lines.reduce((a, l) => a + l.debit, 0);
+  const credit = lines.reduce((a, l) => a + l.credit, 0);
+  const today = new Date().toISOString().slice(0, 10);
+
+  return page(lang, `${title} — ${party}`, `<div class="doc">
+  %%HEADER%%
+  <h1><span>${esc(title)}</span><span class="muted">${esc(day(today, lang))}</span></h1>
+  <div class="row"><span class="k">${esc(t("name"))}</span><span class="v">${esc(party)}${partyContact ? ` — ${esc(partyContact)}` : ""}</span></div>
+  <div class="summary">
+    <div>${esc(debitLabel)}<b>${esc(money(debit, lang))}</b></div>
+    <div>${esc(creditLabel)}<b>${esc(money(credit, lang))}</b></div>
+    <div>${esc(t("balanceDue"))}<b>${esc(money(debit - credit, lang))}</b></div>
+  </div>
+  ${lines.length === 0 ? `<p class="muted">${esc(t("noMovements"))}</p>` : `<table>
+    <thead><tr><th>${esc(t("date"))}</th><th>${esc(t("description"))}</th><th>${esc(debitLabel)}</th><th>${esc(creditLabel)}</th><th>${esc(t("balance"))}</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><td colspan="2">${esc(t("total"))}</td><td class="n">${esc(money(debit, lang))}</td><td class="n">${esc(money(credit, lang))}</td><td class="n">${esc(money(debit - credit, lang))}</td></tr></tfoot>
+  </table>`}
+</div>`, s);
+}
+
+/** What the customer was invoiced (sold jobs) against what they paid (confirmed). */
+export function printCustomerStatement(s: AppState, customerId: string, t: T, lang: "ar" | "en"): boolean {
+  const html = customerStatementHtml(s, customerId, t, lang);
+  return html ? open(html) : false;
+}
+
+export function customerStatementHtml(s: AppState, customerId: string, t: T, lang: "ar" | "en"): string | null {
+  const c = s.customers.find((x) => x.id === customerId);
+  if (!c) return null;
+  const orders = s.orders.filter((o) => o.customerId === customerId && isSold(o));
+  const orderIds = new Set(orders.map((o) => o.id));
+  const lines: Line[] = [
+    ...orders.map((o) => ({ date: o.date, text: `${t("orderNumber")} ${o.number}`, debit: o.total, credit: 0 })),
+    ...s.payments
+      .filter((p) => orderIds.has(p.orderId))
+      .map((p) => ({
+        date: p.date,
+        text: `${t("receiptNo")} ${p.receiptNo ?? "—"} · ${s.orders.find((o) => o.id === p.orderId)?.number ?? ""}${p.note ? ` · ${p.note}` : ""}`,
+        debit: 0,
+        credit: p.amount,
+      })),
+  ];
+  return statement(s, t, lang, t("customerStatement"), c.name, c.mobile, t("invoiced"), t("paid"), lines);
+}
+
+/** What we bought from the supplier against what we paid them. */
+export function printSupplierStatement(s: AppState, supplierId: string, t: T, lang: "ar" | "en"): boolean {
+  const sup = s.suppliers.find((x) => x.id === supplierId);
+  if (!sup) return false;
+  const purchases = s.purchases.filter((p) => p.supplierId === supplierId);
+  const ids = new Set(purchases.map((p) => p.id));
+  const lines: Line[] = [
+    ...purchases.map((p) => ({ date: p.date, text: `${t("purchase")}${p.notes ? ` · ${p.notes}` : ""}`, debit: p.total, credit: 0 })),
+    ...s.supplierPayments
+      .filter((sp) => ids.has(sp.purchaseId))
+      .map((sp) => ({ date: sp.date, text: `${t("payment")}${sp.note ? ` · ${sp.note}` : ""}`, debit: 0, credit: sp.amount })),
+  ];
+  return open(statement(s, t, lang, t("supplierStatement"), sup.name, sup.phone ?? "", t("purchasesLabel"), t("paid"), lines));
+}

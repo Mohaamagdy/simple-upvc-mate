@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type RefObject } from "react";
-import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
+import { Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
@@ -17,7 +17,8 @@ import {
   setOrderStatus,
   updateOrder,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { printReceipt } from "@/lib/print-docs";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
@@ -517,6 +518,7 @@ function DocumentUploader({
 
 function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
   const t = useT();
+  const lang = useLang();
   const s = useStore((state) => state);
   const order = s.orders.find((item) => item.id === id) ?? null;
   const customer = s.customers.find((item) => item.id === order?.customerId);
@@ -869,9 +871,20 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                       {p.note ? ` · ${p.note}` : ""}
                     </div>
                   </div>
-                  {!isSales && (
-                    <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {p.receiptNo && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}
+                      >
+                        <Printer className="h-3.5 w-3.5 me-1" /> {t("receiptNo")} {p.receiptNo}
+                      </Button>
+                    )}
+                    {!isSales && (
+                      <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

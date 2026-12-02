@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Printer, Trash2 } from "lucide-react";
+import { printCustomerStatement } from "@/lib/print-docs";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useLang, useT, type TKey } from "@/lib/i18n";
@@ -81,6 +82,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
   const customer = useStore((s) => s.customers.find((c) => c.id === id) ?? null);
+  const state = useStore((s) => s);
   const allActivities = useStore((s) => s.activities);
   const allOrders = useStore((s) => s.orders);
   const users = useStore((s) => s.users);
@@ -176,9 +178,19 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
           <DialogTitle className="flex flex-wrap items-center gap-2">
             {customer.name} <StageBadge stage={stage} />
           </DialogTitle>
-          <p className="text-xs text-muted-foreground">
-            {[customer.mobile, customer.address].filter(Boolean).join(" • ")}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {[customer.mobile, customer.address].filter(Boolean).join(" • ")}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => printCustomerStatement(state, customer.id, (k) => t(k as TKey), lang)}
+            >
+              <Printer className="h-3.5 w-3.5 me-1" /> {t("printStatement")}
+            </Button>
+          </div>
         </DialogHeader>
 
         {/* ---- stage, owner, next action ---- */}

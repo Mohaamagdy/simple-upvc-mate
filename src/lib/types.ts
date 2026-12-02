@@ -141,6 +141,8 @@ export interface Payment {
   reviewedBy?: string | null;
   reviewedAt?: string | null;
   rejectionReason?: string;
+  /** Sequential receipt number, assigned by the DB once confirmed (0026). */
+  receiptNo?: number | null;
 }
 
 export type PaymentStatus = "pending" | "confirmed" | "rejected";

@@ -94,6 +94,7 @@ const mapPayment = (r: any): Payment => ({
   reviewedBy: r.reviewed_by ?? null,
   reviewedAt: r.reviewed_at ?? null,
   rejectionReason: r.rejection_reason ?? "",
+  receiptNo: r.receipt_no == null ? null : Number(r.receipt_no),
 });
 
 const mapAccount = (r: any): Account => ({
