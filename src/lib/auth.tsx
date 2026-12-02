@@ -9,6 +9,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured, type Profile } from "./supabase";
 import { refreshAll } from "./db";
+import { BRAND } from "./brand";
 import loginBg from "@/assets/login-bg.jpg";
 import logoFull from "@/assets/logo-full-dark.png";
 
@@ -150,7 +151,7 @@ function LoginPage() {
           <div className="rounded-xl bg-[#161616] px-6 py-4 shadow-lg ring-1 ring-white/10">
             <img
               src={logoFull}
-              alt="ART Windows & Doors"
+              alt={BRAND.en.name}
               className="h-10 object-contain"
             />
           </div>
@@ -161,7 +162,7 @@ function LoginPage() {
           className="rounded-2xl bg-white p-8 shadow-2xl ring-1 ring-black/5"
         >
           <h1 className="text-xl font-bold text-foreground text-center">
-            Welcome to ART Windows and Doors
+            {BRAND.ar.name}
           </h1>
           <p className="mt-2 text-sm text-muted-foreground text-center">
             Professional ERP for Windows &amp; Doors Manufacturing
@@ -208,7 +209,7 @@ function LoginPage() {
           </button>
 
           <p className="mt-6 text-center text-[11px] uppercase tracking-wider text-muted-foreground">
-            ART Windows &amp; Doors · Premium Manufacturing
+            {BRAND.en.name}
           </p>
         </form>
       </div>

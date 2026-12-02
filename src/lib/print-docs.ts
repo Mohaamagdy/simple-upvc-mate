@@ -7,6 +7,7 @@
 import type { AppState, Payment } from "./types";
 import { isSold } from "./finance";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
+import { PRINT_MARK, brandName } from "./brand";
 
 type T = (k: string) => string;
 
@@ -40,7 +41,9 @@ function page(lang: "ar" | "en", title: string, body: string, s: AppState): stri
   .doc { padding: 10mm 12mm; }
   header { display: flex; justify-content: space-between; align-items: flex-start;
            border-bottom: 2px solid #D4A23A; padding-bottom: 8px; margin-bottom: 12px; }
-  .brand { font-size: 18px; font-weight: 700; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand img { height: 44px; width: auto; }
+  .brand .nm { font-size: 17px; font-weight: 700; line-height: 1.25; }
   .contact { color: #6B7280; font-size: 11px; line-height: 1.5; text-align: ${rtl ? "left" : "right"}; }
   h1 { font-size: 16px; margin: 0 0 10px; display: flex; justify-content: space-between; }
   h1 .no { color: #B45309; }
@@ -69,7 +72,7 @@ function page(lang: "ar" | "en", title: string, body: string, s: AppState): stri
 </head>
 <body>
 ${body.replaceAll("%%HEADER%%", `<header>
-  <div class="brand">${esc(c.name)}</div>
+  <div class="brand"><img src="${PRINT_MARK}" alt="" /><span class="nm">${esc(brandName(lang))}</span></div>
   <div class="contact">${esc(c.address)}${c.phone ? `<br />${esc(c.phone)}` : ""}</div>
 </header>`)}
 <script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 500); });<\/script>

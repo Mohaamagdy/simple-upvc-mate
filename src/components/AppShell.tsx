@@ -25,6 +25,7 @@ import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { crmAttentionCount } from "@/lib/crm";
+import { BRAND } from "@/lib/brand";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -143,8 +144,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const toggleLang = () => setLanguage(lang === "ar" ? "en" : "ar");
 
-  const brandTitle = lang === "ar" ? "ART للنوافذ والأبواب" : "ART Windows and Doors";
-  const brandSubtitle = lang === "ar" ? "نوافذ وأبواب" : "Windows & Doors";
+  const brandTitle = BRAND[lang].short;
+  const brandSubtitle = BRAND[lang].tagline;
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">

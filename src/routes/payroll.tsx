@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { brandName } from "@/lib/brand";
 import { useMemo, useRef, useState } from "react";
 import { Banknote, ChevronDown, ChevronRight, FileDown, Plus, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
@@ -140,7 +141,7 @@ function Payroll() {
   const exportSavedPdf = () => {
     if (rows.length === 0) return;
     const ok = openAttendanceReport({
-      company: company?.name || "ART Windows & Doors",
+      company: brandName(lang),
       month,
       rtl: lang === "ar",
       grandTotal: fmtMoney(totalNet),
@@ -705,7 +706,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
   const exportPdf = () => {
     if (!drafts || drafts.length === 0) return;
     const ok = openAttendanceReport({
-      company: company?.name || "ART Windows & Doors",
+      company: brandName(lang),
       month,
       rtl: lang === "ar",
       grandTotal: fmtMoney(grandTotal),
