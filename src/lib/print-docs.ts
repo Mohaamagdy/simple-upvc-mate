@@ -108,7 +108,7 @@ export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): s
   const paidUpTo = s.payments
     .filter((x) => x.orderId === p.orderId && x.receiptNo != null && x.receiptNo <= p.receiptNo!)
     .reduce((a, x) => a + x.amount, 0);
-  const remaining = order ? Math.max(0, order.total - paidUpTo) : 0;
+  const remaining = order ? Math.max(0, order.total - paidUpTo - (order.openingPaid ?? 0)) : 0;
   const words = lang === "ar" ? arabicAmountWords(p.amount) : englishAmountWords(p.amount);
 
   const one = (copy: string) => `<div class="doc">
@@ -185,6 +185,10 @@ export function customerStatementHtml(s: AppState, customerId: string, t: T, lan
   const orderIds = new Set(orders.map((o) => o.id));
   const lines: Line[] = [
     ...orders.map((o) => ({ date: o.date, text: `${t("orderNumber")} ${o.number}`, debit: o.total, credit: 0 })),
+    // Paid before go-live (0032): no receipt from this system, but it was paid.
+    ...orders
+      .filter((o) => (o.openingPaid ?? 0) > 0)
+      .map((o) => ({ date: o.date, text: `${t("openingPaid")} · ${o.number}`, debit: 0, credit: o.openingPaid ?? 0 })),
     ...s.payments
       .filter((p) => orderIds.has(p.orderId))
       .map((p) => ({
@@ -205,7 +209,12 @@ export function printSupplierStatement(s: AppState, supplierId: string, t: T, la
   const purchases = s.purchases.filter((p) => p.supplierId === supplierId);
   const ids = new Set(purchases.map((p) => p.id));
   const lines: Line[] = [
-    ...purchases.map((p) => ({ date: p.date, text: `${t("purchase")}${p.notes ? ` · ${p.notes}` : ""}`, debit: p.total, credit: 0 })),
+    ...purchases.map((p) => ({
+      date: p.date,
+      text: p.isOpening ? t("openingBalanceTag") : `${t("purchase")}${p.notes ? ` · ${p.notes}` : ""}`,
+      debit: p.total,
+      credit: 0,
+    })),
     ...s.supplierPayments
       .filter((sp) => ids.has(sp.purchaseId))
       .map((sp) => ({ date: sp.date, text: `${t("payment")}${sp.note ? ` · ${sp.note}` : ""}`, debit: 0, credit: sp.amount })),

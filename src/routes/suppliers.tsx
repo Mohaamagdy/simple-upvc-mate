@@ -2,11 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Edit2, Printer } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { addSupplier, updateSupplier, deleteSupplier } from "@/lib/db";
+import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printSupplierStatement } from "@/lib/print-docs";
 import { confirmDialog } from "@/lib/confirm";
-import { fmtMoney } from "@/lib/format";
+import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -174,6 +174,10 @@ function SupplierDialog({
   editing: Supplier | null;
 }) {
   const t = useT();
+  const purchases = useStore((s) => s.purchases);
+  const openingRow = editing ? purchases.find((p) => p.supplierId === editing.id && p.isOpening) : undefined;
+  const [opening, setOpening] = useState(0);
+  const [openingDate, setOpeningDate] = useState(todayISO());
   const [form, setForm] = useState<Omit<Supplier, "id" | "createdAt">>({
     name: "",
     phone: "",
@@ -190,15 +194,26 @@ function SupplierDialog({
         notes: editing.notes,
       });
     else setForm({ name: "", phone: "", address: "", notes: "" });
+    setOpening(openingRow?.total ?? 0);
+    setOpeningDate(openingRow?.date ?? todayISO());
   }, [editing, open]);
 
   const submit = async () => {
     if (!form.name.trim()) return;
+    if (!Number.isFinite(opening) || opening < 0) {
+      toast.error(t("totalsNonNegative"));
+      return;
+    }
     try {
+      let id: string;
       if (editing) {
         await updateSupplier(editing.id, form);
+        id = editing.id;
       } else {
-        await addSupplier(form);
+        id = await addSupplier(form);
+      }
+      if (opening !== (openingRow?.total ?? 0) || (openingRow && openingDate !== openingRow.date)) {
+        await setSupplierOpening(id, opening, openingDate);
       }
       setOpen(false);
       toast.success(t("save"));
@@ -229,6 +244,24 @@ function SupplierDialog({
           <div>
             <Label>{t("notes")}</Label>
             <Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </div>
+          <div className="rounded-lg border border-dashed p-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <Label>{t("supplierOpening")}</Label>
+                <Input type="number" min="0" step="0.01" value={opening} onChange={(e) => setOpening(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label>{t("asOfDate")}</Label>
+                <Input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">{t("supplierOpeningHint")}</p>
+            {openingRow && openingRow.paid > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("paid")}: {fmtMoney(openingRow.paid)}
+              </p>
+            )}
           </div>
         </div>
         <DialogFooter>

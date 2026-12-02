@@ -91,6 +91,8 @@ export interface Order {
   statusHistory: { status: OrderStatus; at: string }[];
   /** Why the customer turned the quotation down (only when status = rejected). */
   rejectionReason?: string;
+  /** Paid before the system went live (0032). Included in `paid`; never in the treasury. */
+  openingPaid?: number;
   attachments?: OrderAttachment[];
   /** Stamped by the shop floor and the accountant — never typed by hand. */
   productionStartedAt?: string | null;
@@ -230,6 +232,8 @@ export interface PurchaseAttachment {
 }
 
 export interface Purchase {
+  /** What we owed this supplier on go-live day (0032): a payable, never stock or cost. */
+  isOpening?: boolean;
   id: string;
   supplierId: string;
   date: string;

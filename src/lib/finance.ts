@@ -134,7 +134,7 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     .reduce((a, r) => a + r.salary + r.bonus - r.deduction, 0);
 
   const purchases = s.purchases
-    .filter((x) => inPeriod(x.date, p))
+    .filter((x) => !x.isOpening && inPeriod(x.date, p))
     .reduce((a, x) => a + x.total, 0);
 
   const collected = s.payments

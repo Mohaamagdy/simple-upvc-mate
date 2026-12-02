@@ -132,7 +132,14 @@ function Purchases() {
               {sorted.map((p) => (
                 <tr key={p.id} className="border-t border-border">
                   <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
-                  <td className="p-3">{supplierName(p.supplierId)}</td>
+                  <td className="p-3">
+                    {supplierName(p.supplierId)}
+                    {p.isOpening && (
+                      <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                        {t("openingBalanceTag")}
+                      </span>
+                    )}
+                  </td>
                   <td className="p-3 font-medium">{fmtMoney(p.total)}</td>
                   <td className="p-3 text-success">{fmtMoney(p.paid)}</td>
                   <td className="p-3 text-destructive">

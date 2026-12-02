@@ -138,6 +138,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const quotes = mode === "quotations";
   const statuses = quotes ? QUOTE_STATUSES : JOB_STATUSES;
   const [open, setOpen] = useState(false);
+  const [legacyOpen, setLegacyOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
   const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
 
@@ -184,6 +185,10 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
           quotes ? (
             <Button onClick={() => setOpen(true)} disabled={customers.length === 0}>
               <Plus className="h-4 w-4 me-1" /> {t("addQuotation")}
+            </Button>
+          ) : !isSales ? (
+            <Button variant="outline" onClick={() => setLegacyOpen(true)} disabled={customers.length === 0}>
+              <Plus className="h-4 w-4 me-1" /> {t("existingJob")}
             </Button>
           ) : undefined
         }
@@ -310,13 +315,32 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       )}
 
       {quotes && <NewDocumentSetDialog open={open} setOpen={setOpen} />}
+      {!quotes && !isSales && <NewDocumentSetDialog open={legacyOpen} setOpen={setLegacyOpen} legacy />}
       <DocumentSetDetail id={viewId} onClose={() => setViewId(null)} />
     </div>
   );
 }
 
-function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
+/** The stages a pre-system job can already be in (0032). */
+const LEGACY_STAGES: OrderStatus[] = ["approved", "in_production", "ready_for_installation", "installing", "completed"];
+
+/**
+ * New quotation — or, with `legacy`, a job that was already contracted before
+ * the system went live: entered straight at its current stage, with what the
+ * customer paid before go-live (which must not hit the treasury again).
+ */
+function NewDocumentSetDialog({
+  open,
+  setOpen,
+  legacy = false,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  legacy?: boolean;
+}) {
   const t = useT();
+  const [stage, setStage] = useState<OrderStatus>("approved");
+  const [openingPaid, setOpeningPaid] = useState(0);
   const customers = useStore((s) => s.customers);
   const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
@@ -331,6 +355,8 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
   const inputRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
+    setStage("approved");
+    setOpeningPaid(0);
     setCustomerId(customers[0]?.id ?? "");
     setDate(todayISO());
     setExpectedDate("");
@@ -377,12 +403,13 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
       toast.error(t("chooseCustomerFirst"));
       return;
     }
-    if ([itemCount, totalArea, totalAmount].some((value) => !Number.isFinite(value) || value < 0)) {
+    if ([itemCount, totalArea, totalAmount, openingPaid].some((value) => !Number.isFinite(value) || value < 0)) {
       toast.error(t("totalsNonNegative"));
       return;
     }
     try {
       const orderId = await addOrder({
+        ...(legacy ? { openingPaid } : {}),
         customerId,
         date,
         expectedDate: expectedDate || null,
@@ -390,7 +417,7 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
         totalArea,
         total: totalAmount,
         materialBudget,
-        status: "quotation",
+        status: legacy ? stage : "quotation",
         notes,
       });
       for (const draft of attachments) {
@@ -408,9 +435,32 @@ function NewDocumentSetDialog({ open, setOpen }: { open: boolean; setOpen: (open
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t("addQuotation")}</DialogTitle>
+          <DialogTitle>{t(legacy ? "existingJob" : "addQuotation")}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
+          {legacy && (
+            <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+              <p className="mb-3 text-xs text-muted-foreground">{t("existingJobHint")}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>{t("currentStage")}</Label>
+                  <Select value={stage} onValueChange={(v) => setStage(v as OrderStatus)}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {LEGACY_STAGES.map((st) => (
+                        <SelectItem key={st} value={st}>{t(st)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>{t("openingPaid")}</Label>
+                  <Input type="number" min="0" step="0.01" value={openingPaid} onChange={(event) => setOpeningPaid(Number(event.target.value))} />
+                </div>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">{t("openingPaidHint")}</p>
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -611,7 +661,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   // A quotation (open or rejected) has no costs, materials or production yet.
   const quote = isQuote(order);
   const showPayments =
-    !quote || orderPayments.length > 0 || orderRequests.length > 0 || (order.status === "quotation" && showDeposit);
+    !quote || (order.openingPaid ?? 0) > 0 || orderPayments.length > 0 || orderRequests.length > 0 || (order.status === "quotation" && showDeposit);
 
   const confirmReject = async () => {
     if (!rejectReason) {
@@ -641,7 +691,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const attachments = order.attachments ?? [];
   const kindLabel = (k: OrderAttachment["kind"]) =>
     k === "quotation" ? t("quotation") : t("drawingKind");
-  const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0);
+  const openingPaid = order.openingPaid ?? 0;
+  const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0) + openingPaid;
   const remaining = order.total - paidTotal;
 
   const addPayment = async () => {
@@ -945,6 +996,13 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("total")}</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
           </div>
 
+          {openingPaid > 0 && (
+            <div className="mb-3 flex items-center justify-between rounded-lg border border-dashed p-3 text-sm">
+              <span className="text-muted-foreground">{t("openingPaid")}</span>
+              <span className="font-medium">{fmtMoney(openingPaid)}</span>
+            </div>
+          )}
+
           <div className="rounded-lg border p-3 mb-3">
             <div className="grid gap-2 sm:grid-cols-4">
               <div className="sm:col-span-1">
@@ -1230,6 +1288,9 @@ function EditOrderDialog({
   const [totalAmount, setTotalAmount] = useState(order.total);
   const [materialBudget, setMaterialBudget] = useState(order.materialBudget ?? 0);
   const [notes, setNotes] = useState(order.notes ?? "");
+  const [openingPaid, setOpeningPaid] = useState(order.openingPaid ?? 0);
+  const { profile } = useAuth();
+  const isMoney = profile?.role === "partner" || profile?.role === "accountant";
 
   // Re-sync the form whenever a different order is opened for editing.
   useMemo(() => {
@@ -1241,6 +1302,7 @@ function EditOrderDialog({
     setTotalAmount(order.total);
     setMaterialBudget(order.materialBudget ?? 0);
     setNotes(order.notes ?? "");
+    setOpeningPaid(order.openingPaid ?? 0);
   }, [order, open]);
 
   const submit = async () => {
@@ -1262,6 +1324,7 @@ function EditOrderDialog({
         total: totalAmount,
         materialBudget,
         notes,
+        ...(isMoney && openingPaid !== (order.openingPaid ?? 0) ? { openingPaid } : {}),
       });
       setOpen(false);
       toast.success(t("orderSaved"));
@@ -1315,6 +1378,13 @@ function EditOrderDialog({
               <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(e) => setTotalAmount(Number(e.target.value))} />
             </div>
           </div>
+          {isMoney && (order.status !== "quotation" || (order.openingPaid ?? 0) > 0) && (
+            <div>
+              <Label>{t("openingPaid")}</Label>
+              <Input type="number" min="0" step="0.01" value={openingPaid} onChange={(e) => setOpeningPaid(Number(e.target.value))} />
+              <p className="mt-1 text-xs text-muted-foreground">{t("openingPaidHint")}</p>
+            </div>
+          )}
           <div>
             <Label>{t("expectedMaterialCost")}</Label>
             <Input type="number" min="0" step="0.01" value={materialBudget} onChange={(e) => setMaterialBudget(Number(e.target.value))} />

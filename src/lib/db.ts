@@ -434,7 +434,8 @@ export async function refreshAll(): Promise<void> {
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
     total: Number(r.total),
-    paid: paidByOrder.get(r.id) ?? 0,
+    paid: (paidByOrder.get(r.id) ?? 0) + Number(r.opening_paid ?? 0),
+    openingPaid: Number(r.opening_paid ?? 0),
     materialBudget: r.material_budget != null ? Number(r.material_budget) : 0,
     status: r.status as OrderStatus,
     notes: r.notes,
@@ -484,6 +485,7 @@ export async function refreshAll(): Promise<void> {
     items: itemsByPurchase.get(r.id) ?? [],
     total: Number(r.total),
     paid: paidByPurchase.get(r.id) ?? 0,
+    isOpening: !!r.is_opening,
     notes: r.notes,
     createdAt: r.created_at,
     attachments: pAttsByPurchase.get(r.id) ?? [],
@@ -686,11 +688,37 @@ export async function deleteActivity(id: string) {
 
 // ---------- suppliers ----------
 
-export async function addSupplier(s: Omit<Supplier, "id" | "createdAt">) {
-  const { error } = await supabase.from("suppliers").insert({
+export async function addSupplier(s: Omit<Supplier, "id" | "createdAt">): Promise<string> {
+  const { data, error } = await supabase.from("suppliers").insert({
     name: s.name, phone: s.phone, address: s.address, notes: s.notes,
-  });
+  }).select("id").single();
   fail(error);
+  await refreshAll();
+  return (data as any).id as string;
+}
+
+/**
+ * What we owed a supplier on go-live day (0032). Kept as one line-less
+ * "opening" purchase so it can be paid off like any invoice, without ever
+ * touching stock or job cost. 0 removes it (only if nothing was paid on it).
+ */
+export async function setSupplierOpening(supplierId: string, amount: number, date: string) {
+  const existing = getState().purchases.find((p) => p.supplierId === supplierId && p.isOpening);
+  if (existing) {
+    if (amount < existing.paid) throw new Error(translateDbError("OPENING_BELOW_PAID"));
+    if (amount === 0) {
+      const { error } = await supabase.from("purchases").delete().eq("id", existing.id);
+      fail(error);
+    } else {
+      const { error } = await supabase.from("purchases").update({ total: amount, date }).eq("id", existing.id);
+      fail(error);
+    }
+  } else if (amount > 0) {
+    const { error } = await supabase.from("purchases").insert({
+      supplier_id: supplierId, date, total: amount, notes: "", is_opening: true,
+    });
+    fail(error);
+  }
   await refreshAll();
 }
 
@@ -721,6 +749,8 @@ export interface NewOrder {
   materialBudget?: number;
   status: OrderStatus;
   notes: string;
+  /** Money users only: paid before the system went live (0032). */
+  openingPaid?: number;
   items?: { description: string; quantity: number; price: number }[];
 }
 
@@ -739,6 +769,7 @@ export async function addOrder(o: NewOrder): Promise<string> {
     status: o.status,
     notes: o.notes,
     items: o.items ?? [],
+    ...(o.openingPaid ? { opening_paid: o.openingPaid } : {}),
   }).select("id").single();
   fail(error);
   const id = (data as any).id as string;
@@ -759,6 +790,7 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
   if (o.materialBudget !== undefined) patch.material_budget = o.materialBudget;
   if (o.notes !== undefined) patch.notes = o.notes;
   if (o.items !== undefined) patch.items = o.items;
+  if (o.openingPaid !== undefined) patch.opening_paid = o.openingPaid;
   const { error } = await supabase.from("orders").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
