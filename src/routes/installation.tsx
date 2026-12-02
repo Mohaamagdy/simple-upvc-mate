@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CheckCircle2, Clock, Play, Wrench } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
 import { advanceOrder } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
@@ -33,6 +34,9 @@ export const Route = createFileRoute("/installation")({
 function Installation() {
   const t = useT();
   const s = useStore((x) => x);
+  // The technician installs, but sees no money (0024) — their data has none anyway.
+  const { profile } = useAuth();
+  const showMoney = profile?.role !== "technician";
   const [busy, setBusy] = useState<string | null>(null);
 
   const ready = useMemo(() => s.orders.filter(isReadyToInstall), [s.orders]);
@@ -78,13 +82,15 @@ function Installation() {
           hint={`${month.area.toFixed(2)} m²`}
           tone="success"
         />
-        <StatCard
-          label={t("outstandingOnSite")}
-          value={fmtMoney(
-            [...ready, ...installing].reduce((a, o) => a + outstanding(o), 0),
-          )}
-          tone="info"
-        />
+        {showMoney && (
+          <StatCard
+            label={t("outstandingOnSite")}
+            value={fmtMoney(
+              [...ready, ...installing].reduce((a, o) => a + outstanding(o), 0),
+            )}
+            tone="info"
+          />
+        )}
       </div>
 
       {/* ---- on site now: the only place "installed" can be pressed ---- */}
@@ -107,10 +113,15 @@ function Installation() {
                 </div>
               )}
               <div className="mt-2 text-sm">
-                {o.totalArea ?? 0} m² ·{" "}
-                <span className={outstanding(o) > 0 ? "text-destructive" : "text-success"}>
-                  {t("remaining")}: {fmtMoney(outstanding(o))}
-                </span>
+                {o.totalArea ?? 0} m²
+                {showMoney && (
+                  <>
+                    {" · "}
+                    <span className={outstanding(o) > 0 ? "text-destructive" : "text-success"}>
+                      {t("remaining")}: {fmtMoney(outstanding(o))}
+                    </span>
+                  </>
+                )}
               </div>
               <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
                 <Clock className="h-3.5 w-3.5" />
@@ -143,9 +154,10 @@ function Installation() {
                 <th className="p-3 text-start">{t("orderNumber")}</th>
                 <th className="p-3 text-start">{t("customer")}</th>
                 <th className="p-3 text-start">{t("mobile")}</th>
+                <th className="p-3 text-start">{t("address")}</th>
                 <th className="p-3 text-start">{t("producedArea")}</th>
                 <th className="p-3 text-start">{t("endedAt")}</th>
-                <th className="p-3 text-start">{t("remaining")}</th>
+                {showMoney && <th className="p-3 text-start">{t("remaining")}</th>}
                 <th className="p-3 text-start" />
               </tr>
             </thead>
@@ -157,17 +169,20 @@ function Installation() {
                   <td className="p-3 text-muted-foreground">
                     {custMobile(o.customerId) || "—"}
                   </td>
+                  <td className="p-3 text-muted-foreground">{custAddress(o.customerId) || "—"}</td>
                   <td className="p-3">{o.totalArea ?? 0} m²</td>
                   <td className="p-3 text-muted-foreground">
                     {fmtDate(o.productionEndedAt ?? "")}
                   </td>
-                  <td
-                    className={`p-3 font-medium ${
-                      outstanding(o) > 0 ? "text-destructive" : "text-success"
-                    }`}
-                  >
-                    {fmtMoney(outstanding(o))}
-                  </td>
+                  {showMoney && (
+                    <td
+                      className={`p-3 font-medium ${
+                        outstanding(o) > 0 ? "text-destructive" : "text-success"
+                      }`}
+                    >
+                      {fmtMoney(outstanding(o))}
+                    </td>
+                  )}
                   <td className="p-3">
                     <Button
                       size="sm"
@@ -190,12 +205,12 @@ function Installation() {
           <Wrench className="h-4 w-4" /> {t("installedThisMonth")}
         </span>
       </h2>
-      <InstalledList />
+      <InstalledList showMoney={showMoney} />
     </div>
   );
 }
 
-function InstalledList() {
+function InstalledList({ showMoney }: { showMoney: boolean }) {
   const t = useT();
   const s = useStore((x) => x);
 
@@ -228,7 +243,7 @@ function InstalledList() {
             <th className="p-3 text-start">{t("customer")}</th>
             <th className="p-3 text-start">{t("producedArea")}</th>
             <th className="p-3 text-start">{t("installedAt")}</th>
-            <th className="p-3 text-start">{t("remaining")}</th>
+            {showMoney && <th className="p-3 text-start">{t("remaining")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -240,13 +255,15 @@ function InstalledList() {
               <td className="p-3 text-muted-foreground">
                 {fmtDate(o.installedAt ?? "")}
               </td>
-              <td
+              {showMoney && (
+                <td
                 className={`p-3 font-medium ${
                   o.total - o.paid > 0 ? "text-destructive" : "text-success"
                 }`}
               >
                 {fmtMoney(Math.max(0, o.total - o.paid))}
               </td>
+              )}
             </tr>
           ))}
         </tbody>

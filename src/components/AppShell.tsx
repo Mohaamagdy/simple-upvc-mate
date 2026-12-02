@@ -102,7 +102,7 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const TECHNICIAN_PATHS = ["/production"];
+const TECHNICIAN_PATHS = ["/production", "/installation"];
 const SALES_PATHS = ["/", "/orders", "/customers"];
 
 export function AppShell({ children }: { children: ReactNode }) {

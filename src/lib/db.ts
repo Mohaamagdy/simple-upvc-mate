@@ -296,7 +296,7 @@ async function refreshForTechnician(): Promise<void> {
       id: r.customer_id,
       name: r.customer_name,
       mobile: r.customer_mobile ?? "",
-      address: "",
+      address: r.customer_address ?? "", // the installer needs to know where to go (0024)
       notes: "",
       createdAt: r.created_at,
     });
