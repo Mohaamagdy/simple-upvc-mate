@@ -45,6 +45,7 @@ const mapCustomer = (r: any): Customer => ({
   address: r.address,
   notes: r.notes,
   createdAt: r.created_at,
+  customerNo: r.customer_no == null ? undefined : Number(r.customer_no),
   assignedTo: r.assigned_to ?? null,
   stage: (r.stage ?? "lead") as CustomerStage,
   lostReason: r.lost_reason ?? "",
@@ -311,6 +312,7 @@ async function refreshForTechnician(): Promise<void> {
       name: r.customer_name,
       mobile: r.customer_mobile ?? "",
       address: r.customer_address ?? "", // the installer needs to know where to go (0024)
+      customerNo: r.customer_no == null ? undefined : Number(r.customer_no),
       notes: "",
       createdAt: r.created_at,
     });

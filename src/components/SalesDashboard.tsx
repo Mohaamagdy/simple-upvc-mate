@@ -54,7 +54,7 @@ export function SalesDashboard() {
             return (
               <tr key={c.id} className="border-t border-border first:border-0">
                 <td className="py-2.5 pe-3">
-                  <div className="font-medium">{c.name}</div>
+                  <div className="font-medium">{c.name}{c.customerNo ? <span className="ms-1.5 font-mono text-[11px] text-muted-foreground" dir="ltr">#{c.customerNo}</span> : null}</div>
                   <div className="mt-0.5"><StageBadge stage={c.stage ?? "lead"} /></div>
                 </td>
                 {showAction && (

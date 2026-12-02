@@ -115,7 +115,7 @@ export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): s
   %%HEADER%%
   <h1><span>${esc(t("cashReceipt"))}</span><span class="no">${esc(t("receiptNo"))} ${p.receiptNo}</span></h1>
   <div class="row"><span class="k">${esc(t("date"))}</span><span class="v">${esc(day(p.date, lang))}</span></div>
-  <div class="row"><span class="k">${esc(t("receivedFrom"))}</span><span class="v">${esc(customer?.name ?? "—")}${customer?.mobile ? ` — ${esc(customer.mobile)}` : ""}</span></div>
+  <div class="row"><span class="k">${esc(t("receivedFrom"))}</span><span class="v">${esc(customer?.name ?? "—")}${customer?.customerNo ? ` — ${esc(t("customerNo"))} ${customer.customerNo}` : ""}${customer?.mobile ? ` — ${esc(customer.mobile)}` : ""}</span></div>
   <div class="amount">${esc(money(p.amount, lang))}</div>
   <div class="words">${esc(words)}</div>
   <div class="row"><span class="k">${esc(t("forOrder"))}</span><span class="v">${esc(order?.number ?? "—")}${order ? ` — ${esc(t("orderTotal"))}: ${esc(money(order.total, lang))} · ${esc(t("remaining"))}: ${esc(money(remaining, lang))}` : ""}</span></div>
@@ -194,7 +194,8 @@ export function customerStatementHtml(s: AppState, customerId: string, t: T, lan
         credit: p.amount,
       })),
   ];
-  return statement(s, t, lang, t("customerStatement"), c.name, c.mobile, t("invoiced"), t("paid"), lines);
+  const who = c.customerNo ? `${c.name} — ${t("customerNo")} ${c.customerNo}` : c.name;
+  return statement(s, t, lang, t("customerStatement"), who, c.mobile, t("invoiced"), t("paid"), lines);
 }
 
 /** What we bought from the supplier against what we paid them. */

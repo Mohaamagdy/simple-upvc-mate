@@ -176,6 +176,11 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
+            {customer.customerNo && (
+              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground" dir="ltr">
+                #{customer.customerNo}
+              </span>
+            )}
             {customer.name} <StageBadge stage={stage} />
           </DialogTitle>
           <div className="flex flex-wrap items-center justify-between gap-2">

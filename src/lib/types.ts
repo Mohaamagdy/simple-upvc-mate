@@ -14,6 +14,8 @@ export interface Customer {
   address: string;
   notes: string;
   createdAt: string;
+  /** Customer number from 3000 up, assigned by the DB, never changes (0027). */
+  customerNo?: number;
   // ---- CRM (0021). Optional only because the technician's view lacks them.
   /** The one person responsible for this customer. Only a partner changes it. */
   assignedTo?: string | null;

@@ -60,7 +60,7 @@ function Customers() {
     () =>
       customers.filter(
         (c) =>
-          [c.name, c.mobile, c.address].join(" ").toLowerCase().includes(q.toLowerCase()) &&
+          [c.customerNo, c.name, c.mobile, c.address].join(" ").toLowerCase().includes(q.trim().toLowerCase()) &&
           (stageFilter === ALL || (c.stage ?? "lead") === stageFilter) &&
           (ownerFilter === ALL ||
             (ownerFilter === NONE ? !c.assignedTo : c.assignedTo === ownerFilter)),
@@ -158,6 +158,11 @@ function Customers() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
+                      {c.customerNo && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
+                          #{c.customerNo}
+                        </span>
+                      )}
                       <span className="font-semibold truncate">{c.name}</span>
                       <StageBadge stage={stage} />
                     </div>
