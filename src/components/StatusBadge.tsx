@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 
 const styles: Record<OrderStatus, string> = {
   quotation: "bg-muted text-foreground border-border",
+  rejected: "bg-destructive/10 text-destructive border-destructive/25",
   approved: "bg-info/15 text-info border-info/30",
   in_production: "bg-warning/20 text-warning-foreground border-warning/40",
   ready_for_installation: "bg-chart-5/15 text-chart-5 border-chart-5/30",

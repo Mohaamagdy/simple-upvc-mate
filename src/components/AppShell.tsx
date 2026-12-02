@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   LayoutDashboard,
   ShoppingCart,
+  FileText,
   Users,
   Truck,
   Package,
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 type NavKey =
   | "dashboard"
+  | "quotations"
   | "orders"
   | "customers"
   | "suppliers"
@@ -65,6 +67,7 @@ const navGroups: NavGroup[] = [
   {
     label: { ar: "المبيعات", en: "Sales" },
     items: [
+      { to: "/quotations", key: "quotations", icon: FileText },
       { to: "/orders", key: "orders", icon: ShoppingCart },
       { to: "/customers", key: "customers", icon: Users },
     ],
@@ -104,7 +107,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production", "/installation"];
-const SALES_PATHS = ["/", "/orders", "/customers"];
+const SALES_PATHS = ["/", "/quotations", "/orders", "/customers"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -252,9 +255,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="hidden sm:inline-flex bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5"
               asChild
             >
-              <Link to="/orders">
+              <Link to="/quotations" hash="new">
                 <Plus className="h-4 w-4" />
-                {lang === "ar" ? "طلب جديد" : "New Order"}
+                {lang === "ar" ? "عرض سعر جديد" : "New Quotation"}
               </Link>
             </Button>
             <Button variant="ghost" size="sm" onClick={toggleLang} className="gap-1.5">
@@ -295,10 +298,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="card-surface p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("notYourScreen")}</p>
               <Link
-                to={isSales ? "/orders" : "/production"}
+                to={isSales ? "/quotations" : "/production"}
                 className="mt-3 inline-block text-sm text-primary"
               >
-                {t(isSales ? "orders" : "production")} →
+                {t(isSales ? "quotations" : "production")} →
               </Link>
             </div>
           )}

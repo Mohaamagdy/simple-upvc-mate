@@ -71,6 +71,11 @@ begin
   if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales edited approved order; '; end if;
   begin perform public.advance_order_stage(o_quote, 'approved'); bad := bad || 'FAIL sales approved order; ';
   exception when others then ok := ok + 1; end;
+  -- rejecting a quotation (0030): reason required, own customers only
+  begin perform public.reject_quotation(o_quote, '  '); bad := bad || 'FAIL rejected without reason; ';
+  exception when others then ok := ok + 1; end;
+  begin perform public.reject_quotation(o_other, 'x'); bad := bad || 'FAIL sales rejected other customer quote; ';
+  exception when others then ok := ok + 1; end;
 
   insert into public.payments (order_id, amount, date, status) values (o_appr, 100, current_date, 'pending') returning id into pay;
   ok := ok + 1;
@@ -150,6 +155,8 @@ begin
   select status into st from public.production_jobs where id = o_other;
   if st = 'completed' then ok := ok + 1; else bad := bad || 'FAIL technician cannot finish installation; '; end if;
   begin perform public.advance_order_stage(o_quote, 'approved'); bad := bad || 'FAIL technician approved order; ';
+  exception when others then ok := ok + 1; end;
+  begin perform public.reject_quotation(o_quote, 'x'); bad := bad || 'FAIL technician rejected quote; ';
   exception when others then ok := ok + 1; end;
   if not public.can_access_attachment('orders/' || o_other || '/x.pdf') then ok := ok + 1; else bad := bad || 'FAIL technician opens files; '; end if;
   execute 'reset role';

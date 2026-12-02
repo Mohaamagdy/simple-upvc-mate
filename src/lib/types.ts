@@ -1,5 +1,7 @@
 export type OrderStatus =
   | "quotation"
+  /** A quotation the customer turned down (0030). Kept, with its reason. */
+  | "rejected"
   | "approved"
   | "in_production"
   | "ready_for_installation"
@@ -87,6 +89,8 @@ export interface Order {
   notes: string;
   createdAt: string;
   statusHistory: { status: OrderStatus; at: string }[];
+  /** Why the customer turned the quotation down (only when status = rejected). */
+  rejectionReason?: string;
   attachments?: OrderAttachment[];
   /** Stamped by the shop floor and the accountant — never typed by hand. */
   productionStartedAt?: string | null;

@@ -31,7 +31,7 @@ export const isInstalled = (o: Order) => o.status === "completed";
 
 /** Still open — work is owed on it (not delivered, not cancelled). */
 export const isOpenJob = (o: Order) =>
-  o.status !== "completed" && o.status !== "cancelled";
+  o.status !== "completed" && o.status !== "cancelled" && o.status !== "rejected";
 
 /**
  * Delayed = a promised date that has already passed while the job is still

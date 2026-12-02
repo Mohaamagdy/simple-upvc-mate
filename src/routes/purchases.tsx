@@ -184,7 +184,7 @@ function NewPurchaseDialog({
   const jobOptions = useMemo(
     () =>
       allOrders
-        .filter((o) => o.status !== "cancelled")
+        .filter((o) => o.status !== "cancelled" && o.status !== "rejected")
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
         .map((o) => ({
           id: o.id,

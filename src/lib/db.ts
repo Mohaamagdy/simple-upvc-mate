@@ -439,6 +439,7 @@ export async function refreshAll(): Promise<void> {
     notes: r.notes,
     createdAt: r.created_at,
     statusHistory: histByOrder.get(r.id) ?? [],
+    rejectionReason: r.rejection_reason ?? "",
     attachments: attsByOrder.get(r.id) ?? [],
     productionStartedAt: r.production_started_at ?? null,
     productionEndedAt: r.production_ended_at ?? null,
@@ -782,6 +783,20 @@ export async function advanceOrder(id: string, status: OrderStatus) {
     p_order: id,
     p_status: status,
   });
+  fail(error);
+  await refreshAll();
+}
+
+/** The customer said no. The reason is required and also becomes the CRM lost reason (0030). */
+export async function rejectQuotation(id: string, reason: string) {
+  const { error } = await supabase.rpc("reject_quotation", { p_order: id, p_reason: reason });
+  fail(error);
+  await refreshAll();
+}
+
+/** Bring a rejected quotation back to life (the customer came back). */
+export async function reopenQuotation(id: string) {
+  const { error } = await supabase.rpc("reopen_quotation", { p_order: id });
   fail(error);
   await refreshAll();
 }

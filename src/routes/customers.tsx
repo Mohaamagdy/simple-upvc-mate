@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
+import { isSold } from "@/lib/finance";
 import { ALL_STAGES, OPEN_STAGES, localDay } from "@/lib/crm";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -69,9 +70,13 @@ function Customers() {
   );
 
   const stats = (id: string) => {
-    const os = orders.filter((o) => o.customerId === id && o.status !== "cancelled");
-    const total = os.reduce((a, o) => a + o.total, 0);
-    const paid = os.reduce((a, o) => a + o.paid, 0);
+    const os = orders.filter(
+      (o) => o.customerId === id && o.status !== "cancelled" && o.status !== "rejected",
+    );
+    // Money owed only on real sales — an open quotation is not a debt.
+    const sold = os.filter(isSold);
+    const total = sold.reduce((a, o) => a + o.total, 0);
+    const paid = sold.reduce((a, o) => a + o.paid, 0);
     return { count: os.length, total, paid, remaining: total - paid };
   };
 

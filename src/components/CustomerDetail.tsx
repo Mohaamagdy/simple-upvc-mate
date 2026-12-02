@@ -26,7 +26,7 @@ import {
 
 const ACTIVITY_TYPES: ActivityType[] = ["call", "whatsapp", "visit", "inspection", "note"];
 const NEXT_TYPES: NextActionType[] = ["call", "whatsapp", "visit", "inspection"];
-const LOST_REASONS = ["price", "competitor", "postponed", "notSerious", "other"] as const;
+export const LOST_REASONS = ["price", "competitor", "postponed", "notSerious", "other"] as const;
 const NONE = "__none__";
 
 const QUICK_DAYS: { days: number; key: TKey }[] = [
