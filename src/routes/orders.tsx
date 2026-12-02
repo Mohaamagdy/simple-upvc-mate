@@ -884,7 +884,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           <h2 className="mb-2 font-semibold">{t("materialsUsed")}</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
             <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">{t("materialCost")}</div>
+              <div className="text-xs text-muted-foreground">{t("jobTotalCost")}</div>
               <div className="mt-1 text-lg font-bold">{fmtMoney(cost.spent)}</div>
             </div>
             <div className="card-surface p-3">
@@ -911,10 +911,45 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             </div>
           </div>
 
+          {/* Where the cost came from (0023). */}
+          <div className="mb-3 grid gap-2 text-sm sm:grid-cols-3">
+            <div className="rounded-lg border p-2.5">
+              <div className="text-xs text-muted-foreground">{t("costFromStock")}</div>
+              <div className="font-semibold">{fmtMoney(cost.materialsCost)}</div>
+            </div>
+            <div className="rounded-lg border p-2.5">
+              <div className="text-xs text-muted-foreground">{t("costDirectPurchases")}</div>
+              <div className="font-semibold">{fmtMoney(cost.directPurchasesCost)}</div>
+              {cost.directPurchases.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                  {cost.directPurchases.map((l, i) => (
+                    <li key={`${l.purchaseId}-${i}`}>
+                      {l.description} · {l.quantity} × {fmtMoney(l.price)} ·{" "}
+                      {s.suppliers.find((x) => x.id === l.supplierId)?.name ?? ""} · {fmtDate(l.date)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="rounded-lg border p-2.5">
+              <div className="text-xs text-muted-foreground">{t("costJobExpenses")}</div>
+              <div className="font-semibold">{fmtMoney(cost.expensesCost)}</div>
+              {cost.expenses.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                  {cost.expenses.map((e) => (
+                    <li key={e.id}>
+                      {e.category}{e.description ? ` — ${e.description}` : ""} · {fmtMoney(e.amount)} · {fmtDate(e.date)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
           {cost.overBudget && (
             <div className="card-surface border-warning/40 p-3 mb-3 text-sm">
               {t("overBudgetMsg")}
-              {" "}({fmtMoney(cost.spent)} {t("vs")} {fmtMoney(cost.budget)}).
+              {" "}({fmtMoney(cost.materialsCost + cost.directPurchasesCost)} {t("vs")} {fmtMoney(cost.budget)}).
             </div>
           )}
 

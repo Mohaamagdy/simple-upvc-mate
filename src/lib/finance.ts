@@ -44,6 +44,40 @@ export const inPeriod = (iso: string, p: Period) => {
   return d >= p.start && d <= p.end;
 };
 
+// ---------- direct job costs (0023) ----------
+
+/** A purchase line bought for a specific job (never entered stock). */
+export interface JobPurchaseLine {
+  purchaseId: string;
+  supplierId: string;
+  date: string;
+  description: string;
+  quantity: number;
+  price: number;
+  cost: number;
+}
+
+/** Every purchase line charged straight to a job, with its invoice date. */
+export function jobPurchaseLines(s: AppState, orderId?: string): (JobPurchaseLine & { orderId: string })[] {
+  const out: (JobPurchaseLine & { orderId: string })[] = [];
+  for (const p of s.purchases) {
+    for (const it of p.items) {
+      if (!it.orderId || (orderId && it.orderId !== orderId)) continue;
+      out.push({
+        orderId: it.orderId,
+        purchaseId: p.id,
+        supplierId: p.supplierId,
+        date: p.date,
+        description: it.description ?? "",
+        quantity: it.quantity,
+        price: it.price,
+        cost: it.quantity * it.price,
+      });
+    }
+  }
+  return out;
+}
+
 // ---------- profit & loss ----------
 
 export interface ProfitAndLoss {
@@ -68,13 +102,23 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
   const revenue = orders.filter(isSold).reduce((a, o) => a + o.total, 0);
   const pipeline = orders.filter(isPipeline).reduce((a, o) => a + o.total, 0);
 
-  // The real cost of sales: what physically left the warehouse for a job.
-  const cogs = s.orderMaterials
+  // The real cost of sales: what went into jobs —
+  //   stock issued to a job, plus what was bought for a specific job,
+  //   plus expenses charged to a job (transport, installation…).
+  const materialsIssued = s.orderMaterials
     .filter((m) => inPeriod(m.date, p))
     .reduce((a, m) => a + m.quantity * m.unitCost, 0);
+  const jobPurchases = jobPurchaseLines(s)
+    .filter((l) => inPeriod(l.date, p))
+    .reduce((a, l) => a + l.cost, 0);
+  const jobExpenses = s.expenses
+    .filter((e) => e.orderId && inPeriod(e.date, p))
+    .reduce((a, e) => a + e.amount, 0);
+  const cogs = materialsIssued + jobPurchases + jobExpenses;
 
+  // Overhead only: an expense charged to a job is already in cogs above.
   const expenses = s.expenses
-    .filter((e) => inPeriod(e.date, p))
+    .filter((e) => !e.orderId && inPeriod(e.date, p))
     .reduce((a, e) => a + e.amount, 0);
 
   // Salaries are a cost of the month they belong to, paid or not. A payroll
@@ -242,12 +286,16 @@ export interface Forecast {
  * counted at zero remaining cost and flagged, rather than quietly guessed.
  */
 export function cashForecast(s: AppState): Forecast {
+  // Material spent per job = stock issued + bought directly for it.
   const spentByOrder = new Map<string, number>();
   for (const m of s.orderMaterials) {
     spentByOrder.set(
       m.orderId,
       (spentByOrder.get(m.orderId) ?? 0) + m.quantity * m.unitCost,
     );
+  }
+  for (const l of jobPurchaseLines(s)) {
+    spentByOrder.set(l.orderId, (spentByOrder.get(l.orderId) ?? 0) + l.cost);
   }
 
   const rows: ForecastRow[] = s.orders.filter(isOpen).map((order) => {
@@ -280,19 +328,45 @@ export function cashForecast(s: AppState): Forecast {
   };
 }
 
-/** Cost of the materials issued to one job, and its margin. */
+/**
+ * Everything one job cost, and what it made:
+ *   stock issued + direct purchases (glass, fittings…) + expenses charged to it.
+ * The material budget is compared with stock + direct purchases (both are
+ * materials); expenses are not materials.
+ */
 export function orderCost(s: AppState, orderId: string) {
   const materials = s.orderMaterials.filter((m) => m.orderId === orderId);
-  const spent = materials.reduce((a, m) => a + m.quantity * m.unitCost, 0);
+  const materialsCost = materials.reduce((a, m) => a + m.quantity * m.unitCost, 0);
+  const directPurchases = jobPurchaseLines(s, orderId);
+  const directPurchasesCost = directPurchases.reduce((a, l) => a + l.cost, 0);
+  const expenses = s.expenses.filter((e) => e.orderId === orderId);
+  const expensesCost = expenses.reduce((a, e) => a + e.amount, 0);
+
+  const spent = materialsCost + directPurchasesCost + expensesCost;
+  const materialSpent = materialsCost + directPurchasesCost;
   const order = s.orders.find((o) => o.id === orderId);
   const total = order?.total ?? 0;
   const budget = order?.materialBudget ?? 0;
   return {
     materials,
+    materialsCost,
+    directPurchases,
+    directPurchasesCost,
+    expenses,
+    expensesCost,
+    /** Total cost of the job. */
     spent,
     budget,
-    overBudget: budget > 0 && spent > budget,
+    overBudget: budget > 0 && materialSpent > budget,
     grossProfit: total - spent,
     grossMargin: total > 0 ? (total - spent) / total : 0,
   };
+}
+
+/** Every sold job with its full cost and margin, worst margin first. */
+export function orderProfitability(s: AppState, p?: Period) {
+  return s.orders
+    .filter((o) => isSold(o) && (!p || inPeriod(o.date, p)))
+    .map((o) => ({ order: o, ...orderCost(s, o.id) }))
+    .sort((a, b) => a.grossMargin - b.grossMargin);
 }

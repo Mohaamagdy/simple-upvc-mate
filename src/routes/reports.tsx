@@ -7,6 +7,7 @@ import {
   cashForecast,
   equitySnapshot,
   isSold,
+  orderProfitability,
   profitAndLoss,
 } from "@/lib/finance";
 import { PageHeader, StatCard } from "@/components/ui-bits";
@@ -45,6 +46,7 @@ function Reports() {
   const pl = useMemo(() => profitAndLoss(s, period), [s, period]);
   const eq = useMemo(() => equitySnapshot(s), [s]);
   const fc = useMemo(() => cashForecast(s), [s]);
+  const jobs = useMemo(() => orderProfitability(s, period), [s, period]);
 
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "—";
@@ -238,6 +240,48 @@ function Reports() {
                     }`}
                   >
                     {fmtMoney(r.netExpected)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ---- Job profitability: full cost per job, worst margin first (0023) ---- */}
+      <h2 className="mt-8 mb-1 font-semibold">{t("jobProfitability")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("jobProfitabilityHint")}</p>
+      {jobs.length === 0 ? (
+        <div className="card-surface p-4 text-sm text-muted-foreground">{t("empty")}</div>
+      ) : (
+        <div className="card-surface overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th className="p-3 text-start">{t("orderNumber")}</th>
+                <th className="p-3 text-start">{t("customer")}</th>
+                <th className="p-3 text-start">{t("total")}</th>
+                <th className="p-3 text-start">{t("costFromStock")}</th>
+                <th className="p-3 text-start">{t("costDirectPurchases")}</th>
+                <th className="p-3 text-start">{t("costJobExpenses")}</th>
+                <th className="p-3 text-start">{t("grossProfit")}</th>
+                <th className="p-3 text-start">{t("margin")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobs.map((j) => (
+                <tr key={j.order.id} className="border-t border-border">
+                  <td className="p-3 font-medium">{j.order.number}</td>
+                  <td className="p-3">{s.customers.find((c) => c.id === j.order.customerId)?.name ?? "—"}</td>
+                  <td className="p-3">{fmtMoney(j.order.total)}</td>
+                  <td className="p-3 text-muted-foreground">{fmtMoney(j.materialsCost)}</td>
+                  <td className="p-3 text-muted-foreground">{fmtMoney(j.directPurchasesCost)}</td>
+                  <td className="p-3 text-muted-foreground">{fmtMoney(j.expensesCost)}</td>
+                  <td className={`p-3 font-semibold ${j.grossProfit < 0 ? "text-destructive" : "text-success"}`}>
+                    {fmtMoney(j.grossProfit)}
+                  </td>
+                  <td className={`p-3 ${j.spent === 0 ? "text-muted-foreground" : j.grossMargin < 0.15 ? "font-semibold text-destructive" : ""}`}>
+                    {j.spent === 0 ? t("noCostsYet") : `${(j.grossMargin * 100).toFixed(0)}%`}
                   </td>
                 </tr>
               ))}

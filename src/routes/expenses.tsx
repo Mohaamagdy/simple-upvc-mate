@@ -31,24 +31,43 @@ export const Route = createFileRoute("/expenses")({
   component: Expenses,
 });
 
+const NO_JOB = "__overhead__";
+
 function Expenses() {
   const t = useT();
   const expenses = useStore((s) => s.expenses);
   const cats = useStore((s) => s.expenseCategories);
   const accounts = useStore((s) => s.accounts);
+  const orders = useStore((s) => s.orders);
+  const customers = useStore((s) => s.customers);
   const [open, setOpen] = useState(false);
+  // Jobs an expense can be charged to: everything not cancelled, newest first.
+  const jobOptions = useMemo(
+    () =>
+      orders
+        .filter((o) => o.status !== "cancelled")
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .map((o) => ({
+          id: o.id,
+          label: `${o.number} — ${customers.find((c) => c.id === o.customerId)?.name ?? ""}`,
+        })),
+    [orders, customers],
+  );
+  const jobLabel = (id?: string | null) => (id ? jobOptions.find((j) => j.id === id)?.label ?? "—" : "");
   const [form, setForm] = useState<{
     date: string;
     category: string;
     amount: number;
     description: string;
     accountId: string | null;
+    orderId: string | null;
   }>({
     date: todayISO(),
     category: cats[0] ?? "",
     amount: 0,
     description: "",
     accountId: null,
+    orderId: null,
   });
 
   const accountName = (id?: string | null) =>
@@ -74,6 +93,7 @@ function Expenses() {
         amount: 0,
         description: "",
         accountId: form.accountId,
+        orderId: null,
       });
       toast.success(t("save"));
     } catch (e) {
@@ -118,6 +138,7 @@ function Expenses() {
                 <th className="text-start p-3">{t("date")}</th>
                 <th className="text-start p-3">{t("category")}</th>
                 <th className="text-start p-3">{t("description")}</th>
+                <th className="text-start p-3">{t("chargedToJob")}</th>
                 <th className="text-start p-3">{t("paidFrom")}</th>
                 <th className="text-start p-3">{t("amount")}</th>
                 <th className="text-start p-3"></th>
@@ -131,6 +152,7 @@ function Expenses() {
                     <td className="p-3 text-muted-foreground">{fmtDate(e.date)}</td>
                     <td className="p-3">{e.category}</td>
                     <td className="p-3">{e.description}</td>
+                    <td className="p-3 text-xs">{jobLabel(e.orderId) || <span className="text-muted-foreground">{t("overhead")}</span>}</td>
                     <td className="p-3 text-muted-foreground">
                       {accountName(e.accountId)}
                     </td>
@@ -194,6 +216,24 @@ function Expenses() {
               value={form.accountId}
               onChange={(accountId) => setForm({ ...form, accountId })}
             />
+            <div>
+              <Label>{t("chargedToJob")}</Label>
+              <Select
+                value={form.orderId ?? NO_JOB}
+                onValueChange={(v) => setForm({ ...form, orderId: v === NO_JOB ? null : v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_JOB}>{t("overhead")}</SelectItem>
+                  {jobOptions.map((j) => (
+                    <SelectItem key={j.id} value={j.id}>{j.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-xs text-muted-foreground">{t("chargedToJobHint")}</p>
+            </div>
             <div>
               <Label>{t("description")}</Label>
               <Input

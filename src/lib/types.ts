@@ -198,8 +198,15 @@ export interface InventoryItem {
   width?: number;
 }
 
+/**
+ * One line of a supplier invoice. Either for STOCK (itemId; raises the warehouse
+ * quantity) or for a JOB (orderId + description; never enters stock, its cost
+ * lands on that job). One invoice can mix both and serve several jobs (0023).
+ */
 export interface PurchaseItem {
-  itemId: string;
+  itemId: string | null;
+  orderId?: string | null;
+  description?: string;
   quantity: number;
   price: number;
 }
@@ -243,6 +250,8 @@ export interface Expense {
   amount: number;
   description: string;
   accountId?: string | null;
+  /** Charged to this job (transport, installation…): a job cost, not overhead. */
+  orderId?: string | null;
 }
 
 export interface Employee {

@@ -52,9 +52,15 @@ const isSupported = (file: File) => {
 const fileSize = (size: number) =>
   `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
 
-/** Optional warehouse line: only for materials we actually track in stock. */
-interface StockRow {
+/**
+ * One invoice line. `dest` is STOCK (an inventory item, raises the quantity)
+ * or an order id (bought for that job: free description, never enters stock).
+ */
+const STOCK = "__stock__";
+interface LineRow {
+  dest: string;
   itemId: string;
+  description: string;
   quantity: number;
   price: number;
 }
@@ -172,6 +178,20 @@ function NewPurchaseDialog({
   const suppliers = useStore((s) => s.suppliers);
   const inventory = useStore((s) => s.inventory);
   const accounts = useStore((s) => s.accounts);
+  const allOrders = useStore((s) => s.orders);
+  const customers = useStore((s) => s.customers);
+  // Jobs a purchase line can be charged to: everything not cancelled, newest first.
+  const jobOptions = useMemo(
+    () =>
+      allOrders
+        .filter((o) => o.status !== "cancelled")
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .map((o) => ({
+          id: o.id,
+          label: `${o.number} — ${customers.find((c) => c.id === o.customerId)?.name ?? ""}`,
+        })),
+    [allOrders, customers],
+  );
 
   const [supplierId, setSupplierId] = useState("");
   const [date, setDate] = useState(todayISO());
@@ -179,7 +199,7 @@ function NewPurchaseDialog({
   const [paid, setPaid] = useState(0);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
-  const [rows, setRows] = useState<StockRow[]>([]);
+  const [rows, setRows] = useState<LineRow[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -227,13 +247,24 @@ function NewPurchaseDialog({
       toast.error(t("chooseAccount"));
       return;
     }
+    if (rows.some((r) => r.dest !== STOCK && r.quantity > 0 && !r.description.trim())) {
+      toast.error(t("jobLineNeedsDescription"));
+      return;
+    }
+    const items = rows
+      .filter((r) => r.quantity > 0 && (r.dest === STOCK ? !!r.itemId : true))
+      .map((r) =>
+        r.dest === STOCK
+          ? { itemId: r.itemId, quantity: r.quantity, price: r.price }
+          : { itemId: null, orderId: r.dest, description: r.description.trim(), quantity: r.quantity, price: r.price },
+      );
     try {
       const purchaseId = await addPurchase({
         supplierId,
         date,
         total,
         notes,
-        items: rows.filter((r) => r.itemId && r.quantity > 0),
+        items,
       });
       if (paid > 0) {
         await addSupplierPayment({
@@ -371,69 +402,86 @@ function NewPurchaseDialog({
             )}
           </div>
 
-          {/* Optional: only the materials the warehouse actually tracks. */}
-          {inventory.length > 0 && (
-            <div className="rounded-lg border p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <Label>{t("stockLines")}</Label>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t("stockLinesHint")}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setRows([
-                      ...rows,
-                      { itemId: inventory[0]?.id ?? "", quantity: 1, price: 0 },
-                    ])
-                  }
-                >
-                  <Plus className="h-3 w-3 me-1" /> {t("addItem")}
-                </Button>
+          {/* Invoice lines: each one is for STOCK or for a specific JOB (0023). */}
+          <div className="rounded-lg border p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div>
+                <Label>{t("invoiceLines")}</Label>
+                <p className="mt-1 text-xs text-muted-foreground">{t("invoiceLinesHint")}</p>
               </div>
-              <div className="space-y-2">
-                {rows.map((r, idx) => (
-                  <div key={idx} className="grid grid-cols-[1fr_80px_100px_auto] gap-2">
-                    <Select
-                      value={r.itemId}
-                      onValueChange={(v) => {
-                        const cp = [...rows];
-                        cp[idx] = { ...r, itemId: v };
-                        setRows(cp);
-                      }}
-                    >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setRows([
+                    ...rows,
+                    {
+                      dest: inventory.length > 0 ? STOCK : (jobOptions[0]?.id ?? STOCK),
+                      itemId: inventory[0]?.id ?? "",
+                      description: "",
+                      quantity: 1,
+                      price: 0,
+                    },
+                  ])
+                }
+              >
+                <Plus className="h-3 w-3 me-1" /> {t("addItem")}
+              </Button>
+            </div>
+            <div className="space-y-2">
+              {rows.map((r, idx) => {
+                const set = (patch: Partial<LineRow>) => {
+                  const cp = [...rows];
+                  cp[idx] = { ...r, ...patch };
+                  setRows(cp);
+                };
+                return (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-2 gap-2 rounded-md border p-2 sm:grid-cols-[170px_1fr_70px_90px_auto] sm:border-0 sm:p-0"
+                  >
+                    <Select value={r.dest} onValueChange={(v) => set({ dest: v })}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {inventory.map((i) => (
-                          <SelectItem key={i.id} value={i.id}>
-                            {i.name}
-                          </SelectItem>
+                        {inventory.length > 0 && <SelectItem value={STOCK}>{t("forStock")}</SelectItem>}
+                        {jobOptions.map((o) => (
+                          <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    {r.dest === STOCK ? (
+                      <Select value={r.itemId} onValueChange={(v) => set({ itemId: v })}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {inventory.map((i) => (
+                            <SelectItem key={i.id} value={i.id}>
+                              {i.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        value={r.description}
+                        placeholder={t("jobLinePlaceholder")}
+                        onChange={(e) => set({ description: e.target.value })}
+                      />
+                    )}
                     <Input
                       type="number"
                       value={r.quantity}
-                      onChange={(e) => {
-                        const cp = [...rows];
-                        cp[idx] = { ...r, quantity: Number(e.target.value) };
-                        setRows(cp);
-                      }}
+                      placeholder={t("quantity")}
+                      onChange={(e) => set({ quantity: Number(e.target.value) })}
                     />
                     <Input
                       type="number"
                       value={r.price}
                       placeholder={t("price")}
-                      onChange={(e) => {
-                        const cp = [...rows];
-                        cp[idx] = { ...r, price: Number(e.target.value) };
-                        setRows(cp);
-                      }}
+                      onChange={(e) => set({ price: Number(e.target.value) })}
                     />
                     <Button
                       variant="ghost"
@@ -443,16 +491,16 @@ function NewPurchaseDialog({
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </div>
-                ))}
-              </div>
-              {rows.length > 0 && Math.abs(linesTotal - total) > 0.009 && (
-                <p className="mt-2 text-xs text-warning">
-                  {t("linesDifferFromTotal")}: {fmtMoney(linesTotal)} /{" "}
-                  {fmtMoney(total)}
-                </p>
-              )}
+                );
+              })}
             </div>
-          )}
+            {rows.length > 0 && Math.abs(linesTotal - total) > 0.009 && (
+              <p className="mt-2 text-xs text-warning">
+                {t("linesDifferFromTotal")}: {fmtMoney(linesTotal)} /{" "}
+                {fmtMoney(total)}
+              </p>
+            )}
+          </div>
 
           <div>
             <Label>{t("notes")}</Label>

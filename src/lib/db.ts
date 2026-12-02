@@ -22,6 +22,7 @@ import type {
   Stocktake,
   StocktakeLine,
   Purchase,
+  PurchaseItem,
   PurchaseAttachment,
   SupplierPayment,
   Expense,
@@ -180,6 +181,7 @@ const mapExpense = (r: any): Expense => ({
   amount: Number(r.amount),
   description: r.description,
   accountId: r.account_id ?? null,
+  orderId: r.order_id ?? null,
 });
 
 const mapEmployee = (r: any): Employee => ({
@@ -435,10 +437,16 @@ export async function refreshAll(): Promise<void> {
     );
   }
 
-  const itemsByPurchase = new Map<string, { itemId: string; quantity: number; price: number }[]>();
+  const itemsByPurchase = new Map<string, PurchaseItem[]>();
   for (const pi of pItems.data ?? []) {
     const list = itemsByPurchase.get(pi.purchase_id) ?? [];
-    list.push({ itemId: pi.item_id, quantity: Number(pi.quantity), price: Number(pi.price) });
+    list.push({
+      itemId: pi.item_id ?? null,
+      orderId: pi.order_id ?? null,
+      description: pi.description ?? "",
+      quantity: Number(pi.quantity),
+      price: Number(pi.price),
+    });
     itemsByPurchase.set(pi.purchase_id, list);
   }
 
@@ -991,7 +999,8 @@ export interface NewPurchase {
   date: string;
   total: number;
   notes: string;
-  items: { itemId: string; quantity: number; price: number }[];
+  /** Stock lines carry itemId; job lines carry orderId + description. */
+  items: PurchaseItem[];
 }
 
 export async function addPurchase(p: NewPurchase): Promise<string> {
@@ -1002,7 +1011,9 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
     p_total: p.total,
     p_notes: p.notes,
     p_items: p.items.map((it) => ({
-      item_id: it.itemId,
+      item_id: it.orderId ? null : it.itemId,
+      order_id: it.orderId ?? null,
+      description: it.description ?? "",
       quantity: it.quantity,
       price: it.price,
     })),
@@ -1042,6 +1053,7 @@ export async function addExpense(e: Omit<Expense, "id">) {
   const { error } = await supabase.from("expenses").insert({
     date: e.date, category: e.category, amount: e.amount, description: e.description,
     account_id: e.accountId ?? null,
+    order_id: e.orderId ?? null,
   });
   fail(error);
   await refreshAll();
