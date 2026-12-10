@@ -70,7 +70,6 @@ export interface QuoteLine {
   glass: "single" | "double";
   glassColor: string;
   profileColor: string;
-  lockType: string;
   /** Double glass only. */
   georgian: boolean;
   mesh: MeshType;
@@ -91,6 +90,12 @@ export interface Quote {
   profileColor: string;
   /** The price list of the whole quotation when the profile is not mixed. */
   priceListId: string;
+  /** No price list: every price per m² is typed by hand (no minimum). */
+  manual?: boolean;
+  /** Taken off the lines before transport: an amount, or a % of the lines. */
+  discount?: number;
+  /** Default "pct". */
+  discountType?: "amount" | "pct";
   /** Transport, added to the lines (installation is in the price per m²). */
   transport: number;
   validUntil: string;
@@ -125,7 +130,6 @@ export interface PriceList {
 export interface QuoteConfig {
   priceLists: PriceList[];
   types: string[];
-  lockTypes: string[];
   /** Most a sales user may take off the list price per m², in %. */
   maxDiscountPct: number;
   validityDays: number;

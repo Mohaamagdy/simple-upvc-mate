@@ -263,7 +263,13 @@ export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "a
 // Quotation built in the app (0034) — A4 landscape, laid out like the old
 // Excel sheet: lines, totals, payment split, terms, notes, material makers.
 // ---------------------------------------------------------------------------
-export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en"): boolean {
+/**
+ * "lines": price per m² and total on every line.
+ * "average": no prices on the lines, only the average price per m² under them.
+ */
+export type QuotePrintMode = "lines" | "average";
+
+export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): boolean {
   const q = order.quote;
   if (!q) return false;
   const cfg = quoteConfig(s.company);
@@ -279,7 +285,9 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const profileColor = q.profileColor ?? lines0?.profileColor ?? "";
   const mixP = profile === MIX;
   const grouped = mixP || profileColor === MIX;
-  const COLS = 14;
+  const avg = mode === "average";
+  const COLS = avg ? 11 : 13;
+  const tq = QUOTE_T[lang];
 
   const row = (l: (typeof q.lines)[number]) => `<tr>
     <td class="n">${l.poz}</td>
@@ -292,10 +300,9 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>
     <td>${esc(l.glassColor)}</td>
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
-    <td>${esc(l.lockType || "—")}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
-    <td class="n">${esc(money(l.price, lang))}</td>
-    <td class="n">${esc(money(lineTotal(l), lang))}</td>
+    ${avg ? "" : `<td class="n">${esc(money(l.price, lang))}</td>
+    <td class="n">${esc(money(lineTotal(l), lang))}</td>`}
   </tr>`;
   const rows = grouped
     ? groupsOf(q.lines.map((l) => ({ ...l, group: l.group ?? 0 })))
@@ -346,19 +353,22 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("lockType"))}</th><th>${esc(t("mesh"))}</th>
-      <th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>
+      <th>${esc(t("mesh"))}</th>
+      ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
       <td colspan="5">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
-      <td colspan="6"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>
+      ${avg ? `<td colspan="4"></td>` : `<td colspan="5"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
   </table>
   <div class="totals">
     <div class="summary" style="flex:1">${pays}</div>
     <table>
+      ${avg ? `<tr><td>${esc(t("totalArea"))}</td><td class="n">${m3(tot.area)} ${esc(t("sqm"))}</td></tr>
+      <tr><td>${esc(tq.avgPerM2)}</td><td class="n">${esc(money(tot.avgPerM2, lang))}</td></tr>` : ""}
       <tr><td>${esc(t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
+      ${tot.discount > 0 ? `<tr><td>${esc(tq.discount)}${q.discountType !== "amount" ? ` (${q.discount}%)` : ""}</td><td class="n">− ${esc(money(tot.discount, lang))}</td></tr>` : ""}
       <tr><td>${esc(t("transportInstall"))}</td><td class="n">${esc(money(q.transport || 0, lang))}</td></tr>
       <tr><td><b>${esc(t("grandTotal"))}</b></td><td class="n"><b>${esc(money(tot.grandTotal, lang))}</b></td></tr>
     </table>

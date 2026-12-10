@@ -122,7 +122,6 @@ function PriceListsPage() {
     const next: QuoteConfig = {
       priceLists,
       types: textToList(g.types),
-      lockTypes: textToList(g.lockTypes),
       maxDiscountPct: num(g.maxDiscountPct),
       validityDays: Math.max(0, Math.round(num(g.validityDays))),
       defaultSplit: split,
@@ -235,9 +234,8 @@ function PriceListsPage() {
 
       <div className="card-surface mt-4 space-y-3 p-4">
         <h2 className="font-semibold">{tq("generalQuote")}</h2>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2">
           {area("types", t("windowTypes"), 4, t("onePerLine"))}
-          {area("lockTypes", t("lockTypes"), 4, t("onePerLine"))}
           <div className="grid grid-cols-2 gap-2 content-start">
             {field("maxDiscountPct", t("maxDiscountPct"))}
             {field("validityDays", t("validityDays"))}
@@ -264,7 +262,6 @@ function PriceListsPage() {
 function toForm(c: QuoteConfig) {
   return {
     types: c.types.join("\n"),
-    lockTypes: c.lockTypes.join("\n"),
     maxDiscountPct: String(c.maxDiscountPct),
     validityDays: String(c.validityDays),
     split0: String(c.defaultSplit[0]),

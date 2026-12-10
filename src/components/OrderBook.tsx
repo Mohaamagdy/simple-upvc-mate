@@ -22,6 +22,8 @@ import {
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printQuotation, printReceipt } from "@/lib/print-docs";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
+import { QUOTE_T } from "@/lib/i18n-quote";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
@@ -1268,11 +1270,26 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           )}
           <div className="flex gap-2">
             {order.quote && (
-              <Button variant="outline" onClick={() => {
-                if (!printQuotation(s, order, (k) => t(k as TKey), lang)) toast.error(t("popupBlocked"));
-              }}>
-                <Printer className="h-4 w-4 me-1" /> {t("printQuotation")}
-              </Button>
+              // Prices on every line, or only the average price per m² under them.
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline">
+                    <Printer className="h-4 w-4 me-1" /> {t("printQuotation")}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {(["lines", "average"] as const).map((mode) => (
+                    <DropdownMenuItem
+                      key={mode}
+                      onSelect={() => {
+                        if (!printQuotation(s, order, (k) => t(k as TKey), lang, mode)) toast.error(t("popupBlocked"));
+                      }}
+                    >
+                      {QUOTE_T[lang][mode === "lines" ? "printLines" : "printAverage"]}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {order.status !== "rejected" && (!isSales || order.status === "quotation") && (
               <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>

@@ -7,7 +7,7 @@ import type { CompanyInfo, MeshType, PriceList, PricedOption, Quote, QuoteConfig
  *   price per m² = profile colour + (double glass: glass colour + georgian) + plissé
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count
- *   grand total  = Σ lines + transport
+ *   grand total  = Σ lines − discount + transport
  */
 
 /** A header choice meaning "the lines differ": they are shown in groups. */
@@ -41,7 +41,6 @@ export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
     },
   ],
   types: ["جرار", "مفصلي", "قلاب", "ثابت"],
-  lockTypes: [],
   maxDiscountPct: 10,
   validityDays: 3,
   defaultSplit: [70, 20, 10],
@@ -135,7 +134,12 @@ export interface QuoteTotals {
   area: number;
   count: number;
   linesTotal: number;
+  /** Σ lines at their list prices (0 without a price list). */
+  listTotal: number;
+  discount: number;
   grandTotal: number;
+  /** Lines total ÷ area: the average price per m² on the print-out. */
+  avgPerM2: number;
   /** Advance, before installation, after installation. */
   payments: [number, number, number];
 }
@@ -144,11 +148,33 @@ export function quoteTotals(q: Quote): QuoteTotals {
   const area = Math.round(q.lines.reduce((a, l) => a + lineArea(l), 0) * 1000) / 1000;
   const count = q.lines.reduce((a, l) => a + l.count, 0);
   const linesTotal = r2(q.lines.reduce((a, l) => a + lineTotal(l), 0));
-  const grandTotal = r2(linesTotal + (q.transport || 0));
+  const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0));
+  const d = Math.max(0, q.discount || 0);
+  // A percentage unless the quotation says "amount".
+  const discount = r2(q.discountType === "amount" ? d : (linesTotal * d) / 100);
+  const grandTotal = r2(linesTotal - discount + (q.transport || 0));
   const first = r2((grandTotal * q.split[0]) / 100);
   const second = r2((grandTotal * q.split[1]) / 100);
-  // The last payment takes the rounding, so the three always add up exactly.
-  return { area, count, linesTotal, grandTotal, payments: [first, second, r2(grandTotal - first - second)] };
+  return {
+    area,
+    count,
+    linesTotal,
+    listTotal,
+    discount,
+    grandTotal,
+    avgPerM2: area > 0 ? r2(linesTotal / area) : 0,
+    // The last payment takes the rounding, so the three always add up exactly.
+    payments: [first, second, r2(grandTotal - first - second)],
+  };
+}
+
+/**
+ * How far below the price list a quotation goes in all, in % of the list:
+ * lower prices per m² plus the header discount. Sales may go to maxDiscountPct.
+ */
+export function totalDiscountPct(t: QuoteTotals): number {
+  if (!(t.listTotal > 0)) return 0;
+  return ((t.listTotal - (t.linesTotal - t.discount)) / t.listTotal) * 100;
 }
 
 /** An empty line on the first profile's default list. */
@@ -165,7 +191,6 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     glass: "double",
     glassColor: pl?.glassColors[0]?.name ?? "",
     profileColor: pl?.profileColors[0]?.name ?? "",
-    lockType: cfg.lockTypes[0] ?? "",
     georgian: false,
     mesh: "none",
     priceListId: pl?.id ?? "",

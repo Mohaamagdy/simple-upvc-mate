@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Copy, Layers, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Check, ChevronsUpDown, Copy, Layers, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -24,15 +24,17 @@ import {
   profilesOf,
   quoteConfig,
   quoteTotals,
+  totalDiscountPct,
 } from "@/lib/quote";
-import type { MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine } from "@/lib/types";
+import type { Customer, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine } from "@/lib/types";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -52,8 +54,13 @@ const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "
 const num = (v: string) => (v === "" ? 0 : Number(v));
 const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
-function reprice(cfg: QuoteConfig, l: QuoteLine): QuoteLine {
+/** The header's price-list choice meaning "no list: prices typed by hand". */
+const MANUAL = "manual";
+
+/** Re-price a line from its list; without a list only the georgian rule applies. */
+function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   if (l.glass === "single") l = { ...l, georgian: false };
+  if (manual) return { ...l, listPrice: 0 };
   const listPrice = listPricePerM2(cfg, l);
   return { ...l, listPrice, price: listPrice };
 }
@@ -139,6 +146,71 @@ function ApplyAll({ label, options, onApply, allLabel }: { label: string; option
   );
 }
 
+/** Customer picker with search by name or customer number. */
+function CustomerPicker({
+  customers,
+  value,
+  onChange,
+  placeholder,
+  searchLabel,
+  emptyLabel,
+}: {
+  customers: Customer[];
+  value: string;
+  onChange: (id: string) => void;
+  placeholder: string;
+  searchLabel: string;
+  emptyLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = (c: Customer) => `${c.customerNo ? `#${c.customerNo} ` : ""}${c.name}${c.mobile ? ` — ${c.mobile}` : ""}`;
+  const current = customers.find((c) => c.id === value);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          className="flex h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <span className={`truncate ${current ? "" : "text-muted-foreground"}`}>{current ? label(current) : placeholder}</span>
+          <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+        <Command
+          // Name or customer number; the mobile is shown but not searched.
+          filter={(itemValue, search) => {
+            const c = customers.find((x) => x.id === itemValue);
+            if (!c) return 0;
+            const q = search.trim().toLowerCase().replace(/^#/, "");
+            return c.name.toLowerCase().includes(q) || String(c.customerNo ?? "").startsWith(q) ? 1 : 0;
+          }}
+        >
+          <CommandInput placeholder={searchLabel} />
+          <CommandList>
+            <CommandEmpty>{emptyLabel}</CommandEmpty>
+            {customers.map((c) => (
+              <CommandItem
+                key={c.id}
+                value={c.id}
+                onSelect={() => {
+                  onChange(c.id);
+                  setOpen(false);
+                }}
+              >
+                <Check className={`h-4 w-4 me-2 ${c.id === value ? "opacity-100" : "opacity-0"}`} />
+                {label(c)}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function QuotationEditor({ orderId }: { orderId?: string }) {
   const t = useT();
   const lang = useLang();
@@ -210,9 +282,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const groups = useMemo(() => groupsOf(quote.lines), [quote.lines]);
 
   const renumber = (lines: QuoteLine[]) => lines.map((l, i) => ({ ...l, poz: i + 1 }));
+  const manual = !!quote.manual;
   const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
     const next = { ...l, ...patch };
-    return PRICED.some((k) => k in patch) ? reprice(cfg, next) : next;
+    return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
   };
 
   const patchLine = (i: number, patch: Partial<QuoteLine>) =>
@@ -241,12 +314,21 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       };
     });
   };
+  /** No price list: every price per m² starts empty and is typed by hand. */
+  const setManual = (on: boolean) =>
+    setQuote((q) => ({
+      ...q,
+      manual: on,
+      lines: q.lines.map((l) => (on ? { ...reprice(cfg, l, true), price: 0 } : reprice(cfg, l))),
+    }));
   const setHeaderList = (id: string) => {
+    if (id === MANUAL) return setManual(true);
+    if (id === MIX) return setManual(false);
     const pl = cfg.priceLists.find((p) => p.id === id);
     setQuote((q) => {
-      const lines = q.lines.map((l) => withPatch(l, fitTo(pl, l)));
+      const lines = q.lines.map((l) => reprice(cfg, { ...l, ...fitTo(pl, l) }));
       const profileColor = q.profileColor === MIX ? MIX : (lines[0]?.profileColor ?? q.profileColor);
-      return { ...q, lines, priceListId: id, profileColor };
+      return { ...q, lines, priceListId: id, profileColor, manual: false };
     });
   };
   const setHeaderColor = (v: string) => {
@@ -267,9 +349,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const focusCell = (row: number) =>
     setTimeout(() => document.querySelector<HTMLElement>(`[data-qrow="${row}"]`)?.focus(), 30);
 
-  /** A new row in a group takes the specs of that group's last row; sizes start empty. */
-  const copySpecs = (prev: QuoteLine, poz: number, group: number): QuoteLine =>
-    reprice(cfg, {
+  /** A new row in a group takes the specs (and a typed price) of that group's last row; sizes start empty. */
+  const copySpecs = (prev: QuoteLine, poz: number, group: number): QuoteLine => {
+    const l = reprice(cfg, {
       ...newLine(cfg, poz),
       profile: prev.profile,
       priceListId: prev.priceListId,
@@ -277,18 +359,19 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       type: prev.type,
       glass: prev.glass,
       glassColor: prev.glassColor,
-      lockType: prev.lockType,
       georgian: prev.georgian,
       mesh: prev.mesh,
       group,
-    });
+    }, manual);
+    return manual ? { ...l, price: prev.price } : l;
+  };
 
   const addLine = (group: number) => {
     const idx = quote.lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
     const at = idx.length ? idx[idx.length - 1] + 1 : quote.lines.length;
     setQuote((q) => {
       const prev = q.lines[at - 1];
-      const line = prev ? copySpecs(prev, at + 1, group) : newLine(cfg, at + 1);
+      const line = prev ? copySpecs(prev, at + 1, group) : reprice(cfg, { ...newLine(cfg, at + 1), group }, manual);
       return { ...q, lines: renumber([...q.lines.slice(0, at), line, ...q.lines.slice(at)]) };
     });
     focusCell(at);
@@ -325,11 +408,19 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     if (quote.lines.length === 0) return toast.error(t("quoteNeedsLines"));
     const bad = quote.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
     if (bad) return toast.error(`${t("quoteLineDims")} (${t("poz")} ${bad.poz})`);
-    if (!isPartner) {
+    if (manual) {
+      const noPrice = quote.lines.find((l) => !(l.price > 0));
+      if (noPrice) return toast.error(`${tq("priceRequired")} (${t("poz")} ${noPrice.poz})`);
+    }
+    if (!isPartner && !manual) {
       const low = quote.lines.find((l) => l.price < minPriceFor(cfg, l.listPrice) - 0.004);
       if (low)
         return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`);
     }
+    if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal) return toast.error(tq("discountOverLines"));
+    // Sales: lower prices per m² and the quotation discount together stay within the cap.
+    if (!isPartner && !manual && totalDiscountPct(totals) > cfg.maxDiscountPct + 0.01)
+      return toast.error(`${tq("discountTooBig")} (${cfg.maxDiscountPct}%)`);
     if (quote.split.some((p) => p < 0) || Math.abs(quote.split[0] + quote.split[1] + quote.split[2] - 100) > 0.001)
       return toast.error(t("splitMust100"));
     const fields = { customerId, date, notes, quote, total: totals.grandTotal, totalArea: totals.area, itemCount: totals.count };
@@ -379,15 +470,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   ];
   const meshOpts: Opt[] = MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) }));
   const typeOpts = opts(cfg.types);
-  const lockOpts = opts(cfg.lockTypes);
   const all = tq("applyToAll");
   const th = "p-1 text-start align-bottom font-medium";
-  const COLS = 15;
+  const COLS = 14;
+  const manualOpt: Opt = { value: MANUAL, label: tq("manual") };
 
   const row = (l: QuoteLine, i: number) => {
-    const changed = Math.abs(l.price - l.listPrice) > 0.004;
+    const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
-    const tooLow = !isPartner && l.price < minP - 0.004;
+    const tooLow = !isPartner && !manual && l.price < minP - 0.004;
     const k = onKey(i);
     return (
       <tr key={i} className="border-t border-border">
@@ -396,13 +487,6 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <td className="p-1"><NSelect value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
         <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
         <td className="p-1"><NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} /></td>
-        <td className="p-1">
-          {lockOpts.length > 0 ? (
-            <NSelect value={l.lockType} options={lockOpts} onKeyDown={k} onChange={(v) => patchLine(i, { lockType: v })} />
-          ) : (
-            <input className={cell} value={l.lockType} onKeyDown={k} onChange={(e) => patchLine(i, { lockType: e.target.value })} />
-          )}
-        </td>
         <td className="p-1 text-center">
           {l.glass === "double" ? (
             <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
@@ -422,7 +506,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               type="number"
               min={0}
               value={l.price || ""}
-              title={`${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
+              title={manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
               onKeyDown={k}
               onChange={(e) => patchLine(i, { price: num(e.target.value) })}
             />
@@ -456,8 +540,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               <>
                 <span>{t("profile")}</span>
                 <NSelect className={small} value={first.profile} options={profileOpts} onChange={(v) => setGroupProfile(g, v)} />
-                <span>{tq("priceList")}</span>
-                <NSelect className={small} value={first.priceListId} options={listOpts(first.profile)} onChange={(v) => setGroupList(g, v)} />
+                {!manual && (
+                  <>
+                    <span>{tq("priceList")}</span>
+                    <NSelect className={small} value={first.priceListId} options={listOpts(first.profile)} onChange={(v) => setGroupList(g, v)} />
+                  </>
+                )}
               </>
             )}
             <span>{t("profileColor")}</span>
@@ -493,17 +581,17 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         }
       />
 
-      <div className="card-surface mb-4 grid gap-3 p-4 sm:grid-cols-3">
+      <div className="card-surface mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label>{t("customer")}</Label>
-          <Select value={customerId || undefined} onValueChange={setCustomerId}>
-            <SelectTrigger><SelectValue placeholder={t("chooseCustomerFirst")} /></SelectTrigger>
-            <SelectContent>
-              {customers.map((c) => (
-                <SelectItem key={c.id} value={c.id}>{c.customerNo ? `#${c.customerNo} ` : ""}{c.name}{c.mobile ? ` — ${c.mobile}` : ""}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <CustomerPicker
+            customers={customers}
+            value={customerId}
+            onChange={setCustomerId}
+            placeholder={t("chooseCustomerFirst")}
+            searchLabel={tq("searchCustomer")}
+            emptyLabel={tq("noCustomer")}
+          />
         </div>
         <div>
           <Label>{t("date")}</Label>
@@ -512,6 +600,26 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <div>
           <Label>{t("validUntil")}</Label>
           <Input type="date" value={quote.validUntil} onChange={(e) => setQuote({ ...quote, validUntil: e.target.value })} />
+        </div>
+        <div>
+          <Label>{tq("discount")}</Label>
+          <div className="flex gap-1">
+            <Input
+              type="number"
+              min={0}
+              value={quote.discount || ""}
+              onChange={(e) => setQuote({ ...quote, discount: num(e.target.value) })}
+            />
+            <NSelect
+              className="h-10 w-20 shrink-0 rounded-md border border-input bg-background px-2 text-sm"
+              value={quote.discountType ?? "pct"}
+              options={[
+                { value: "pct", label: "%" },
+                { value: "amount", label: lang === "ar" ? "ج.م" : "EGP" },
+              ]}
+              onChange={(v) => setQuote({ ...quote, discountType: v as "pct" | "amount" })}
+            />
+          </div>
         </div>
         <div>
           <Label>{t("profile")}</Label>
@@ -528,9 +636,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <div>
           <Label>{tq("priceList")}</Label>
           {mixP ? (
-            <NSelect className={field} value={MIX} options={[mixOpt]} onChange={() => {}} disabled />
+            <NSelect className={field} value={manual ? MANUAL : MIX} options={[{ value: MIX, label: tq("byGroup") }, manualOpt]} onChange={setHeaderList} />
           ) : (
-            <NSelect className={field} value={quote.priceListId} options={listOpts(quote.profile)} onChange={setHeaderList} />
+            <NSelect className={field} value={manual ? MANUAL : quote.priceListId} options={[...listOpts(quote.profile), manualOpt]} onChange={setHeaderList} />
           )}
         </div>
       </div>
@@ -544,13 +652,6 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               <th className={`${th} w-24`}><ApplyAll label={t("windowType")} options={typeOpts} allLabel={all} onApply={(v) => applyAll({ type: v })} /></th>
               <th className={`${th} w-24`}><ApplyAll label={t("glass")} options={glassOpts} allLabel={all} onApply={(v) => applyAll({ glass: v as QuoteLine["glass"] })} /></th>
               <th className={`${th} w-32`}><ApplyAll label={t("glassColor")} options={allGlassColors} allLabel={all} onApply={(v) => applyAll({ glassColor: v })} /></th>
-              <th className={`${th} w-24`}>
-                {lockOpts.length > 0 ? (
-                  <ApplyAll label={t("lockType")} options={lockOpts} allLabel={all} onApply={(v) => applyAll({ lockType: v })} />
-                ) : (
-                  t("lockType")
-                )}
-              </th>
               <th className={`${th} w-12 text-center`}>{t("georgian")}</th>
               <th className={`${th} w-24`}><ApplyAll label={t("mesh")} options={meshOpts} allLabel={all} onApply={(v) => applyAll({ mesh: v as MeshType })} /></th>
               <th className={`${th} w-[72px]`}>{t("widthM")}</th>
@@ -575,7 +676,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-border font-semibold">
-              <td colSpan={10} className="p-1">
+              <td colSpan={9} className="p-1">
                 {grouped ? (
                   <Button type="button" variant="outline" size="sm" onClick={addGroup}>
                     <Layers className="h-4 w-4 me-1" /> {tq("newGroup")}
@@ -634,6 +735,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <div className="flex justify-between gap-6"><span>{t("totalArea")}</span><b className="tabular-nums">{totals.area} {t("sqm")}</b></div>
           <div className="flex justify-between gap-6"><span>{t("count")}</span><b className="tabular-nums">{totals.count}</b></div>
           <div className="flex justify-between gap-6"><span>{t("unitsTotal")}</span><b className="tabular-nums">{fmtMoney(totals.linesTotal)}</b></div>
+          {totals.discount > 0 && (
+            <div className="flex justify-between gap-6 text-destructive">
+              <span>{tq("discount")}{quote.discountType !== "amount" ? ` ${quote.discount}%` : ""}</span>
+              <b className="tabular-nums">− {fmtMoney(totals.discount)}</b>
+            </div>
+          )}
           <div className="flex justify-between gap-6"><span>{t("transportInstall")}</span><b className="tabular-nums">{fmtMoney(quote.transport || 0)}</b></div>
           <div className="flex justify-between gap-6 border-t border-border pt-2 text-lg">
             <span>{t("grandTotal")}</span><b className="tabular-nums">{fmtMoney(totals.grandTotal)}</b>
