@@ -10,35 +10,37 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as AdvancesRouteImport } from './routes/advances'
+import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as InstallationRouteImport } from './routes/installation'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as OrdersRouteImport } from './routes/orders'
-import { Route as QuotationsRouteImport } from './routes/quotations'
 import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as PayrollRouteImport } from './routes/payroll'
 import { Route as ProductionRouteImport } from './routes/production'
 import { Route as PurchasesRouteImport } from './routes/purchases'
+import { Route as QuotationsRouteImport } from './routes/quotations'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as TreasuryRouteImport } from './routes/treasury'
+import { Route as QuotationsIdRouteImport } from './routes/quotations_.$id'
+import { Route as QuotationsNewRouteImport } from './routes/quotations_.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const CustomersRoute = CustomersRouteImport.update({
-  id: '/customers',
-  path: '/customers',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AdvancesRoute = AdvancesRouteImport.update({
   id: '/advances',
   path: '/advances',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CustomersRoute = CustomersRouteImport.update({
+  id: '/customers',
+  path: '/customers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ExpensesRoute = ExpensesRouteImport.update({
@@ -61,11 +63,6 @@ const OrdersRoute = OrdersRouteImport.update({
   path: '/orders',
   getParentRoute: () => rootRouteImport,
 } as any)
-const QuotationsRoute = QuotationsRouteImport.update({
-  id: '/quotations',
-  path: '/quotations',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const PaymentsRoute = PaymentsRouteImport.update({
   id: '/payments',
   path: '/payments',
@@ -84,6 +81,11 @@ const ProductionRoute = ProductionRouteImport.update({
 const PurchasesRoute = PurchasesRouteImport.update({
   id: '/purchases',
   path: '/purchases',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuotationsRoute = QuotationsRouteImport.update({
+  id: '/quotations',
+  path: '/quotations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReportsRoute = ReportsRouteImport.update({
@@ -106,136 +108,160 @@ const TreasuryRoute = TreasuryRouteImport.update({
   path: '/treasury',
   getParentRoute: () => rootRouteImport,
 } as any)
+const QuotationsIdRoute = QuotationsIdRouteImport.update({
+  id: '/quotations_/$id',
+  path: '/quotations/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const QuotationsNewRoute = QuotationsNewRouteImport.update({
+  id: '/quotations_/new',
+  path: '/quotations/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/customers': typeof CustomersRoute
   '/advances': typeof AdvancesRoute
+  '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
-  '/quotations': typeof QuotationsRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
+  '/quotations': typeof QuotationsRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/quotations/$id': typeof QuotationsIdRoute
+  '/quotations/new': typeof QuotationsNewRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/customers': typeof CustomersRoute
   '/advances': typeof AdvancesRoute
+  '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
-  '/quotations': typeof QuotationsRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
+  '/quotations': typeof QuotationsRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/quotations/$id': typeof QuotationsIdRoute
+  '/quotations/new': typeof QuotationsNewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/customers': typeof CustomersRoute
   '/advances': typeof AdvancesRoute
+  '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/orders': typeof OrdersRoute
-  '/quotations': typeof QuotationsRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
+  '/quotations': typeof QuotationsRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/quotations_/$id': typeof QuotationsIdRoute
+  '/quotations_/new': typeof QuotationsNewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/customers'
     | '/advances'
+    | '/customers'
     | '/expenses'
     | '/installation'
     | '/inventory'
     | '/orders'
-    | '/quotations'
     | '/payments'
     | '/payroll'
     | '/production'
     | '/purchases'
+    | '/quotations'
     | '/reports'
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/quotations/$id'
+    | '/quotations/new'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/customers'
     | '/advances'
+    | '/customers'
     | '/expenses'
     | '/installation'
     | '/inventory'
     | '/orders'
-    | '/quotations'
     | '/payments'
     | '/payroll'
     | '/production'
     | '/purchases'
+    | '/quotations'
     | '/reports'
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/quotations/$id'
+    | '/quotations/new'
   id:
     | '__root__'
     | '/'
-    | '/customers'
     | '/advances'
+    | '/customers'
     | '/expenses'
     | '/installation'
     | '/inventory'
     | '/orders'
-    | '/quotations'
     | '/payments'
     | '/payroll'
     | '/production'
     | '/purchases'
+    | '/quotations'
     | '/reports'
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/quotations_/$id'
+    | '/quotations_/new'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  CustomersRoute: typeof CustomersRoute
   AdvancesRoute: typeof AdvancesRoute
+  CustomersRoute: typeof CustomersRoute
   ExpensesRoute: typeof ExpensesRoute
   InstallationRoute: typeof InstallationRoute
   InventoryRoute: typeof InventoryRoute
   OrdersRoute: typeof OrdersRoute
-  QuotationsRoute: typeof QuotationsRoute
   PaymentsRoute: typeof PaymentsRoute
   PayrollRoute: typeof PayrollRoute
   ProductionRoute: typeof ProductionRoute
   PurchasesRoute: typeof PurchasesRoute
+  QuotationsRoute: typeof QuotationsRoute
   ReportsRoute: typeof ReportsRoute
   SettingsRoute: typeof SettingsRoute
   SuppliersRoute: typeof SuppliersRoute
   TreasuryRoute: typeof TreasuryRoute
+  QuotationsIdRoute: typeof QuotationsIdRoute
+  QuotationsNewRoute: typeof QuotationsNewRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -247,18 +273,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/customers': {
-      id: '/customers'
-      path: '/customers'
-      fullPath: '/customers'
-      preLoaderRoute: typeof CustomersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/advances': {
       id: '/advances'
       path: '/advances'
       fullPath: '/advances'
       preLoaderRoute: typeof AdvancesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/customers': {
+      id: '/customers'
+      path: '/customers'
+      fullPath: '/customers'
+      preLoaderRoute: typeof CustomersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/expenses': {
@@ -289,13 +315,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/quotations': {
-      id: '/quotations'
-      path: '/quotations'
-      fullPath: '/quotations'
-      preLoaderRoute: typeof QuotationsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/payments': {
       id: '/payments'
       path: '/payments'
@@ -322,6 +341,13 @@ declare module '@tanstack/react-router' {
       path: '/purchases'
       fullPath: '/purchases'
       preLoaderRoute: typeof PurchasesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/quotations': {
+      id: '/quotations'
+      path: '/quotations'
+      fullPath: '/quotations'
+      preLoaderRoute: typeof QuotationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reports': {
@@ -352,26 +378,42 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TreasuryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/quotations_/$id': {
+      id: '/quotations_/$id'
+      path: '/quotations/$id'
+      fullPath: '/quotations/$id'
+      preLoaderRoute: typeof QuotationsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/quotations_/new': {
+      id: '/quotations_/new'
+      path: '/quotations/new'
+      fullPath: '/quotations/new'
+      preLoaderRoute: typeof QuotationsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  CustomersRoute: CustomersRoute,
   AdvancesRoute: AdvancesRoute,
+  CustomersRoute: CustomersRoute,
   ExpensesRoute: ExpensesRoute,
   InstallationRoute: InstallationRoute,
   InventoryRoute: InventoryRoute,
   OrdersRoute: OrdersRoute,
-  QuotationsRoute: QuotationsRoute,
   PaymentsRoute: PaymentsRoute,
   PayrollRoute: PayrollRoute,
   ProductionRoute: ProductionRoute,
   PurchasesRoute: PurchasesRoute,
+  QuotationsRoute: QuotationsRoute,
   ReportsRoute: ReportsRoute,
   SettingsRoute: SettingsRoute,
   SuppliersRoute: SuppliersRoute,
   TreasuryRoute: TreasuryRoute,
+  QuotationsIdRoute: QuotationsIdRoute,
+  QuotationsNewRoute: QuotationsNewRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
