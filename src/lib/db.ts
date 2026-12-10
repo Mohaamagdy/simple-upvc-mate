@@ -349,6 +349,7 @@ async function refreshForTechnician(): Promise<void> {
   const compRow = (comp.data ?? [])[0];
 
   replaceState({
+    dataLoaded: true,
     customers,
     activities: [],
     orders,
@@ -560,6 +561,7 @@ export async function refreshAll(): Promise<void> {
 
   const prev = getState();
   replaceState({
+    dataLoaded: true,
     customers: (cust.data ?? []).map(mapCustomer),
     activities: (acts.data ?? []).map(mapActivity).reverse(), // newest first
     suppliers: (supp.data ?? []).map(mapSupplier),

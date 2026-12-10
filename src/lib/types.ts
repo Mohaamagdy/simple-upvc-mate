@@ -444,6 +444,8 @@ export interface AppUser {
 }
 
 export interface AppState {
+  /** True once the first load from the database has finished. */
+  dataLoaded: boolean;
   customers: Customer[];
   /** CRM activity log, newest first. */
   activities: CustomerActivity[];

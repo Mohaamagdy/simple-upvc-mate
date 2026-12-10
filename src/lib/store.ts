@@ -9,6 +9,7 @@ import type { AppState } from "./types";
 const LANG_KEY = "upvc-workshop-lang";
 
 const defaultState: AppState = {
+  dataLoaded: false,
   customers: [],
   activities: [],
   suppliers: [],

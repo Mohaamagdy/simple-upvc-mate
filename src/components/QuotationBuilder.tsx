@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Copy, Layers, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import { addOrder, updateOrder } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
@@ -146,6 +147,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const company = useStore((s) => s.company);
   const customers = useStore((s) => s.customers);
   const orders = useStore((s) => s.orders);
+  // Customers and price lists arrive after the page may already be open (a direct link, a refresh).
+  const loaded = useStore((s) => s.dataLoaded) || !isSupabaseConfigured;
   const cfg: QuoteConfig = useMemo(() => quoteConfig(company), [company]);
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
@@ -179,9 +182,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     };
   };
 
-  // Fill the form once the data is there (a direct link may arrive before it).
+  // Fill the form once the data is there, so the first customer and the real
+  // price lists are picked, not the empty defaults.
   useEffect(() => {
-    if (ready) return;
+    if (ready || !loaded) return;
     if (orderId) {
       if (!order) return;
       setCustomerId(order.customerId);
@@ -197,7 +201,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     setQuote(blank(today));
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, orderId, order, cfg, customers]);
+  }, [ready, loaded, orderId, order, cfg, customers]);
 
   const totals = useMemo(() => quoteTotals(quote), [quote]);
   const mixP = quote.profile === MIX;
@@ -343,7 +347,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   };
 
   const BackIcon = ArrowRight; // RTL-first: "back" points right in Arabic
-  if (orderId && !order) {
+  if (!ready || (orderId && !order)) {
     return (
       <div className="card-surface p-6 text-sm text-muted-foreground">
         {tq("loading")}…{" "}
