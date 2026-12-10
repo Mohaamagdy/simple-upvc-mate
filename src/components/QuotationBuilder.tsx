@@ -524,8 +524,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           )}
         </td>
         <td className="p-1"><NSelect value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
-        <td className="p-1"><input className={cell} type="number" inputMode="decimal" step="0.01" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
-        <td className="p-1"><input className={cell} type="number" inputMode="decimal" step="0.01" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
         <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
         <td className="p-1">
@@ -569,8 +569,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <input
           className={`${cell} h-10 text-base`}
           type="number"
-          inputMode="decimal"
-          step={key === "count" ? 1 : 0.01}
+          inputMode="numeric"
+          step={1}
           min={key === "count" ? 1 : 0}
           value={l[key] || ""}
           onChange={(e) => patchLine(i, { [key]: num(e.target.value) })}

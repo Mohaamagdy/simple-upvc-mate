@@ -2,6 +2,7 @@ import { supabase } from "./supabase";
 import { replaceState, getState } from "./store";
 import { translateDbError } from "./i18n";
 import { accountBalances } from "./treasury";
+import { quoteInMm } from "./quote";
 import type {
   Account,
   AccountTransfer,
@@ -466,7 +467,7 @@ export async function refreshAll(): Promise<void> {
     date: r.date,
     expectedDate: r.expected_date ?? null,
     items: Array.isArray(r.items) ? r.items : [],
-    quote: r.quote ?? null,
+    quote: r.quote ? quoteInMm(r.quote) : null,
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
     total: Number(r.total),

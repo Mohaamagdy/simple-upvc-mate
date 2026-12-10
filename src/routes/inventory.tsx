@@ -608,9 +608,14 @@ const FIELD_ALIASES: Record<string, string[]> = {
   minStock: ["min stock", "minimum", "min", "الحد الأدنى"],
   itemCode: ["item code", "code", "sku", "كود الصنف", "الكود", "كود"],
   brand: ["brand", "الماركة", "ماركة", "العلامة التجارية"],
-  length: ["length", "length (cm)", "الطول", "الطول (سم)"],
-  width: ["width", "width (cm)", "العرض", "العرض (سم)"],
+  length: ["length", "length (mm)", "الطول", "الطول (مم)"],
+  width: ["width", "width (mm)", "العرض", "العرض (مم)"],
+  // Older templates were in centimetres: still read, converted to mm.
+  lengthCm: ["length (cm)", "الطول (سم)"],
+  widthCm: ["width (cm)", "العرض (سم)"],
 };
+
+const cmToMm = (v: number | undefined) => (v == null ? undefined : Math.round(v * 10));
 
 function ImportDialog({
   open,
@@ -640,11 +645,11 @@ function ImportDialog({
 
   const templateHeaders =
     lang === "ar"
-      ? ["الاسم", "التصنيف", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (سم)", "العرض (سم)"]
-      : ["Name", "Category", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (cm)", "Width (cm)"];
+      ? ["الاسم", "التصنيف", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (مم)", "العرض (مم)"]
+      : ["Name", "Category", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (mm)", "Width (mm)"];
 
   const downloadTemplate = () => {
-    const example = ["Example", cats[0] ?? "", 100, 50, 10, "PRF-001", "Brand X", 600, 6];
+    const example = ["Example", cats[0] ?? "", 100, 50, 10, "PRF-001", "Brand X", 6000, 60];
     const ws = XLSX.utils.aoa_to_sheet([templateHeaders, example]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inventory");
@@ -687,8 +692,8 @@ function ImportDialog({
           minStock: num(cell(r, "minStock"), 0) ?? 0,
           itemCode: String(cell(r, "itemCode") ?? "").trim() || undefined,
           brand: String(cell(r, "brand") ?? "").trim() || undefined,
-          length: num(cell(r, "length"), undefined),
-          width: num(cell(r, "width"), undefined),
+          length: num(cell(r, "length"), undefined) ?? cmToMm(num(cell(r, "lengthCm"), undefined)),
+          width: num(cell(r, "width"), undefined) ?? cmToMm(num(cell(r, "widthCm"), undefined)),
         };
         const lname = name.toLowerCase();
         let status: ParsedRow["status"] = "ready";

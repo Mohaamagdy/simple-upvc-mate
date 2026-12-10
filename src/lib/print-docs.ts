@@ -276,6 +276,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const c = s.customers.find((x) => x.id === order.customerId);
   const tot = quoteTotals(q);
   const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  const mm = (n: number) => String(Math.round(n));
   const yes = (b: boolean) => (b ? "✓" : "—");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const meshText = (m: any) => (m === true ? "✓" : !m || m === "none" ? "—" : QUOTE_T[lang][MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—");
@@ -293,8 +294,8 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     <td class="n">${l.poz}</td>
     <td>${esc(l.location)}</td>
     <td>${esc(l.type)}</td>
-    <td class="n">${m3(l.width)}</td>
-    <td class="n">${m3(l.height)}</td>
+    <td class="n">${mm(l.width)}</td>
+    <td class="n">${mm(l.height)}</td>
     <td class="n">${l.count}</td>
     <td class="n">${m3(lineArea(l))}</td>
     <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>

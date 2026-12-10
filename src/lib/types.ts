@@ -63,7 +63,7 @@ export interface QuoteLine {
   location: string;
   profile: string;
   type: string;
-  /** Metres. */
+  /** Millimetres. */
   width: number;
   height: number;
   count: number;
@@ -285,9 +285,9 @@ export interface InventoryItem {
   itemCode?: string;
   /** Optional brand / manufacturer name. */
   brand?: string;
-  /** Optional length in centimetres (cm). */
+  /** Optional length in millimetres (mm). */
   length?: number;
-  /** Optional width in centimetres (cm). */
+  /** Optional width in millimetres (mm). */
   width?: number;
 }
 

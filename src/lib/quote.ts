@@ -6,7 +6,7 @@ import type { CompanyInfo, MeshType, PriceList, PricedOption, Quote, QuoteConfig
  *
  *   price per m² = profile colour + (double glass: glass colour + georgian) + plissé
  *                  — all from the line's price list (one per profile, 0035)
- *   line total   = price per m² × width × height × count
+ *   line total   = price per m² × width × height × count   (width, height in mm)
  *   grand total  = Σ lines − discount + transport
  */
 
@@ -123,7 +123,21 @@ export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[]
   return out;
 }
 
-export const lineArea = (l: QuoteLine) => Math.round(l.width * l.height * l.count * 1000) / 1000;
+/** m², from a width and height in millimetres. */
+export const lineArea = (l: QuoteLine) => Math.round((l.width * l.height * l.count) / 1000) / 1000;
+
+/**
+ * Line sizes are millimetres. Quotations saved before that switch hold metres
+ * (no real window is 10 mm wide), so those are converted when they are read.
+ */
+export function quoteInMm(q: Quote): Quote {
+  if (!q || !Array.isArray(q.lines)) return q;
+  const mm = (v: unknown) => {
+    const n = Number(v) || 0;
+    return n > 0 && n <= 10 ? Math.round(n * 1000) : n;
+  };
+  return { ...q, lines: q.lines.map((l) => ({ ...l, width: mm(l.width), height: mm(l.height) })) };
+}
 export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l));
 
 /** The lowest price per m² a sales user may offer for this list price. */
