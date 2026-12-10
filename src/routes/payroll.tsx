@@ -811,7 +811,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
             return {
               date: d.date,
               weekday: new Date(d.date + "T00:00:00").toLocaleDateString(
-                lang === "ar" ? "ar-EG" : "en-US",
+                lang === "ar" ? "ar-EG-u-nu-latn" : "en-US",
                 { weekday: "short" },
               ),
               type:

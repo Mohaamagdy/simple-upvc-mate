@@ -133,11 +133,11 @@ export function QuotationBuilder({
     if (!customerId) return toast.error(t("chooseCustomerFirst"));
     if (quote.lines.length === 0) return toast.error(t("quoteNeedsLines"));
     const bad = quote.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
-    if (bad) return toast.error(`${t("quoteLineDims")} (Poz ${bad.poz})`);
+    if (bad) return toast.error(`${t("quoteLineDims")} (${t("poz")} ${bad.poz})`);
     if (!isPartner) {
       const low = quote.lines.find((l) => l.price < minPriceFor(cfg, l.listPrice) - 0.004);
       if (low)
-        return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (Poz ${low.poz})`);
+        return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`);
     }
     if (quote.split.some((p) => p < 0) || Math.abs(quote.split[0] + quote.split[1] + quote.split[2] - 100) > 0.001)
       return toast.error(t("splitMust100"));
@@ -203,7 +203,7 @@ export function QuotationBuilder({
             return (
               <div key={i} className="rounded-lg border border-border p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="font-semibold">Poz {l.poz}</span>
+                  <span className="font-semibold">{t("poz")} {l.poz}</span>
                   <div className="flex gap-1">
                     <Button type="button" size="icon" variant="ghost" onClick={() => copyLine(i)} aria-label={t("copyLine")} title={t("copyLine")}>
                       <Copy className="h-4 w-4" />
@@ -279,7 +279,7 @@ export function QuotationBuilder({
                 </div>
                 <div className="mt-2 flex flex-wrap items-end gap-x-6 gap-y-2 text-sm">
                   <div className="text-muted-foreground">
-                    {t("area")}: <b className="text-foreground">{lineArea(l)} m²</b>
+                    {t("area")}: <b className="text-foreground">{lineArea(l)} {t("sqm")}</b>
                   </div>
                   <div className="text-muted-foreground">
                     {t("listPrice")}: <b className="text-foreground">{fmtMoney(l.listPrice)}</b>
@@ -346,7 +346,7 @@ export function QuotationBuilder({
             </div>
           </div>
           <div className="card-surface space-y-1 p-3 text-sm">
-            <div className="flex justify-between"><span>{t("totalArea")}</span><b>{totals.area} m²</b></div>
+            <div className="flex justify-between"><span>{t("totalArea")}</span><b>{totals.area} {t("sqm")}</b></div>
             <div className="flex justify-between"><span>{t("count")}</span><b>{totals.count}</b></div>
             <div className="flex justify-between"><span>{t("unitsTotal")}</span><b>{fmtMoney(totals.linesTotal)}</b></div>
             <div className="flex justify-between"><span>{t("transportInstall")}</span><b>{fmtMoney(quote.transport || 0)}</b></div>

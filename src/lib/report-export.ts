@@ -33,9 +33,9 @@ const esc = (v: unknown) =>
   );
 
 const fmtNum = (n: number, lang: "ar" | "en") =>
-  n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const fmtPlain = (n: number, lang: "ar" | "en") => n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US");
+const fmtPlain = (n: number, lang: "ar" | "en") => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US");
 
 function cellHtml(v: Cell, lang: "ar" | "en", plain: boolean): string {
   if (v === null || v === "") return "";
@@ -48,7 +48,7 @@ function cellHtml(v: Cell, lang: "ar" | "en", plain: boolean): string {
 
 export function reportHtml(m: ReportModel, lang: "ar" | "en"): string {
   const rtl = lang === "ar";
-  const generated = new Date().toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", {
+  const generated = new Date().toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
     day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit",
   });
   const sections = m.sections.map((s) => {
@@ -172,7 +172,7 @@ export function exportReportXlsx(m: ReportModel, lang: "ar" | "en"): void {
 /** "1 نوفمبر 2026 – 30 نوفمبر 2026" from two dates. */
 export function periodLabel(start: Date, end: Date, lang: "ar" | "en"): string {
   const f = (d: Date) =>
-    d.toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
+    d.toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
   return start.getTime() <= 0 ? `${lang === "ar" ? "حتى" : "Up to"} ${f(end)}` : `${f(start)} – ${f(end)}`;
 }
 

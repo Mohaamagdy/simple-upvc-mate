@@ -204,7 +204,7 @@ export function AuditLogCard() {
               <div className="text-xs text-muted-foreground">
                 <div>
                   {fmtDate(r.at)}{" "}
-                  {new Date(r.at).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB", {
+                  {new Date(r.at).toLocaleTimeString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}

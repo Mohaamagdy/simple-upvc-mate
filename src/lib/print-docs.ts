@@ -21,10 +21,10 @@ const esc = (v: unknown) =>
   );
 
 const money = (n: number, lang: "ar" | "en") =>
-  `${n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${lang === "ar" ? "ج.م" : "EGP"}`;
+  `${n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${lang === "ar" ? "ج.م" : "EGP"}`;
 
 const day = (d: string, lang: "ar" | "en") =>
-  new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
+  new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
     day: "numeric", month: "long", year: "numeric",
   });
 
@@ -232,7 +232,7 @@ export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "a
   const emp = s.employees.find((e) => e.id === a.employeeId);
   const words = lang === "ar" ? arabicAmountWords(a.amount) : englishAmountWords(a.amount);
   const monthLabel = (m: string) =>
-    new Date(`${m}-01T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { month: "long", year: "numeric" });
+    new Date(`${m}-01T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { month: "long", year: "numeric" });
 
   const plan = a.repayMethod === "salary"
     ? `${t("repaySalary")} — ${t("installment")}: ${money(a.installment ?? 0, lang)} × ${monthsFor(a.amount, a.installment ?? 0)} — ${t("startMonth")}: ${a.startMonth ? monthLabel(a.startMonth) : "—"}`
@@ -268,7 +268,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const cfg = quoteConfig(s.company);
   const c = s.customers.find((x) => x.id === order.customerId);
   const tot = quoteTotals(q);
-  const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
   const yes = (b: boolean) => (b ? "✓" : "—");
 
   const rows = q.lines.map((l) => `<tr>
@@ -323,7 +323,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   </div>
   <table>
     <thead><tr>
-      <th>Poz</th><th>${esc(t("location"))}</th><th>${esc(t("profile"))}</th><th>${esc(t("windowType"))}</th>
+      <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("profile"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
       <th>${esc(t("profileColor"))}</th><th>${esc(t("lockType"))}</th><th>${esc(t("mesh"))}</th>

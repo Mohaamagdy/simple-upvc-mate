@@ -44,7 +44,7 @@ function inDays(n: number): string {
 
 /** "الخميس 3 ديسمبر 2026" / "Thursday 3 December 2026". */
 function spellDate(day: string, lang: "ar" | "en"): string {
-  return new Date(`${day}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
+  return new Date(`${day}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
     weekday: "long",
     day: "numeric",
     month: "long",
