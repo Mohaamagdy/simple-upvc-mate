@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { KeyRound, Plus, Trash2, UserCheck, UserMinus, UserPlus } from "lucide-react";
+import { KeyRound, Pencil, Plus, Trash2, UserCheck, UserMinus, UserPlus } from "lucide-react";
 import { useStore, getState } from "@/lib/store";
 import { employeeAdvanceBalance } from "@/lib/advances";
 import {
@@ -8,6 +8,7 @@ import {
   addEmployee,
   deleteEmployee,
   setEmployeeActive,
+  updateEmployee,
   addCategory,
   deleteCategory,
   createUser,
@@ -41,7 +42,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import type { UserRole } from "@/lib/types";
+import type { Employee, UserRole } from "@/lib/types";
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -411,11 +412,49 @@ function EmployeesCard() {
   const [role, setRole] = useState("");
   const [salary, setSalary] = useState(0);
   const [attId, setAttId] = useState("");
+  const advances = useStore((s) => s.advances);
+  const [editing, setEditing] = useState<Employee | null>(null);
+  const [ef, setEf] = useState({ name: "", role: "", baseSalary: 0, attendanceId: "" });
 
-  const hasPayroll = (id: string) => payroll.some((p) => p.employeeId === id);
+  // Salary or advance history: the row must stay (deactivate instead).
+  const hasPayroll = (id: string) =>
+    payroll.some((p) => p.employeeId === id) || advances.some((a) => a.employeeId === id);
+
+  /** The fingerprint number maps attendance to a person — two people can't share one. */
+  const attIdTakenBy = (attendanceId: string, exceptId?: string) => {
+    const v = attendanceId.trim();
+    if (!v) return null;
+    return employees.find((e) => e.id !== exceptId && (e.attendanceId ?? "").trim() === v) ?? null;
+  };
+
+  const openEdit = (e: Employee) => {
+    setEditing(e);
+    setEf({ name: e.name, role: e.role ?? "", baseSalary: e.baseSalary, attendanceId: e.attendanceId ?? "" });
+  };
+
+  const saveEdit = async () => {
+    if (!editing) return;
+    if (!ef.name.trim()) return toast.error(t("name"));
+    const taken = attIdTakenBy(ef.attendanceId, editing.id);
+    if (taken) return toast.error(`${t("deviceIdTaken")} ${taken.name}`);
+    try {
+      await updateEmployee(editing.id, {
+        name: ef.name.trim(),
+        role: ef.role.trim(),
+        baseSalary: ef.baseSalary,
+        attendanceId: ef.attendanceId.trim() || null,
+      });
+      setEditing(null);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const add = async () => {
     if (!name.trim()) return;
+    const taken = attIdTakenBy(attId);
+    if (taken) return toast.error(`${t("deviceIdTaken")} ${taken.name}`);
     try {
       await addEmployee({ name, role, baseSalary: salary, attendanceId: attId || null, active: true });
       setName("");
@@ -495,6 +534,9 @@ function EmployeesCard() {
               </div>
             </div>
             <div className="flex shrink-0 gap-1">
+              <Button variant="ghost" size="icon" onClick={() => openEdit(e)} aria-label={t("edit")}>
+                <Pencil className="h-4 w-4" />
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"
@@ -517,6 +559,44 @@ function EmployeesCard() {
           </li>
         ))}
       </ul>
+
+      <Dialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("edit")} — {editing?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>{t("name")}</Label>
+              <Input value={ef.name} onChange={(e) => setEf({ ...ef, name: e.target.value })} />
+            </div>
+            <div>
+              <Label>{t("role")}</Label>
+              <Input value={ef.role} onChange={(e) => setEf({ ...ef, role: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>{t("baseSalary")}</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={ef.baseSalary}
+                  onChange={(e) => setEf({ ...ef, baseSalary: Number(e.target.value) })}
+                />
+              </div>
+              <div>
+                <Label>{t("deviceId")}</Label>
+                <Input value={ef.attendanceId} onChange={(e) => setEf({ ...ef, attendanceId: e.target.value })} />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("baseSalaryEditHint")}</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)}>{t("cancel")}</Button>
+            <Button onClick={saveEdit}>{t("save")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
