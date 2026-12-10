@@ -18,6 +18,8 @@ import { openAttendanceReport } from "@/lib/attendance-report";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
+import { EmployeesCard } from "@/components/EmployeesCard";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -232,6 +234,15 @@ function Payroll() {
         }
       />
 
+      <Tabs defaultValue="month">
+        <TabsList className="mb-4">
+          <TabsTrigger value="month">{t("monthPayroll")}</TabsTrigger>
+          <TabsTrigger value="employees">{t("employees")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="employees">
+          <EmployeesCard />
+        </TabsContent>
+        <TabsContent value="month">
       <div className="flex flex-wrap gap-3 items-end mb-4">
         <div>
           <Label>{t("month")}</Label>
@@ -455,6 +466,8 @@ function Payroll() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
