@@ -20,7 +20,8 @@ import {
   updateOrder,
 } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
-import { printReceipt } from "@/lib/print-docs";
+import { printQuotation, printReceipt } from "@/lib/print-docs";
+import { QuotationBuilder } from "@/components/QuotationBuilder";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
@@ -138,6 +139,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const quotes = mode === "quotations";
   const statuses = quotes ? QUOTE_STATUSES : JOB_STATUSES;
   const [open, setOpen] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
   const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
@@ -145,7 +147,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   // The header's "New quotation" button links here with #new.
   const location = useRouterState({ select: (s) => s.location });
   useEffect(() => {
-    if (quotes && location.hash === "new") setOpen(true);
+    if (quotes && location.hash === "new") setBuilderOpen(true);
   }, [location, quotes]);
 
   const sortedOrders = useMemo(
@@ -183,9 +185,14 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
         title={t(quotes ? "quotations" : "orders")}
         action={
           quotes ? (
-            <Button onClick={() => setOpen(true)} disabled={customers.length === 0}>
-              <Plus className="h-4 w-4 me-1" /> {t("addQuotation")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => setOpen(true)} disabled={customers.length === 0}>
+                <Upload className="h-4 w-4 me-1" /> {t("quoteFromFile")}
+              </Button>
+              <Button onClick={() => setBuilderOpen(true)} disabled={customers.length === 0}>
+                <Plus className="h-4 w-4 me-1" /> {t("newQuotation")}
+              </Button>
+            </div>
           ) : !isSales ? (
             <Button variant="outline" onClick={() => setLegacyOpen(true)} disabled={customers.length === 0}>
               <Plus className="h-4 w-4 me-1" /> {t("existingJob")}
@@ -315,6 +322,9 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       )}
 
       {quotes && <NewDocumentSetDialog open={open} setOpen={setOpen} />}
+      {quotes && (
+        <QuotationBuilder open={builderOpen} setOpen={setBuilderOpen} onSaved={(id) => setViewId(id)} />
+      )}
       {!quotes && !isSales && <NewDocumentSetDialog open={legacyOpen} setOpen={setLegacyOpen} legacy />}
       <DocumentSetDetail id={viewId} onClose={() => setViewId(null)} />
     </div>
@@ -1257,13 +1267,25 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             <span />
           )}
           <div className="flex gap-2">
+            {order.quote && (
+              <Button variant="outline" onClick={() => {
+                if (!printQuotation(s, order, (k) => t(k as TKey), lang)) toast.error(t("popupBlocked"));
+              }}>
+                <Printer className="h-4 w-4 me-1" /> {t("printQuotation")}
+              </Button>
+            )}
             {order.status !== "rejected" && (!isSales || order.status === "quotation") && (
               <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>
             )}
             <Button variant="outline" onClick={onClose}>{t("close")}</Button>
           </div>
         </DialogFooter>
-        <EditOrderDialog order={order} open={editing} setOpen={setEditing} />
+        {/* A quotation built in the app is edited line by line while it is still a quotation. */}
+        {order.quote && order.status === "quotation" ? (
+          <QuotationBuilder open={editing} setOpen={setEditing} order={order} />
+        ) : (
+          <EditOrderDialog order={order} open={editing} setOpen={setEditing} />
+        )}
       </DialogContent>
     </Dialog>
   );

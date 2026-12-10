@@ -57,6 +57,62 @@ export interface OrderItem {
   price: number;
 }
 
+/** One window/door on a quotation built in the app (0034). */
+export interface QuoteLine {
+  poz: number;
+  location: string;
+  profile: string;
+  type: string;
+  /** Metres. */
+  width: number;
+  height: number;
+  count: number;
+  glass: "single" | "double";
+  glassColor: string;
+  profileColor: string;
+  lockType: string;
+  /** Double glass only. */
+  georgian: boolean;
+  mesh: boolean;
+  /** Price per m² from the price list at the time of quoting. */
+  listPrice: number;
+  /** Price per m² actually offered. */
+  price: number;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  /** Transport & installation, added to the lines. */
+  transport: number;
+  validUntil: string;
+  /** Payment split in %: advance, before installation, after installation. */
+  split: [number, number, number];
+}
+
+export interface PricedOption {
+  name: string;
+  price: number;
+}
+
+/** Quotation price list and texts (company_settings.quote_config). */
+export interface QuoteConfig {
+  profiles: string[];
+  /** Base price per m² by profile colour. */
+  profileColors: PricedOption[];
+  /** Extra per m² for DOUBLE glass in this colour; single glass adds nothing. */
+  glassColors: PricedOption[];
+  georgianPrice: number;
+  meshPrice: number;
+  types: string[];
+  lockTypes: string[];
+  /** Most a sales user may take off the list price per m², in %. */
+  maxDiscountPct: number;
+  validityDays: number;
+  defaultSplit: [number, number, number];
+  terms: string;
+  notes: string;
+}
+
 export interface OrderAttachment {
   id: string;
   name: string;
@@ -94,6 +150,8 @@ export interface Order {
   /** Paid before the system went live (0032). Included in `paid`; never in the treasury. */
   openingPaid?: number;
   attachments?: OrderAttachment[];
+  /** Built in the app (0034); null/undefined = an Excel-file quotation. */
+  quote?: Quote | null;
   /** Stamped by the shop floor and the accountant — never typed by hand. */
   productionStartedAt?: string | null;
   productionEndedAt?: string | null;
@@ -342,6 +400,8 @@ export interface CompanyInfo {
   phone: string;
   address: string;
   currency: string;
+  /** Raw from the database; read through quoteConfig() which fills defaults. */
+  quoteConfig?: Partial<QuoteConfig>;
 }
 
 export type UserRole = "partner" | "accountant" | "technician" | "sales";

@@ -17,6 +17,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { AuditLogCard } from "@/components/AuditLog";
+import { QuoteSettingsCard } from "@/components/QuoteSettingsCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -53,6 +54,7 @@ function Settings() {
       <div className="grid lg:grid-cols-2 gap-4">
         <UsersCard />
         <CompanyCard />
+        <QuoteSettingsCard />
         <CategoryList
           title={t("expenseCategories")}
           items={s.expenseCategories}

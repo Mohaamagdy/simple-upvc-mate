@@ -33,6 +33,7 @@ import type {
   EmployeeAdvance,
   AdvanceRepayment,
   CompanyInfo,
+  Quote,
   UserRole,
 } from "./types";
 
@@ -383,6 +384,7 @@ async function refreshForTechnician(): Promise<void> {
             phone: compRow.phone,
             address: compRow.address,
             currency: compRow.currency || "ج.م",
+            quoteConfig: compRow.quote_config ?? {},
           },
         }
       : {}),
@@ -463,6 +465,7 @@ export async function refreshAll(): Promise<void> {
     date: r.date,
     expectedDate: r.expected_date ?? null,
     items: Array.isArray(r.items) ? r.items : [],
+    quote: r.quote ?? null,
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
     total: Number(r.total),
@@ -538,6 +541,7 @@ export async function refreshAll(): Promise<void> {
         phone: compRow.phone,
         address: compRow.address,
         currency: compRow.currency || "ج.م",
+        quoteConfig: compRow.quote_config ?? {},
       }
     : undefined;
 
@@ -786,6 +790,8 @@ export interface NewOrder {
   /** Money users only: paid before the system went live (0032). */
   openingPaid?: number;
   items?: { description: string; quantity: number; price: number }[];
+  /** Built in the app (0034). */
+  quote?: Quote | null;
 }
 
 export async function addOrder(o: NewOrder): Promise<string> {
@@ -803,6 +809,7 @@ export async function addOrder(o: NewOrder): Promise<string> {
     status: o.status,
     notes: o.notes,
     items: o.items ?? [],
+    ...(o.quote ? { quote: o.quote } : {}),
     ...(o.openingPaid ? { opening_paid: o.openingPaid } : {}),
   }).select("id").single();
   fail(error);
@@ -824,6 +831,7 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
   if (o.materialBudget !== undefined) patch.material_budget = o.materialBudget;
   if (o.notes !== undefined) patch.notes = o.notes;
   if (o.items !== undefined) patch.items = o.items;
+  if (o.quote !== undefined) patch.quote = o.quote;
   if (o.openingPaid !== undefined) patch.opening_paid = o.openingPaid;
   const { error } = await supabase.from("orders").update(patch).eq("id", id);
   fail(error);
@@ -1337,6 +1345,7 @@ export async function updateCompany(c: Partial<CompanyInfo>) {
   if (c.phone !== undefined) patch.phone = c.phone;
   if (c.address !== undefined) patch.address = c.address;
   if (c.currency !== undefined) patch.currency = c.currency;
+  if (c.quoteConfig !== undefined) patch.quote_config = c.quoteConfig;
   const { error } = await supabase
     .from("company_settings").update(patch).eq("id", 1);
   fail(error);

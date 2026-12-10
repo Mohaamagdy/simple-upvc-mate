@@ -4,7 +4,9 @@
  * print dialog (where it can be saved as PDF) — same approach as the payroll
  * report, no dependencies.
  */
-import type { AppState, EmployeeAdvance, Payment } from "./types";
+import type { AppState, EmployeeAdvance, Order, Payment } from "./types";
+import { lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { SUPPLIER_LOGOS } from "./supplier-logos";
 import { monthsFor } from "./advances";
 import { isSold } from "./finance";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
@@ -26,7 +28,7 @@ const day = (d: string, lang: "ar" | "en") =>
     day: "numeric", month: "long", year: "numeric",
   });
 
-function page(lang: "ar" | "en", title: string, body: string, s: AppState, size: "A4" | "A5" = "A4"): string {
+function page(lang: "ar" | "en", title: string, body: string, s: AppState, size: "A4" | "A5" | "A4 landscape" = "A4"): string {
   const rtl = lang === "ar";
   const c = s.company;
   return `<!doctype html>
@@ -254,4 +256,98 @@ export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "a
   </div>
 </div>`;
   return open(page(lang, `${t("advanceForm")} ${a.advanceNo}`, body, s, "A5"));
+}
+
+// ---------------------------------------------------------------------------
+// Quotation built in the app (0034) — A4 landscape, laid out like the old
+// Excel sheet: lines, totals, payment split, terms, notes, material makers.
+// ---------------------------------------------------------------------------
+export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en"): boolean {
+  const q = order.quote;
+  if (!q) return false;
+  const cfg = quoteConfig(s.company);
+  const c = s.customers.find((x) => x.id === order.customerId);
+  const tot = quoteTotals(q);
+  const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  const yes = (b: boolean) => (b ? "✓" : "—");
+
+  const rows = q.lines.map((l) => `<tr>
+    <td class="n">${l.poz}</td>
+    <td>${esc(l.location)}</td>
+    <td>${esc(l.profile)}</td>
+    <td>${esc(l.type)}</td>
+    <td class="n">${m3(l.width)}</td>
+    <td class="n">${m3(l.height)}</td>
+    <td class="n">${l.count}</td>
+    <td class="n">${m3(lineArea(l))}</td>
+    <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>
+    <td>${esc(l.glassColor)}</td>
+    <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
+    <td>${esc(l.profileColor)}</td>
+    <td>${esc(l.lockType || "—")}</td>
+    <td class="n">${yes(l.mesh)}</td>
+    <td class="n">${esc(money(l.price, lang))}</td>
+    <td class="n">${esc(money(lineTotal(l), lang))}</td>
+  </tr>`).join("");
+
+  const lines = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
+  const terms = lines(cfg.terms).map((x) => `<li>${esc(x)}</li>`).join("");
+  const notes = lines(cfg.notes).map((x) => `<li>${esc(x)}</li>`).join("");
+  const payLabels = [t("payAdvance"), t("payBeforeInstall"), t("payAfterInstall")];
+  const pays = q.split.map((pct, i) => `<div>${esc(payLabels[i])} (${pct}%)<b>${esc(money(tot.payments[i], lang))}</b></div>`).join("");
+
+  const body = `<div class="doc q">
+  <style>
+    .q { font-size: 10.5px; padding: 8mm 10mm; }
+    .q table th, .q table td { padding: 3px 4px; }
+    .q .meta { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 6px; }
+    .q .meta span b { margin-inline-start: 4px; }
+    .q .totals { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; align-items: flex-start; }
+    .q .totals table { width: auto; min-width: 260px; margin: 0; }
+    .q ol, .q ul { margin: 4px 0; padding-inline-start: 18px; line-height: 1.6; }
+    .q .cols { display: flex; gap: 16px; margin-top: 8px; }
+    .q .cols > div { flex: 1; }
+    .q .logos { display: flex; gap: 22px; align-items: center; justify-content: center; margin-top: 10px; }
+    .q .logos img { height: 30px; width: auto; }
+    .q .valid { color: #B91C1C; font-weight: 700; margin-top: 6px; }
+  </style>
+  %%HEADER%%
+  <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
+  <div class="meta">
+    <span>${esc(t("customer"))}:<b>${esc(c?.name ?? "—")}</b></span>
+    ${c?.mobile ? `<span>${esc(t("mobile"))}:<b>${esc(c.mobile)}</b></span>` : ""}
+    ${c?.address ? `<span>${esc(t("address"))}:<b>${esc(c.address)}</b></span>` : ""}
+    <span>${esc(t("date"))}:<b>${esc(day(order.date, lang))}</b></span>
+    <span>${esc(t("validUntil"))}:<b>${esc(day(q.validUntil, lang))}</b></span>
+  </div>
+  <table>
+    <thead><tr>
+      <th>Poz</th><th>${esc(t("location"))}</th><th>${esc(t("profile"))}</th><th>${esc(t("windowType"))}</th>
+      <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
+      <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
+      <th>${esc(t("profileColor"))}</th><th>${esc(t("lockType"))}</th><th>${esc(t("mesh"))}</th>
+      <th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr>
+      <td colspan="6">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
+      <td colspan="7"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>
+    </tr></tfoot>
+  </table>
+  <div class="totals">
+    <div class="summary" style="flex:1">${pays}</div>
+    <table>
+      <tr><td>${esc(t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
+      <tr><td>${esc(t("transportInstall"))}</td><td class="n">${esc(money(q.transport || 0, lang))}</td></tr>
+      <tr><td><b>${esc(t("grandTotal"))}</b></td><td class="n"><b>${esc(money(tot.grandTotal, lang))}</b></td></tr>
+    </table>
+  </div>
+  <div class="valid">${esc(t("quoteValidNote"))} ${esc(day(q.validUntil, lang))}</div>
+  <div class="cols">
+    ${terms ? `<div><b>${esc(t("contractTerms"))}</b><ol>${terms}</ol></div>` : ""}
+    ${notes ? `<div><b>${esc(t("specNotes"))}</b><ul>${notes}</ul></div>` : ""}
+  </div>
+  <div class="logos">${SUPPLIER_LOGOS.map((src) => `<img src="${src}" alt="" />`).join("")}</div>
+</div>`;
+  return open(page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape"));
 }
