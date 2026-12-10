@@ -1,0 +1,276 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { Copy, Plus, Star, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { useStore } from "@/lib/store";
+import { updateCompany } from "@/lib/db";
+import { useLang, useT } from "@/lib/i18n";
+import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import { profilesOf, quoteConfig } from "@/lib/quote";
+import type { PriceList, PricedOption, QuoteConfig } from "@/lib/types";
+import { PageHeader } from "@/components/ui-bits";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+
+/**
+ * Quotation price lists (0035): one or more per profile, one of them the
+ * profile's default, plus the general quotation settings that used to sit in
+ * Settings. Everything is saved in company_settings.quote_config.
+ */
+export const Route = createFileRoute("/price-lists")({
+  component: PriceListsPage,
+});
+
+const num = (v: string) => (v === "" ? 0 : Number(v));
+const textToList = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
+
+/** Editable "name — price" rows. */
+function PricedRows({
+  label,
+  rows,
+  onChange,
+  tq,
+}: {
+  label: string;
+  rows: PricedOption[];
+  onChange: (rows: PricedOption[]) => void;
+  tq: (k: QuoteTKey) => string;
+}) {
+  const set = (i: number, patch: Partial<PricedOption>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  return (
+    <div>
+      <Label>{label}</Label>
+      <div className="mt-1 space-y-1">
+        {rows.map((r, i) => (
+          <div key={i} className="flex gap-1">
+            <Input className="h-8" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
+            <Input className="h-8 w-28 shrink-0" type="number" min={0} placeholder={tq("price")} value={r.price || ""} onChange={(e) => set(i, { price: num(e.target.value) })} />
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => onChange(rows.filter((_, idx) => idx !== i))}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onChange([...rows, { name: "", price: 0 }])}>
+          <Plus className="h-3.5 w-3.5 me-1" /> {tq("addRow")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PriceListsPage() {
+  const t = useT();
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const company = useStore((s) => s.company);
+  const cfg = useMemo(() => quoteConfig(company), [company]);
+
+  const [lists, setLists] = useState<PriceList[]>(cfg.priceLists);
+  const [g, setG] = useState(() => toForm(cfg));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    setLists(cfg.priceLists);
+    setG(toForm(cfg));
+  }, [cfg]);
+
+  const patchList = (id: string, patch: Partial<PriceList>) =>
+    setLists((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  /** One default per profile. */
+  const makeDefault = (pl: PriceList) =>
+    setLists((ls) => ls.map((l) => (l.profile === pl.profile ? { ...l, isDefault: l.id === pl.id } : l)));
+  const copyList = (pl: PriceList) =>
+    setLists((ls) => [...ls, { ...structuredClone(pl), id: newId(), name: `${pl.name} (2)`, isDefault: false }]);
+  const addList = () => {
+    const base = lists[lists.length - 1];
+    setLists((ls) => [
+      ...ls,
+      {
+        id: newId(),
+        name: "",
+        profile: "",
+        isDefault: false,
+        profileColors: base ? structuredClone(base.profileColors) : [],
+        glassColors: base ? structuredClone(base.glassColors) : [],
+        georgianPrice: base?.georgianPrice ?? 0,
+        plissePrice: base?.plissePrice ?? 0,
+      },
+    ]);
+  };
+
+  const save = async () => {
+    if (lists.length === 0) return toast.error(tq("needOneList"));
+    const clean = lists.map((l) => ({
+      ...l,
+      name: l.name.trim(),
+      profile: l.profile.trim(),
+      profileColors: l.profileColors.map((c) => ({ ...c, name: c.name.trim() })),
+      glassColors: l.glassColors.map((c) => ({ ...c, name: c.name.trim() })),
+    }));
+    if (clean.some((l) => !l.name || !l.profile || [...l.profileColors, ...l.glassColors].some((c) => !c.name)))
+      return toast.error(tq("listNeedsNames"));
+    // Every profile keeps exactly one default: the marked one, else its first list.
+    const priceLists = clean.map((l) => {
+      const mine = clean.filter((x) => x.profile === l.profile);
+      const def = mine.find((x) => x.isDefault) ?? mine[0];
+      return { ...l, isDefault: l.id === def.id };
+    });
+    const split = [num(g.split0), num(g.split1), num(g.split2)] as [number, number, number];
+    if (split.some((p) => p < 0) || Math.abs(split[0] + split[1] + split[2] - 100) > 0.001) return toast.error(t("splitMust100"));
+    const next: QuoteConfig = {
+      priceLists,
+      types: textToList(g.types),
+      lockTypes: textToList(g.lockTypes),
+      maxDiscountPct: num(g.maxDiscountPct),
+      validityDays: Math.max(0, Math.round(num(g.validityDays))),
+      defaultSplit: split,
+      terms: g.terms.trim(),
+      notes: g.notes.trim(),
+    };
+    setSaving(true);
+    try {
+      await updateCompany({ quoteConfig: next });
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const profiles = profilesOf({ ...cfg, priceLists: lists });
+  const area = (k: keyof typeof g, label: string, rows = 4, hint?: string) => (
+    <div>
+      <Label>{label}</Label>
+      <Textarea rows={rows} value={g[k]} onChange={(e) => setG({ ...g, [k]: e.target.value })} />
+      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+  const field = (k: keyof typeof g, label: string) => (
+    <div>
+      <Label>{label}</Label>
+      <Input type="number" min={0} value={g[k]} onChange={(e) => setG({ ...g, [k]: e.target.value })} />
+    </div>
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title={t("priceLists")}
+        subtitle={tq("priceListsHint")}
+        action={
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={addList}>
+              <Plus className="h-4 w-4 me-1" /> {tq("newList")}
+            </Button>
+            <Button onClick={save} disabled={saving}>{t("save")}</Button>
+          </div>
+        }
+      />
+
+      <datalist id="profiles-list">
+        {profiles.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {lists.map((pl) => (
+          <div key={pl.id} className="card-surface space-y-3 p-4">
+            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <div>
+                <Label>{t("profile")}</Label>
+                <Input list="profiles-list" value={pl.profile} onChange={(e) => patchList(pl.id, { profile: e.target.value })} />
+              </div>
+              <div>
+                <Label>{tq("listName")}</Label>
+                <Input value={pl.name} onChange={(e) => patchList(pl.id, { name: e.target.value })} />
+              </div>
+              <div className="flex items-end gap-1">
+                <Button
+                  type="button"
+                  variant={pl.isDefault ? "default" : "outline"}
+                  size="sm"
+                  className="h-10"
+                  onClick={() => makeDefault(pl)}
+                  title={tq("isDefault")}
+                >
+                  <Star className={`h-4 w-4 me-1 ${pl.isDefault ? "fill-current" : ""}`} /> {tq("isDefault")}
+                </Button>
+                <Button type="button" size="icon" variant="ghost" className="h-10 w-10" onClick={() => copyList(pl)} title={tq("copyList")} aria-label={tq("copyList")}>
+                  <Copy className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-10 w-10"
+                  onClick={() => setLists((ls) => ls.filter((l) => l.id !== pl.id))}
+                  title={tq("deleteList")}
+                  aria-label={tq("deleteList")}
+                >
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </Button>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <PricedRows label={t("profileColorPrices")} rows={pl.profileColors} onChange={(rows) => patchList(pl.id, { profileColors: rows })} tq={tq} />
+              <PricedRows label={t("glassColorPrices")} rows={pl.glassColors} onChange={(rows) => patchList(pl.id, { glassColors: rows })} tq={tq} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label>{t("georgianPrice")}</Label>
+                <Input type="number" min={0} value={pl.georgianPrice || ""} onChange={(e) => patchList(pl.id, { georgianPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("plissePrice")}</Label>
+                <Input type="number" min={0} value={pl.plissePrice || ""} onChange={(e) => patchList(pl.id, { plissePrice: num(e.target.value) })} />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card-surface mt-4 space-y-3 p-4">
+        <h2 className="font-semibold">{tq("generalQuote")}</h2>
+        <div className="grid gap-3 md:grid-cols-3">
+          {area("types", t("windowTypes"), 4, t("onePerLine"))}
+          {area("lockTypes", t("lockTypes"), 4, t("onePerLine"))}
+          <div className="grid grid-cols-2 gap-2 content-start">
+            {field("maxDiscountPct", t("maxDiscountPct"))}
+            {field("validityDays", t("validityDays"))}
+          </div>
+        </div>
+        <div>
+          <Label>{t("defaultSplit")}</Label>
+          <div className="grid max-w-md grid-cols-3 gap-2">
+            {field("split0", `${t("payAdvance")} %`)}
+            {field("split1", `${t("payBeforeInstall")} %`)}
+            {field("split2", `${t("payAfterInstall")} %`)}
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {area("terms", t("contractTerms"), 7)}
+          {area("notes", t("specNotes"), 7)}
+        </div>
+        <Button onClick={save} disabled={saving}>{t("save")}</Button>
+      </div>
+    </div>
+  );
+}
+
+function toForm(c: QuoteConfig) {
+  return {
+    types: c.types.join("\n"),
+    lockTypes: c.lockTypes.join("\n"),
+    maxDiscountPct: String(c.maxDiscountPct),
+    validityDays: String(c.validityDays),
+    split0: String(c.defaultSplit[0]),
+    split1: String(c.defaultSplit[1]),
+    split2: String(c.defaultSplit[2]),
+    terms: c.terms,
+    notes: c.notes,
+  };
+}

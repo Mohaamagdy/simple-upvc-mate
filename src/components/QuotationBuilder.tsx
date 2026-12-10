@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Copy, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Copy, Layers, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { addOrder, updateOrder } from "@/lib/db";
@@ -8,17 +8,24 @@ import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { fmtMoney, todayISO } from "@/lib/format";
 import {
+  MESH_TYPES,
+  MIX,
   addDays,
+  defaultListFor,
+  groupsOf,
   lineArea,
   lineTotal,
+  listOf,
   listPricePerM2,
+  listsFor,
   minPriceFor,
   newLine,
+  profilesOf,
   quoteConfig,
   quoteTotals,
 } from "@/lib/quote";
-import type { Order, Quote, QuoteConfig, QuoteLine } from "@/lib/types";
-import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import type { MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine } from "@/lib/types";
+import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,21 +34,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /**
- * Quotation editor (0034) — a full page, laid out like the Excel sheet it
- * replaces: one row per window with ALL its specs visible, because windows in
- * one quotation often differ (kitchen glass, a bedroom in another colour).
+ * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
+ * replaces.
  *
- *   - a new row copies the specs of the row above; only the sizes are empty;
- *   - Tab moves across, Enter on the last row adds a row;
- *   - "apply to all" under a column header sets that spec on every row.
- *
- * Prices come from the price list in Settings; sales may go down to the
- * allowed discount only. Saving writes the order's total, area and count.
+ *   - Profile and profile colour are chosen ONCE in the header. "Mix" instead
+ *     splits the lines into groups, each under one row that names its profile,
+ *     colour and price list — on screen and on the print-out.
+ *   - Every price comes from the line's price list (one or more per profile,
+ *     see /price-lists).
+ *   - A new row copies the row above; Tab moves across; Enter on the last row
+ *     of a group adds a row to that group.
  */
 
 /** Specs that decide the list price: changing one re-prices the line. */
-const PRICED: (keyof QuoteLine)[] = ["profileColor", "glass", "glassColor", "georgian", "mesh"];
+const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "glass", "glassColor", "georgian", "mesh"];
 const num = (v: string) => (v === "" ? 0 : Number(v));
+const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
 function reprice(cfg: QuoteConfig, l: QuoteLine): QuoteLine {
   if (l.glass === "single") l = { ...l, georgian: false };
@@ -49,11 +57,40 @@ function reprice(cfg: QuoteConfig, l: QuoteLine): QuoteLine {
   return { ...l, listPrice, price: listPrice };
 }
 
+/** Moving a line to another list: keep its colours if that list has them. */
+function fitTo(pl: PriceList | undefined, l: Pick<QuoteLine, "profileColor" | "glassColor">): Partial<QuoteLine> {
+  if (!pl) return {};
+  return {
+    profile: pl.profile,
+    priceListId: pl.id,
+    profileColor: pl.profileColors.some((c) => c.name === l.profileColor) ? l.profileColor : (pl.profileColors[0]?.name ?? ""),
+    glassColor: pl.glassColors.some((c) => c.name === l.glassColor) ? l.glassColor : (pl.glassColors[0]?.name ?? ""),
+  };
+}
+
+/** A quotation saved before the header/groups existed gets them from its lines. */
+function normalize(cfg: QuoteConfig, q: Quote): Quote {
+  const lines = q.lines.map((l) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const m = l.mesh as any;
+    const mesh: MeshType = m === true ? "fixed" : m === false || m == null ? "none" : m;
+    return { ...l, mesh, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
+  });
+  const profile = q.profile ?? (same(lines.map((l) => l.profile)) ? (lines[0]?.profile ?? "") : MIX);
+  const profileColor = q.profileColor ?? (same(lines.map((l) => l.profileColor)) ? (lines[0]?.profileColor ?? "") : MIX);
+  return { ...q, lines, profile, profileColor, priceListId: q.priceListId ?? lines[0]?.priceListId ?? "" };
+}
+
 const cell =
   "h-8 w-full min-w-0 rounded-md border border-input bg-background px-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+const field =
+  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+const small =
+  "h-7 min-w-[110px] rounded-md border border-input bg-background px-1.5 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-ring";
 
 type Opt = { value: string; label: string };
 const opts = (list: string[]): Opt[] => list.map((x) => ({ value: x, label: x }));
+const uniq = (xs: string[]) => [...new Set(xs)];
 
 /** Native select: compact in a table row and Tab-friendly. */
 function NSelect({
@@ -68,13 +105,14 @@ function NSelect({
   onChange: (v: string) => void;
   className?: string;
 } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value">) {
-  // A value no longer in the list (renamed in Settings) still shows.
+  // A value no longer in the list (renamed or deleted) still shows.
   const all = value && !options.some((o) => o.value === value) ? [{ value, label: value }, ...options] : options;
   return (
     <select className={className} value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
-      {!value && <option value="">—</option>}
       {all.map((o) => (
-        <option key={o.value} value={o.value}>{o.label}</option>
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
       ))}
     </select>
   );
@@ -117,8 +155,29 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const [customerId, setCustomerId] = useState("");
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
-  const [quote, setQuote] = useState<Quote>({ lines: [], transport: 0, validUntil: todayISO(), split: [70, 20, 10] });
+  const [quote, setQuote] = useState<Quote>({
+    lines: [],
+    profile: "",
+    profileColor: "",
+    priceListId: "",
+    transport: 0,
+    validUntil: todayISO(),
+    split: [70, 20, 10],
+  });
   const [saving, setSaving] = useState(false);
+
+  const blank = (from: string): Quote => {
+    const first = newLine(cfg, 1);
+    return {
+      lines: [first],
+      profile: first.profile,
+      profileColor: first.profileColor,
+      priceListId: first.priceListId,
+      transport: 0,
+      validUntil: addDays(from, cfg.validityDays),
+      split: [...cfg.defaultSplit] as [number, number, number],
+    };
+  };
 
   // Fill the form once the data is there (a direct link may arrive before it).
   useEffect(() => {
@@ -128,88 +187,130 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       setCustomerId(order.customerId);
       setDate(order.date);
       setNotes(order.notes ?? "");
-      if (order.quote) setQuote(structuredClone(order.quote));
-      else
-        setQuote({
-          lines: [newLine(cfg, 1)],
-          transport: 0,
-          validUntil: addDays(order.date, cfg.validityDays),
-          split: [...cfg.defaultSplit] as [number, number, number],
-        });
+      setQuote(order.quote ? normalize(cfg, structuredClone(order.quote)) : blank(order.date));
       setReady(true);
       return;
     }
     const today = todayISO();
     setCustomerId(customers[0]?.id ?? "");
     setDate(today);
-    setQuote({
-      lines: [newLine(cfg, 1)],
-      transport: 0,
-      validUntil: addDays(today, cfg.validityDays),
-      split: [...cfg.defaultSplit] as [number, number, number],
-    });
+    setQuote(blank(today));
     setReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, orderId, order, cfg, customers]);
 
   const totals = useMemo(() => quoteTotals(quote), [quote]);
+  const mixP = quote.profile === MIX;
+  const mixC = mixP || quote.profileColor === MIX;
+  const grouped = mixP || mixC;
+  const groups = useMemo(() => groupsOf(quote.lines), [quote.lines]);
+
   const renumber = (lines: QuoteLine[]) => lines.map((l, i) => ({ ...l, poz: i + 1 }));
+  const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
+    const next = { ...l, ...patch };
+    return PRICED.some((k) => k in patch) ? reprice(cfg, next) : next;
+  };
 
   const patchLine = (i: number, patch: Partial<QuoteLine>) =>
-    setQuote((q) => ({
-      ...q,
-      lines: q.lines.map((l, idx) => {
-        if (idx !== i) return l;
-        const next = { ...l, ...patch };
-        return PRICED.some((k) => k in patch) ? reprice(cfg, next) : next;
-      }),
-    }));
-
+    setQuote((q) => ({ ...q, lines: q.lines.map((l, idx) => (idx === i ? withPatch(l, patch) : l)) }));
   const applyAll = (patch: Partial<QuoteLine>) =>
-    setQuote((q) => ({
-      ...q,
-      lines: q.lines.map((l) => {
-        const next = { ...l, ...patch };
-        return PRICED.some((k) => k in patch) ? reprice(cfg, next) : next;
-      }),
-    }));
+    setQuote((q) => ({ ...q, lines: q.lines.map((l) => withPatch(l, patch)) }));
+  /** patch(line) for every line of one group (or all lines, group = null). */
+  const patchEach = (group: number | null, patch: (l: QuoteLine) => Partial<QuoteLine>) =>
+    setQuote((q) => ({ ...q, lines: q.lines.map((l) => (group === null || l.group === group ? withPatch(l, patch(l)) : l)) }));
+
+  // ---- header: profile / colour / price list ----
+  const setHeaderProfile = (v: string) => {
+    if (v === MIX) return setQuote((q) => ({ ...q, profile: MIX, profileColor: MIX }));
+    const pl = defaultListFor(cfg, v);
+    setQuote((q) => {
+      const colorMix = q.profileColor === MIX;
+      const lines = q.lines.map((l) =>
+        withPatch(l, { ...fitTo(pl, colorMix ? l : { ...l, profileColor: q.profileColor }), group: colorMix ? l.group : 0 }),
+      );
+      return {
+        ...q,
+        lines,
+        profile: v,
+        priceListId: pl?.id ?? "",
+        profileColor: colorMix ? MIX : (lines[0]?.profileColor ?? ""),
+      };
+    });
+  };
+  const setHeaderList = (id: string) => {
+    const pl = cfg.priceLists.find((p) => p.id === id);
+    setQuote((q) => {
+      const lines = q.lines.map((l) => withPatch(l, fitTo(pl, l)));
+      const profileColor = q.profileColor === MIX ? MIX : (lines[0]?.profileColor ?? q.profileColor);
+      return { ...q, lines, priceListId: id, profileColor };
+    });
+  };
+  const setHeaderColor = (v: string) => {
+    if (v === MIX) return setQuote((q) => ({ ...q, profileColor: MIX }));
+    setQuote((q) => ({ ...q, profileColor: v, lines: q.lines.map((l) => withPatch(l, { profileColor: v, group: 0 })) }));
+  };
+
+  // ---- groups (mix) ----
+  const setGroupProfile = (g: number, v: string) => {
+    const pl = defaultListFor(cfg, v);
+    patchEach(g, (l) => fitTo(pl, l));
+  };
+  const setGroupList = (g: number, id: string) => {
+    const pl = cfg.priceLists.find((p) => p.id === id);
+    patchEach(g, (l) => fitTo(pl, l));
+  };
 
   const focusCell = (row: number) =>
     setTimeout(() => document.querySelector<HTMLElement>(`[data-qrow="${row}"]`)?.focus(), 30);
 
-  /** A new row takes the specs of the row above; sizes start empty. */
-  const addLine = () => {
-    const row = quote.lines.length;
+  /** A new row in a group takes the specs of that group's last row; sizes start empty. */
+  const copySpecs = (prev: QuoteLine, poz: number, group: number): QuoteLine =>
+    reprice(cfg, {
+      ...newLine(cfg, poz),
+      profile: prev.profile,
+      priceListId: prev.priceListId,
+      profileColor: prev.profileColor,
+      type: prev.type,
+      glass: prev.glass,
+      glassColor: prev.glassColor,
+      lockType: prev.lockType,
+      georgian: prev.georgian,
+      mesh: prev.mesh,
+      group,
+    });
+
+  const addLine = (group: number) => {
+    const idx = quote.lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
+    const at = idx.length ? idx[idx.length - 1] + 1 : quote.lines.length;
+    setQuote((q) => {
+      const prev = q.lines[at - 1];
+      const line = prev ? copySpecs(prev, at + 1, group) : newLine(cfg, at + 1);
+      return { ...q, lines: renumber([...q.lines.slice(0, at), line, ...q.lines.slice(at)]) };
+    });
+    focusCell(at);
+  };
+  const addGroup = () => {
+    const at = quote.lines.length;
     setQuote((q) => {
       const prev = q.lines[q.lines.length - 1];
-      const fresh = newLine(cfg, q.lines.length + 1);
-      const line = prev
-        ? reprice(cfg, {
-            ...fresh,
-            type: prev.type,
-            profile: prev.profile,
-            profileColor: prev.profileColor,
-            glass: prev.glass,
-            glassColor: prev.glassColor,
-            lockType: prev.lockType,
-            georgian: prev.georgian,
-            mesh: prev.mesh,
-          })
-        : fresh;
+      const group = Math.max(-1, ...q.lines.map((l) => l.group)) + 1;
+      const line = prev ? copySpecs(prev, at + 1, group) : { ...newLine(cfg, at + 1), group };
       return { ...q, lines: [...q.lines, line] };
     });
-    focusCell(row);
+    focusCell(at);
   };
   const copyLine = (i: number) => {
     setQuote((q) => ({ ...q, lines: renumber([...q.lines.slice(0, i + 1), { ...q.lines[i] }, ...q.lines.slice(i + 1)]) }));
-    focusCell(i + 1);
   };
   const removeLine = (i: number) => setQuote((q) => ({ ...q, lines: renumber(q.lines.filter((_, idx) => idx !== i)) }));
 
-  /** Enter: next row, or a new one from the last row. */
+  /** Enter: next row, or a new one from the last row of a group. */
   const onKey = (i: number) => (e: React.KeyboardEvent) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (i === quote.lines.length - 1) addLine();
+    const g = quote.lines[i].group;
+    const last = quote.lines.reduce((acc, l, idx) => (l.group === g ? idx : acc), -1);
+    if (i === last) addLine(g);
     else focusCell(i + 1);
   };
 
@@ -259,17 +360,120 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     );
   }
 
+  const mixOpt: Opt = { value: MIX, label: tq("mix") };
+  const profileOpts = opts(profilesOf(cfg));
+  const listOpts = (p: string): Opt[] => listsFor(cfg, p).map((l) => ({ value: l.id, label: l.name }));
+  const colorOpts = (pl: PriceList | undefined) => opts(pl?.profileColors.map((c) => c.name) ?? []);
+  const headerList = cfg.priceLists.find((p) => p.id === quote.priceListId) ?? defaultListFor(cfg, quote.profile);
+  // The lists the lines use, for the "apply to all" glass colours.
+  const usedLists = uniq(quote.lines.map((l) => l.priceListId)).map((id) => listOf(cfg, { priceListId: id, profile: "" }));
+  const glassColorOpts = (pl: PriceList | undefined) => opts(pl?.glassColors.map((c) => c.name) ?? []);
+  const allGlassColors = opts(uniq(usedLists.flatMap((pl) => pl?.glassColors.map((c) => c.name) ?? [])));
   const glassOpts: Opt[] = [
     { value: "double", label: t("glassDouble") },
     { value: "single", label: t("glassSingle") },
   ];
+  const meshOpts: Opt[] = MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) }));
   const typeOpts = opts(cfg.types);
-  const profileOpts = opts(cfg.profiles);
-  const pColorOpts = opts(cfg.profileColors.map((p) => p.name));
-  const gColorOpts = opts(cfg.glassColors.map((g) => g.name));
   const lockOpts = opts(cfg.lockTypes);
   const all = tq("applyToAll");
   const th = "p-1 text-start align-bottom font-medium";
+  const COLS = 15;
+
+  const row = (l: QuoteLine, i: number) => {
+    const changed = Math.abs(l.price - l.listPrice) > 0.004;
+    const minP = minPriceFor(cfg, l.listPrice);
+    const tooLow = !isPartner && l.price < minP - 0.004;
+    const k = onKey(i);
+    return (
+      <tr key={i} className="border-t border-border">
+        <td className="p-1 font-medium">{l.poz}</td>
+        <td className="p-1"><input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} /></td>
+        <td className="p-1"><NSelect value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
+        <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
+        <td className="p-1"><NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} /></td>
+        <td className="p-1">
+          {lockOpts.length > 0 ? (
+            <NSelect value={l.lockType} options={lockOpts} onKeyDown={k} onChange={(v) => patchLine(i, { lockType: v })} />
+          ) : (
+            <input className={cell} value={l.lockType} onKeyDown={k} onChange={(e) => patchLine(i, { lockType: e.target.value })} />
+          )}
+        </td>
+        <td className="p-1 text-center">
+          {l.glass === "double" ? (
+            <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+        </td>
+        <td className="p-1"><NSelect value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
+        <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
+        <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
+        <td className="p-1">
+          <div className="flex items-center gap-1">
+            <input
+              className={`${cell} ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
+              type="number"
+              min={0}
+              value={l.price || ""}
+              title={`${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
+              onKeyDown={k}
+              onChange={(e) => patchLine(i, { price: num(e.target.value) })}
+            />
+            {changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />}
+          </div>
+        </td>
+        <td className="p-1 text-end font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</td>
+        <td className="p-1">
+          <div className="flex justify-end">
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => copyLine(i)} title={t("copyLine")} aria-label={t("copyLine")}>
+              <Copy className="h-4 w-4" />
+            </Button>
+            <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => removeLine(i)} aria-label={t("delete")}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  /** The row above a group (mix): its profile, colour and price list. */
+  const groupRow = (g: number, first: QuoteLine) => {
+    const pl = listOf(cfg, first);
+    return (
+      <tr className="border-t-2 border-border bg-muted/60">
+        <td colSpan={COLS} className="px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <Layers className="h-4 w-4 text-muted-foreground" />
+            {mixP && (
+              <>
+                <span>{t("profile")}</span>
+                <NSelect className={small} value={first.profile} options={profileOpts} onChange={(v) => setGroupProfile(g, v)} />
+                <span>{tq("priceList")}</span>
+                <NSelect className={small} value={first.priceListId} options={listOpts(first.profile)} onChange={(v) => setGroupList(g, v)} />
+              </>
+            )}
+            <span>{t("profileColor")}</span>
+            <NSelect className={small} value={first.profileColor} options={colorOpts(pl)} onChange={(v) => patchEach(g, () => ({ profileColor: v }))} />
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  const addRow = (g: number) => (
+    <tr>
+      <td />
+      <td colSpan={COLS - 1} className="p-1">
+        <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => addLine(g)}>
+          <Plus className="h-3.5 w-3.5 me-1" /> {t("addLine")}
+        </Button>
+      </td>
+    </tr>
+  );
 
   return (
     <div>
@@ -305,19 +509,37 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <Label>{t("validUntil")}</Label>
           <Input type="date" value={quote.validUntil} onChange={(e) => setQuote({ ...quote, validUntil: e.target.value })} />
         </div>
+        <div>
+          <Label>{t("profile")}</Label>
+          <NSelect className={field} value={quote.profile} options={[...profileOpts, mixOpt]} onChange={setHeaderProfile} />
+        </div>
+        <div>
+          <Label>{t("profileColor")}</Label>
+          {mixP ? (
+            <NSelect className={field} value={MIX} options={[mixOpt]} onChange={() => {}} disabled />
+          ) : (
+            <NSelect className={field} value={quote.profileColor} options={[...colorOpts(headerList), mixOpt]} onChange={setHeaderColor} />
+          )}
+        </div>
+        <div>
+          <Label>{tq("priceList")}</Label>
+          {mixP ? (
+            <NSelect className={field} value={MIX} options={[mixOpt]} onChange={() => {}} disabled />
+          ) : (
+            <NSelect className={field} value={quote.priceListId} options={listOpts(quote.profile)} onChange={setHeaderList} />
+          )}
+        </div>
       </div>
 
       <div className="card-surface overflow-x-auto p-3">
-        <table className="w-full min-w-[1250px] text-sm">
+        <table className="w-full min-w-[1100px] text-sm">
           <thead className="text-xs text-muted-foreground">
             <tr>
               <th className={`${th} w-7`}>{t("poz")}</th>
-              <th className={`${th} min-w-[110px]`}>{t("location")}</th>
+              <th className={`${th} min-w-[120px]`}>{t("location")}</th>
               <th className={`${th} w-24`}><ApplyAll label={t("windowType")} options={typeOpts} allLabel={all} onApply={(v) => applyAll({ type: v })} /></th>
-              <th className={`${th} w-24`}><ApplyAll label={t("profile")} options={profileOpts} allLabel={all} onApply={(v) => applyAll({ profile: v })} /></th>
-              <th className={`${th} w-24`}><ApplyAll label={t("profileColor")} options={pColorOpts} allLabel={all} onApply={(v) => applyAll({ profileColor: v })} /></th>
-              <th className={`${th} w-20`}><ApplyAll label={t("glass")} options={glassOpts} allLabel={all} onApply={(v) => applyAll({ glass: v as QuoteLine["glass"] })} /></th>
-              <th className={`${th} w-28`}><ApplyAll label={t("glassColor")} options={gColorOpts} allLabel={all} onApply={(v) => applyAll({ glassColor: v })} /></th>
+              <th className={`${th} w-24`}><ApplyAll label={t("glass")} options={glassOpts} allLabel={all} onApply={(v) => applyAll({ glass: v as QuoteLine["glass"] })} /></th>
+              <th className={`${th} w-32`}><ApplyAll label={t("glassColor")} options={allGlassColors} allLabel={all} onApply={(v) => applyAll({ glassColor: v })} /></th>
               <th className={`${th} w-24`}>
                 {lockOpts.length > 0 ? (
                   <ApplyAll label={t("lockType")} options={lockOpts} allLabel={all} onApply={(v) => applyAll({ lockType: v })} />
@@ -326,87 +548,39 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 )}
               </th>
               <th className={`${th} w-12 text-center`}>{t("georgian")}</th>
-              <th className={`${th} w-10 text-center`}>{t("mesh")}</th>
+              <th className={`${th} w-24`}><ApplyAll label={t("mesh")} options={meshOpts} allLabel={all} onApply={(v) => applyAll({ mesh: v as MeshType })} /></th>
               <th className={`${th} w-[72px]`}>{t("widthM")}</th>
               <th className={`${th} w-[72px]`}>{t("heightM")}</th>
               <th className={`${th} w-14`}>{t("count")}</th>
               <th className={`${th} w-14`}>{t("area")}</th>
               <th className={`${th} w-28`}>{t("pricePerM2")}</th>
-              <th className={`${th} w-28 text-end`}>{t("lineTotal")}</th>
+              <th className={`${th} w-32 text-end`}>{t("lineTotal")}</th>
               <th className={`${th} w-16`} />
             </tr>
           </thead>
           <tbody>
-            {quote.lines.map((l, i) => {
-              const changed = Math.abs(l.price - l.listPrice) > 0.004;
-              const minP = minPriceFor(cfg, l.listPrice);
-              const tooLow = !isPartner && l.price < minP - 0.004;
-              const k = onKey(i);
-              return (
-                <tr key={i} className="border-t border-border">
-                  <td className="p-1 font-medium">{l.poz}</td>
-                  <td className="p-1"><input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} /></td>
-                  <td className="p-1"><NSelect value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
-                  <td className="p-1"><NSelect value={l.profile} options={profileOpts} onKeyDown={k} onChange={(v) => patchLine(i, { profile: v })} /></td>
-                  <td className="p-1"><NSelect value={l.profileColor} options={pColorOpts} onKeyDown={k} onChange={(v) => patchLine(i, { profileColor: v })} /></td>
-                  <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
-                  <td className="p-1"><NSelect value={l.glassColor} options={gColorOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} /></td>
-                  <td className="p-1">
-                    {lockOpts.length > 0 ? (
-                      <NSelect value={l.lockType} options={lockOpts} onKeyDown={k} onChange={(v) => patchLine(i, { lockType: v })} />
-                    ) : (
-                      <input className={cell} value={l.lockType} onKeyDown={k} onChange={(e) => patchLine(i, { lockType: e.target.value })} />
-                    )}
-                  </td>
-                  <td className="p-1 text-center">
-                    {l.glass === "double" ? (
-                      <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td className="p-1 text-center">
-                    <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.mesh} onKeyDown={k} onChange={(e) => patchLine(i, { mesh: e.target.checked })} />
-                  </td>
-                  <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
-                  <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
-                  <td className="p-1"><input className={cell} type="number" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
-                  <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
-                  <td className="p-1">
-                    <div className="flex items-center gap-1">
-                      <input
-                        className={`${cell} ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
-                        type="number"
-                        min={0}
-                        value={l.price || ""}
-                        title={`${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
-                        onKeyDown={k}
-                        onChange={(e) => patchLine(i, { price: num(e.target.value) })}
-                      />
-                      {changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />}
-                    </div>
-                  </td>
-                  <td className="p-1 text-end font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</td>
-                  <td className="p-1">
-                    <div className="flex justify-end">
-                      <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => copyLine(i)} title={t("copyLine")} aria-label={t("copyLine")}>
-                        <Copy className="h-4 w-4" />
-                      </Button>
-                      <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => removeLine(i)} aria-label={t("delete")}>
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+            {grouped
+              ? groups.map((g) => (
+                  <Fragment key={g.group}>
+                    {groupRow(g.group, quote.lines[g.idx[0]])}
+                    {g.idx.map((i) => row(quote.lines[i], i))}
+                    {addRow(g.group)}
+                  </Fragment>
+                ))
+              : quote.lines.map((l, i) => row(l, i))}
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-border font-semibold">
-              <td colSpan={12} className="p-1">
-                <Button type="button" variant="outline" size="sm" onClick={addLine}>
-                  <Plus className="h-4 w-4 me-1" /> {t("addLine")}
-                </Button>
+              <td colSpan={10} className="p-1">
+                {grouped ? (
+                  <Button type="button" variant="outline" size="sm" onClick={addGroup}>
+                    <Layers className="h-4 w-4 me-1" /> {tq("newGroup")}
+                  </Button>
+                ) : (
+                  <Button type="button" variant="outline" size="sm" onClick={() => addLine(quote.lines[quote.lines.length - 1]?.group ?? 0)}>
+                    <Plus className="h-4 w-4 me-1" /> {t("addLine")}
+                  </Button>
+                )}
               </td>
               <td className="p-1 tabular-nums">{totals.count}</td>
               <td className="p-1 tabular-nums">{totals.area}</td>

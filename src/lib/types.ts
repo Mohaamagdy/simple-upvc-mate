@@ -73,7 +73,11 @@ export interface QuoteLine {
   lockType: string;
   /** Double glass only. */
   georgian: boolean;
-  mesh: boolean;
+  mesh: MeshType;
+  /** The price list this line was priced from. */
+  priceListId: string;
+  /** Lines with the same group share profile, colour and price list (mix mode). */
+  group: number;
   /** Price per m² from the price list at the time of quoting. */
   listPrice: number;
   /** Price per m² actually offered. */
@@ -82,7 +86,12 @@ export interface QuoteLine {
 
 export interface Quote {
   lines: QuoteLine[];
-  /** Transport & installation, added to the lines. */
+  /** Header choices: a name, or MIX ("*") when the lines differ and are grouped. */
+  profile: string;
+  profileColor: string;
+  /** The price list of the whole quotation when the profile is not mixed. */
+  priceListId: string;
+  /** Transport, added to the lines (installation is in the price per m²). */
   transport: number;
   validUntil: string;
   /** Payment split in %: advance, before installation, after installation. */
@@ -94,15 +103,27 @@ export interface PricedOption {
   price: number;
 }
 
-/** Quotation price list and texts (company_settings.quote_config). */
-export interface QuoteConfig {
-  profiles: string[];
+/** Mesh on a window: fixed and sliding are in the price per m², plissé costs extra. */
+export type MeshType = "none" | "fixed" | "sliding" | "plisse";
+
+/** One price list, for one profile; a profile may have several, one the default. */
+export interface PriceList {
+  id: string;
+  name: string;
+  profile: string;
+  isDefault: boolean;
   /** Base price per m² by profile colour. */
   profileColors: PricedOption[];
   /** Extra per m² for DOUBLE glass in this colour; single glass adds nothing. */
   glassColors: PricedOption[];
   georgianPrice: number;
-  meshPrice: number;
+  /** Extra per m² for plissé mesh. */
+  plissePrice: number;
+}
+
+/** Quotation price lists and texts (company_settings.quote_config). */
+export interface QuoteConfig {
+  priceLists: PriceList[];
   types: string[];
   lockTypes: string[];
   /** Most a sales user may take off the list price per m², in %. */

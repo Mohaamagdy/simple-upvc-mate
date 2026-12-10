@@ -1,29 +1,45 @@
-import type { CompanyInfo, PricedOption, Quote, QuoteConfig, QuoteLine } from "./types";
+import type { CompanyInfo, MeshType, PriceList, PricedOption, Quote, QuoteConfig, QuoteLine } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour + (double glass: glass colour + georgian) + mesh
+ *   price per m² = profile colour + (double glass: glass colour + georgian) + plissé
+ *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count
- *   grand total  = Σ lines + transport & installation
+ *   grand total  = Σ lines + transport
  */
 
+/** A header choice meaning "the lines differ": they are shown in groups. */
+export const MIX = "*";
+
+export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse"];
+
+const DEFAULT_PROFILE_COLORS: PricedOption[] = [
+  { name: "أوف وايت", price: 1300 },
+  { name: "بيج", price: 1400 },
+];
+const DEFAULT_GLASS_COLORS: PricedOption[] = [
+  { name: "شفاف", price: 260 },
+  { name: "عاكس بني", price: 370 },
+  { name: "عاكس لايت جولد", price: 370 },
+  { name: "عاكس أخضر", price: 370 },
+  { name: "عاكس أبيض", price: 470 },
+];
+
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
-  profiles: ["Emapen"],
-  profileColors: [
-    { name: "أوف وايت", price: 1300 },
-    { name: "بيج", price: 1400 },
+  priceLists: [
+    {
+      id: "emapen-main",
+      name: "الأساسية",
+      profile: "Emapen",
+      isDefault: true,
+      profileColors: DEFAULT_PROFILE_COLORS,
+      glassColors: DEFAULT_GLASS_COLORS,
+      georgianPrice: 0,
+      plissePrice: 0,
+    },
   ],
-  glassColors: [
-    { name: "شفاف", price: 260 },
-    { name: "عاكس بني", price: 370 },
-    { name: "عاكس لايت جولد", price: 370 },
-    { name: "عاكس أخضر", price: 370 },
-    { name: "عاكس أبيض", price: 470 },
-  ],
-  georgianPrice: 0,
-  meshPrice: 180,
   types: ["جرار", "مفصلي", "قلاب", "ثابت"],
   lockTypes: [],
   maxDiscountPct: 10,
@@ -44,23 +60,68 @@ export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
   ].join("\n"),
 };
 
-/** The company's settings with every missing field taken from the defaults. */
+/**
+ * The company's settings with every missing field taken from the defaults.
+ * Settings saved before price lists (one flat list) become one list for the
+ * first profile.
+ */
 export function quoteConfig(company: CompanyInfo): QuoteConfig {
-  return { ...DEFAULT_QUOTE_CONFIG, ...(company.quoteConfig ?? {}) };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const raw = (company.quoteConfig ?? {}) as any;
+  const cfg: QuoteConfig = { ...DEFAULT_QUOTE_CONFIG, ...raw };
+  if (!Array.isArray(raw.priceLists) || raw.priceLists.length === 0) {
+    cfg.priceLists = [
+      {
+        ...DEFAULT_QUOTE_CONFIG.priceLists[0],
+        profile: raw.profiles?.[0] ?? DEFAULT_QUOTE_CONFIG.priceLists[0].profile,
+        profileColors: raw.profileColors ?? DEFAULT_PROFILE_COLORS,
+        glassColors: raw.glassColors ?? DEFAULT_GLASS_COLORS,
+        georgianPrice: raw.georgianPrice ?? 0,
+      },
+    ];
+  }
+  return cfg;
 }
+
+/** Profiles, in the order their first price list appears. */
+export const profilesOf = (cfg: QuoteConfig) => [...new Set(cfg.priceLists.map((l) => l.profile))];
+export const listsFor = (cfg: QuoteConfig, profile: string) => cfg.priceLists.filter((l) => l.profile === profile);
+export const defaultListFor = (cfg: QuoteConfig, profile: string): PriceList | undefined => {
+  const lists = listsFor(cfg, profile);
+  return lists.find((l) => l.isDefault) ?? lists[0];
+};
+/** A line's price list; if it was deleted, its profile's default. */
+export const listOf = (cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile">): PriceList | undefined =>
+  cfg.priceLists.find((p) => p.id === l.priceListId) ?? defaultListFor(cfg, l.profile) ?? cfg.priceLists[0];
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const priceOf = (list: PricedOption[], name: string) => list.find((o) => o.name === name)?.price ?? 0;
 
-/** Price per m² straight from the price list for this line's specs. */
-export function listPricePerM2(cfg: QuoteConfig, l: Pick<QuoteLine, "profileColor" | "glass" | "glassColor" | "georgian" | "mesh">): number {
-  let p = priceOf(cfg.profileColors, l.profileColor);
+/** Price per m² straight from the line's price list. */
+export function listPricePerM2(
+  cfg: QuoteConfig,
+  l: Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh">,
+): number {
+  const pl = listOf(cfg, l);
+  if (!pl) return 0;
+  let p = priceOf(pl.profileColors, l.profileColor);
   if (l.glass === "double") {
-    p += priceOf(cfg.glassColors, l.glassColor);
-    if (l.georgian) p += cfg.georgianPrice;
+    p += priceOf(pl.glassColors, l.glassColor);
+    if (l.georgian) p += pl.georgianPrice;
   }
-  if (l.mesh) p += cfg.meshPrice;
+  if (l.mesh === "plisse") p += pl.plissePrice;
   return r2(p);
+}
+
+/** Lines in groups, in the order each group first appears (mix mode). */
+export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[] {
+  const out: { group: number; idx: number[] }[] = [];
+  lines.forEach((l, i) => {
+    const g = out.find((x) => x.group === l.group);
+    if (g) g.idx.push(i);
+    else out.push({ group: l.group, idx: [i] });
+  });
+  return out;
 }
 
 export const lineArea = (l: QuoteLine) => Math.round(l.width * l.height * l.count * 1000) / 1000;
@@ -90,21 +151,25 @@ export function quoteTotals(q: Quote): QuoteTotals {
   return { area, count, linesTotal, grandTotal, payments: [first, second, r2(grandTotal - first - second)] };
 }
 
+/** An empty line on the first profile's default list. */
 export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
+  const pl = defaultListFor(cfg, profilesOf(cfg)[0] ?? "");
   const l: QuoteLine = {
     poz,
     location: "",
-    profile: cfg.profiles[0] ?? "",
+    profile: pl?.profile ?? "",
     type: cfg.types[0] ?? "",
     width: 0,
     height: 0,
     count: 1,
     glass: "double",
-    glassColor: cfg.glassColors[0]?.name ?? "",
-    profileColor: cfg.profileColors[0]?.name ?? "",
+    glassColor: pl?.glassColors[0]?.name ?? "",
+    profileColor: pl?.profileColors[0]?.name ?? "",
     lockType: cfg.lockTypes[0] ?? "",
     georgian: false,
-    mesh: false,
+    mesh: "none",
+    priceListId: pl?.id ?? "",
+    group: 0,
     listPrice: 0,
     price: 0,
   };

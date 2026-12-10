@@ -16,6 +16,7 @@ import {
   PiggyBank,
   BarChart3,
   Settings,
+  Tags,
   ShoppingBag,
   Languages,
   LogOut,
@@ -50,6 +51,7 @@ type NavKey =
   | "payroll"
   | "advances"
   | "reports"
+  | "priceLists"
   | "settings";
 
 type NavItem = {
@@ -108,7 +110,10 @@ const navGroups: NavGroup[] = [
   },
   {
     label: { ar: "الإدارة", en: "Administration" },
-    items: [{ to: "/settings", key: "settings", icon: Settings }],
+    items: [
+      { to: "/price-lists", key: "priceLists", icon: Tags },
+      { to: "/settings", key: "settings", icon: Settings },
+    ],
   },
 ];
 
@@ -133,8 +138,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Overdue + due today + never contacted, among the customers this user sees.
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
-  // Settings (users, company, categories, audit log) are the partners' only.
-  const hiddenPaths = profile?.role === "accountant" ? ["/settings"] : [];
+  // Settings and price lists are the partners' only.
+  const hiddenPaths = profile?.role === "accountant" ? ["/settings", "/price-lists"] : [];
   const filteredGroups = navGroups
     .map((g) => ({
       ...g,

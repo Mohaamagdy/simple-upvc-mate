@@ -5,7 +5,8 @@
  * report, no dependencies.
  */
 import type { AppState, EmployeeAdvance, Order, Payment } from "./types";
-import { lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { MESH_KEY, QUOTE_T } from "./i18n-quote";
 import { SUPPLIER_LOGOS } from "./supplier-logos";
 import { monthsFor } from "./advances";
 import { isSold } from "./finance";
@@ -270,11 +271,19 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const tot = quoteTotals(q);
   const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
   const yes = (b: boolean) => (b ? "✓" : "—");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const meshText = (m: any) => (m === true ? "✓" : !m || m === "none" ? "—" : QUOTE_T[lang][MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—");
+  // Profile and colour are printed once at the top; "mix" prints them above each group (0035).
+  const lines0 = q.lines[0];
+  const profile = q.profile ?? lines0?.profile ?? "";
+  const profileColor = q.profileColor ?? lines0?.profileColor ?? "";
+  const mixP = profile === MIX;
+  const grouped = mixP || profileColor === MIX;
+  const COLS = 14;
 
-  const rows = q.lines.map((l) => `<tr>
+  const row = (l: (typeof q.lines)[number]) => `<tr>
     <td class="n">${l.poz}</td>
     <td>${esc(l.location)}</td>
-    <td>${esc(l.profile)}</td>
     <td>${esc(l.type)}</td>
     <td class="n">${m3(l.width)}</td>
     <td class="n">${m3(l.height)}</td>
@@ -283,12 +292,20 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>
     <td>${esc(l.glassColor)}</td>
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
-    <td>${esc(l.profileColor)}</td>
     <td>${esc(l.lockType || "—")}</td>
-    <td class="n">${yes(l.mesh)}</td>
+    <td class="n">${esc(meshText(l.mesh))}</td>
     <td class="n">${esc(money(l.price, lang))}</td>
     <td class="n">${esc(money(lineTotal(l), lang))}</td>
-  </tr>`).join("");
+  </tr>`;
+  const rows = grouped
+    ? groupsOf(q.lines.map((l) => ({ ...l, group: l.group ?? 0 })))
+        .map((g) => {
+          const f = q.lines[g.idx[0]];
+          const label = [mixP ? f.profile : "", f.profileColor].filter(Boolean).join(" · ");
+          return `<tr class="grp"><td colspan="${COLS}">${esc(label)}</td></tr>${g.idx.map((i) => row(q.lines[i])).join("")}`;
+        })
+        .join("")
+    : q.lines.map(row).join("");
 
   const lines = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
   const terms = lines(cfg.terms).map((x) => `<li>${esc(x)}</li>`).join("");
@@ -310,6 +327,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     .q .logos { display: flex; gap: 22px; align-items: center; justify-content: center; margin-top: 10px; }
     .q .logos img { height: 30px; width: auto; }
     .q .valid { color: #B91C1C; font-weight: 700; margin-top: 6px; }
+    .q tr.grp td { background: #F3F4F6; font-weight: 700; }
   </style>
   %%HEADER%%
   <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
@@ -320,19 +338,21 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     ${c?.address ? `<span>${esc(t("address"))}:<b>${esc(c.address)}</b></span>` : ""}
     <span>${esc(t("date"))}:<b>${esc(day(order.date, lang))}</b></span>
     <span>${esc(t("validUntil"))}:<b>${esc(day(q.validUntil, lang))}</b></span>
+    ${!mixP && profile ? `<span>${esc(t("profile"))}:<b>${esc(profile)}</b></span>` : ""}
+    ${!grouped && profileColor ? `<span>${esc(t("profileColor"))}:<b>${esc(profileColor)}</b></span>` : ""}
   </div>
   <table>
     <thead><tr>
-      <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("profile"))}</th><th>${esc(t("windowType"))}</th>
+      <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("profileColor"))}</th><th>${esc(t("lockType"))}</th><th>${esc(t("mesh"))}</th>
+      <th>${esc(t("lockType"))}</th><th>${esc(t("mesh"))}</th>
       <th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
-      <td colspan="6">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
-      <td colspan="7"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>
+      <td colspan="5">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
+      <td colspan="6"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>
     </tr></tfoot>
   </table>
   <div class="totals">

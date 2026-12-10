@@ -18,6 +18,7 @@ import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as OrdersRouteImport } from './routes/orders'
 import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as PayrollRouteImport } from './routes/payroll'
+import { Route as PriceListsRouteImport } from './routes/price-lists'
 import { Route as ProductionRouteImport } from './routes/production'
 import { Route as PurchasesRouteImport } from './routes/purchases'
 import { Route as QuotationsRouteImport } from './routes/quotations'
@@ -71,6 +72,11 @@ const PaymentsRoute = PaymentsRouteImport.update({
 const PayrollRoute = PayrollRouteImport.update({
   id: '/payroll',
   path: '/payroll',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PriceListsRoute = PriceListsRouteImport.update({
+  id: '/price-lists',
+  path: '/price-lists',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProductionRoute = ProductionRouteImport.update({
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
+  '/price-lists': typeof PriceListsRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
+  '/price-lists': typeof PriceListsRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
+  '/price-lists': typeof PriceListsRoute
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/orders'
     | '/payments'
     | '/payroll'
+    | '/price-lists'
     | '/production'
     | '/purchases'
     | '/quotations'
@@ -212,6 +222,7 @@ export interface FileRouteTypes {
     | '/orders'
     | '/payments'
     | '/payroll'
+    | '/price-lists'
     | '/production'
     | '/purchases'
     | '/quotations'
@@ -232,6 +243,7 @@ export interface FileRouteTypes {
     | '/orders'
     | '/payments'
     | '/payroll'
+    | '/price-lists'
     | '/production'
     | '/purchases'
     | '/quotations'
@@ -253,6 +265,7 @@ export interface RootRouteChildren {
   OrdersRoute: typeof OrdersRoute
   PaymentsRoute: typeof PaymentsRoute
   PayrollRoute: typeof PayrollRoute
+  PriceListsRoute: typeof PriceListsRoute
   ProductionRoute: typeof ProductionRoute
   PurchasesRoute: typeof PurchasesRoute
   QuotationsRoute: typeof QuotationsRoute
@@ -327,6 +340,13 @@ declare module '@tanstack/react-router' {
       path: '/payroll'
       fullPath: '/payroll'
       preLoaderRoute: typeof PayrollRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/price-lists': {
+      id: '/price-lists'
+      path: '/price-lists'
+      fullPath: '/price-lists'
+      preLoaderRoute: typeof PriceListsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/production': {
@@ -405,6 +425,7 @@ const rootRouteChildren: RootRouteChildren = {
   OrdersRoute: OrdersRoute,
   PaymentsRoute: PaymentsRoute,
   PayrollRoute: PayrollRoute,
+  PriceListsRoute: PriceListsRoute,
   ProductionRoute: ProductionRoute,
   PurchasesRoute: PurchasesRoute,
   QuotationsRoute: QuotationsRoute,
