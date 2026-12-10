@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { KeyRound, Plus, Trash2, UserCheck, UserMinus, UserPlus } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { useStore, getState } from "@/lib/store";
+import { employeeAdvanceBalance } from "@/lib/advances";
 import {
   updateCompany,
   addEmployee,
@@ -428,6 +429,11 @@ function EmployeesCard() {
   };
 
   const toggleActive = async (id: string, active: boolean) => {
+    // Leaving with an advance still open: warn and show what is owed (0033).
+    if (!active) {
+      const owed = employeeAdvanceBalance(getState(), id);
+      if (owed > 0 && !(await confirmDialog(`${t("employeeHasAdvanceBalance")} ${fmtMoney(owed)}. ${t("deactivateAnyway")}`))) return;
+    }
     try {
       await setEmployeeActive(id, active);
       toast.success(active ? t("reactivated") : t("deactivated"));

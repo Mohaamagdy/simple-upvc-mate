@@ -108,6 +108,7 @@ function Reports() {
         [t("totalPosition"), eq.cash],
         [t("inventoryValue"), eq.inventoryValue],
         [t("receivables"), eq.receivables],
+        [t("employeeAdvances"), eq.employeeAdvances],
         [t("assets"), eq.assets],
         [t("payables"), eq.payables],
         [t("unpaidSalaries"), eq.unpaidSalaries],
@@ -318,6 +319,7 @@ function Reports() {
           <Line label={t("totalPosition")} value={eq.cash} />
           <Line label={t("inventoryValue")} value={eq.inventoryValue} />
           <Line label={t("receivables")} value={eq.receivables} />
+          {eq.employeeAdvances > 0 && <Line label={t("employeeAdvances")} value={eq.employeeAdvances} />}
           <Total label={t("assets")} value={eq.assets} />
         </div>
         <div className="card-surface p-4">

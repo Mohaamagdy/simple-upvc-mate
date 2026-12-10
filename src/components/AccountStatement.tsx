@@ -23,6 +23,8 @@ export const KIND_LABEL: Record<LedgerKind, TKey> = {
   capital_in: "kCapitalIn",
   drawing: "kDrawing",
   count_adjustment: "kCountAdjustment",
+  advance: "kAdvance",
+  advance_repayment: "kAdvanceRepayment",
 };
 
 /**

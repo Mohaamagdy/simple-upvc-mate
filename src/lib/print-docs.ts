@@ -4,7 +4,8 @@
  * print dialog (where it can be saved as PDF) — same approach as the payroll
  * report, no dependencies.
  */
-import type { AppState, Payment } from "./types";
+import type { AppState, EmployeeAdvance, Payment } from "./types";
+import { monthsFor } from "./advances";
 import { isSold } from "./finance";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
 import { PRINT_MARK, brandName } from "./brand";
@@ -25,7 +26,7 @@ const day = (d: string, lang: "ar" | "en") =>
     day: "numeric", month: "long", year: "numeric",
   });
 
-function page(lang: "ar" | "en", title: string, body: string, s: AppState): string {
+function page(lang: "ar" | "en", title: string, body: string, s: AppState, size: "A4" | "A5" = "A4"): string {
   const rtl = lang === "ar";
   const c = s.company;
   return `<!doctype html>
@@ -65,7 +66,7 @@ function page(lang: "ar" | "en", title: string, body: string, s: AppState): stri
   .summary div { flex: 1; border: 1px solid #E5E7EB; border-radius: 6px; padding: 6px 10px; }
   .summary b { display: block; font-size: 15px; }
   .muted { color: #6B7280; }
-  @page { size: A4; margin: 0; }
+  @page { size: ${size}; margin: 0; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; }
 </style>
@@ -220,4 +221,37 @@ export function printSupplierStatement(s: AppState, supplierId: string, t: T, la
       .map((sp) => ({ date: sp.date, text: `${t("payment")}${sp.note ? ` · ${sp.note}` : ""}`, debit: 0, credit: sp.amount })),
   ];
   return open(statement(s, t, lang, t("supplierStatement"), sup.name, sup.phone ?? "", t("purchasesLabel"), t("paid"), lines));
+}
+
+// ---------------------------------------------------------------------------
+// Employee advance form (0033) — one A5 sheet the employee signs on receipt.
+// ---------------------------------------------------------------------------
+export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "ar" | "en"): boolean {
+  const emp = s.employees.find((e) => e.id === a.employeeId);
+  const words = lang === "ar" ? arabicAmountWords(a.amount) : englishAmountWords(a.amount);
+  const monthLabel = (m: string) =>
+    new Date(`${m}-01T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { month: "long", year: "numeric" });
+
+  const plan = a.repayMethod === "salary"
+    ? `${t("repaySalary")} — ${t("installment")}: ${money(a.installment ?? 0, lang)} × ${monthsFor(a.amount, a.installment ?? 0)} — ${t("startMonth")}: ${a.startMonth ? monthLabel(a.startMonth) : "—"}`
+    : t("repayCash");
+  const consent = a.repayMethod === "salary" ? t("advanceConsentSalary") : t("advanceConsentCash");
+
+  const body = `<div class="doc">
+  %%HEADER%%
+  <h1><span>${esc(t("advanceForm"))}</span><span class="no">${esc(t("advanceNo"))} ${a.advanceNo}</span></h1>
+  <div class="row"><span class="k">${esc(t("date"))}</span><span class="v">${esc(day(a.date, lang))}</span></div>
+  <div class="row"><span class="k">${esc(t("name"))}</span><span class="v">${esc(emp?.name ?? "—")}</span></div>
+  <div class="row"><span class="k">${esc(t("role"))}</span><span class="v">${esc(emp?.role || "—")}</span></div>
+  <div class="amount">${esc(money(a.amount, lang))}</div>
+  <div class="words">${esc(words)}</div>
+  <div class="row"><span class="k">${esc(t("advanceReason"))}</span><span class="v">${esc(a.reason || "—")}</span></div>
+  <div class="row"><span class="k">${esc(t("repayMethod"))}</span><span class="v">${esc(plan)}</span></div>
+  <p style="margin:14px 0 0;line-height:1.8">${esc(consent)}</p>
+  <div class="sign" style="margin-top:34px">
+    <div>${esc(t("employeeSignature"))}<br /><span class="muted">${esc(t("date"))}: ____ / ____ / ________</span></div>
+    <div>${esc(t("accountantSignature"))}</div>
+  </div>
+</div>`;
+  return open(page(lang, `${t("advanceForm")} ${a.advanceNo}`, body, s, "A5"));
 }

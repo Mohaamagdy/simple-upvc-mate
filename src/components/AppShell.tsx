@@ -13,6 +13,7 @@ import {
   Factory,
   Wrench,
   HandCoins,
+  PiggyBank,
   BarChart3,
   Settings,
   ShoppingBag,
@@ -47,6 +48,7 @@ type NavKey =
   | "payments"
   | "expenses"
   | "payroll"
+  | "advances"
   | "reports"
   | "settings";
 
@@ -97,6 +99,7 @@ const navGroups: NavGroup[] = [
       { to: "/payments", key: "payments", icon: HandCoins },
       { to: "/expenses", key: "expenses", icon: Receipt },
       { to: "/payroll", key: "payroll", icon: Wallet },
+      { to: "/advances", key: "advances", icon: PiggyBank },
     ],
   },
   {

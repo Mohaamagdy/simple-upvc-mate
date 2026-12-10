@@ -27,6 +27,8 @@ const defaultState: AppState = {
   expenses: [],
   employees: [],
   payroll: [],
+  advances: [],
+  advanceRepayments: [],
   expenseCategories: [
     "الإيجار",
     "الرواتب",

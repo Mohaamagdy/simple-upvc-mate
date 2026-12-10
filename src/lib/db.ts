@@ -30,6 +30,8 @@ import type {
   Expense,
   Employee,
   PayrollEntry,
+  EmployeeAdvance,
+  AdvanceRepayment,
   CompanyInfo,
   UserRole,
 } from "./types";
@@ -217,6 +219,31 @@ const mapPayroll = (r: any): PayrollEntry => ({
   deduction: Number(r.deduction),
   paidAt: r.paid_at ?? undefined,
   accountId: r.account_id ?? null,
+  advanceDeduction: Number(r.advance_deduction ?? 0),
+});
+
+const mapAdvance = (r: any): EmployeeAdvance => ({
+  id: r.id,
+  advanceNo: Number(r.advance_no),
+  date: r.date,
+  employeeId: r.employee_id,
+  amount: Number(r.amount),
+  reason: r.reason ?? "",
+  repayMethod: r.repay_method,
+  installment: r.installment == null ? null : Number(r.installment),
+  startMonth: r.start_month ?? null,
+  accountId: r.account_id ?? null,
+  isOpening: !!r.is_opening,
+  createdBy: r.created_by ?? null,
+});
+
+const mapAdvanceRepayment = (r: any): AdvanceRepayment => ({
+  id: r.id,
+  advanceId: r.advance_id,
+  date: r.date,
+  amount: Number(r.amount),
+  accountId: r.account_id,
+  note: r.note ?? "",
 });
 
 // ---------- load everything from the shared database ----------
@@ -339,6 +366,8 @@ async function refreshForTechnician(): Promise<void> {
     expenses: [],
     employees: [],
     payroll: [],
+    advances: [],
+    advanceRepayments: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
       id: r.id,
       name: r.name,
@@ -368,6 +397,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
+    advs, advPays,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -394,9 +424,11 @@ export async function refreshAll(): Promise<void> {
     selectAll("profiles", "created_at"),
     selectAll("customer_activities", "at"),
     selectAll("cash_counts", "date"),
+    selectAll("employee_advances", "date"),
+    selectAll("advance_repayments", "date"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -542,6 +574,8 @@ export async function refreshAll(): Promise<void> {
     expenses: (exps.data ?? []).map(mapExpense),
     employees: (emps.data ?? []).map(mapEmployee),
     payroll: (roll.data ?? []).map(mapPayroll),
+    advances: (advs.data ?? []).map(mapAdvance),
+    advanceRepayments: (advPays.data ?? []).map(mapAdvanceRepayment),
     expenseCategories:
       expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
     inventoryCategories:
@@ -1210,7 +1244,7 @@ export async function addPayrollEntry(p: Omit<PayrollEntry, "id">) {
   const { error } = await supabase.from("payroll_entries").insert({
     employee_id: p.employeeId, month: p.month, salary: p.salary,
     bonus: p.bonus, deduction: p.deduction, paid_at: p.paidAt ?? null,
-    account_id: p.accountId ?? null,
+    account_id: p.accountId ?? null, advance_deduction: p.advanceDeduction ?? 0,
   });
   fail(error);
   await refreshAll();
@@ -1221,6 +1255,7 @@ export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
   if (p.salary !== undefined) patch.salary = p.salary;
   if (p.bonus !== undefined) patch.bonus = p.bonus;
   if (p.deduction !== undefined) patch.deduction = p.deduction;
+  if (p.advanceDeduction !== undefined) patch.advance_deduction = p.advanceDeduction;
   if ("paidAt" in p) patch.paid_at = p.paidAt ?? null;
   if ("accountId" in p) patch.account_id = p.accountId ?? null;
   const { error } = await supabase.from("payroll_entries").update(patch).eq("id", id);
@@ -1230,6 +1265,66 @@ export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
 
 export async function deletePayrollEntry(id: string) {
   const { error } = await supabase.from("payroll_entries").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- employee advances (0033) ----------
+
+export type NewAdvance = Omit<EmployeeAdvance, "id" | "advanceNo" | "createdBy">;
+
+const advanceRow = (a: NewAdvance) => ({
+  date: a.date,
+  employee_id: a.employeeId,
+  amount: a.amount,
+  reason: a.reason,
+  repay_method: a.repayMethod,
+  installment: a.repayMethod === "salary" ? a.installment : null,
+  start_month: a.repayMethod === "salary" ? a.startMonth : null,
+  account_id: a.isOpening ? null : a.accountId,
+  is_opening: a.isOpening,
+});
+
+/** Returns the new advance's id so the form can be printed straight away. */
+export async function addAdvance(a: NewAdvance): Promise<string> {
+  const { data, error } = await supabase
+    .from("employee_advances")
+    .insert(advanceRow(a))
+    .select("id")
+    .single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
+}
+
+export async function updateAdvance(id: string, a: NewAdvance) {
+  const { error } = await supabase.from("employee_advances").update(advanceRow(a)).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Partners only (RLS). Refused while cash repayments exist (FK). */
+export async function deleteAdvance(id: string) {
+  const { error } = await supabase.from("employee_advances").delete().eq("id", id);
+  if (error?.code === "23503") throw new Error("ADVANCE_HAS_REPAYMENTS");
+  fail(error);
+  await refreshAll();
+}
+
+export async function addAdvanceRepayment(r: Omit<AdvanceRepayment, "id">) {
+  const { error } = await supabase.from("advance_repayments").insert({
+    advance_id: r.advanceId,
+    date: r.date,
+    amount: r.amount,
+    account_id: r.accountId,
+    note: r.note,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteAdvanceRepayment(id: string) {
+  const { error } = await supabase.from("advance_repayments").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

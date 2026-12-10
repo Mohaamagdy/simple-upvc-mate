@@ -302,6 +302,39 @@ export interface PayrollEntry {
   /** Set when the salary actually leaves an account. */
   paidAt?: string;
   accountId?: string | null;
+  /** Installment taken from this salary toward the employee's advances (0033). */
+  advanceDeduction: number;
+}
+
+export type AdvanceRepayMethod = "salary" | "cash";
+
+/** Money handed to an employee ahead of salary (سلفة). */
+export interface EmployeeAdvance {
+  id: string;
+  advanceNo: number;
+  date: string;
+  employeeId: string;
+  amount: number;
+  reason: string;
+  repayMethod: AdvanceRepayMethod;
+  /** Salary method only: amount deducted per month. */
+  installment: number | null;
+  /** Salary method only: first payroll month (YYYY-MM). */
+  startMonth: string | null;
+  /** Null only for an opening balance (taken before the system). */
+  accountId: string | null;
+  isOpening: boolean;
+  createdBy: string | null;
+}
+
+/** Cash paid back toward one advance, into an account. */
+export interface AdvanceRepayment {
+  id: string;
+  advanceId: string;
+  date: string;
+  amount: number;
+  accountId: string;
+  note: string;
 }
 
 export interface CompanyInfo {
@@ -352,6 +385,8 @@ export interface AppState {
   expenses: Expense[];
   employees: Employee[];
   payroll: PayrollEntry[];
+  advances: EmployeeAdvance[];
+  advanceRepayments: AdvanceRepayment[];
   expenseCategories: string[];
   inventoryCategories: string[];
   users: AppUser[];

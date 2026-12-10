@@ -1,5 +1,6 @@
 import type { AppState, Order, Stocktake } from "./types";
 import { accountBalances, totalPosition } from "./treasury";
+import { outstandingAdvances, payrollNet } from "./advances";
 
 /**
  * Honest numbers (Phase 2).
@@ -201,6 +202,7 @@ export interface Equity {
   cash: number;
   inventoryValue: number;
   receivables: number; // customers owe us (approved orders onward)
+  employeeAdvances: number; // advances employees still owe (0033)
   assets: number;
   payables: number; // we owe suppliers
   unpaidSalaries: number;
@@ -228,9 +230,13 @@ export function equitySnapshot(s: AppState): Equity {
     0,
   );
 
+  // Net of the advance installment: that part is settled, not owed.
   const unpaidSalaries = s.payroll
     .filter((r) => !r.paidAt)
-    .reduce((a, r) => a + Math.max(0, r.salary + r.bonus - r.deduction), 0);
+    .reduce((a, r) => a + Math.max(0, payrollNet(r)), 0);
+
+  // Advances still to be repaid by employees: money owed to the business.
+  const employeeAdvances = outstandingAdvances(s);
 
   const capitalIn = s.capitalMovements
     .filter((c) => c.direction === "in")
@@ -239,13 +245,14 @@ export function equitySnapshot(s: AppState): Equity {
     .filter((c) => c.direction === "out")
     .reduce((a, c) => a + c.amount, 0);
 
-  const assets = cash + inventoryValue + receivables;
+  const assets = cash + inventoryValue + receivables + employeeAdvances;
   const liabilities = payables + unpaidSalaries;
 
   return {
     cash,
     inventoryValue,
     receivables,
+    employeeAdvances,
     assets,
     payables,
     unpaidSalaries,

@@ -1,4 +1,5 @@
 import type { AppState } from "./types";
+import { payrollNet } from "./advances";
 
 /**
  * Treasury maths (Phase 1).
@@ -18,7 +19,9 @@ export type LedgerKind =
   | "transfer_fee"
   | "capital_in" // partner put money in
   | "drawing" // partner took money out
-  | "count_adjustment"; // a cash count found more or less than recorded
+  | "count_adjustment" // a cash count found more or less than recorded
+  | "advance" // advance handed to an employee
+  | "advance_repayment"; // employee paid an advance back in cash
 
 export interface LedgerEntry {
   id: string;
@@ -98,7 +101,8 @@ export function buildLedger(s: AppState): LedgerEntry[] {
   // Salaries only move money once they are actually paid.
   for (const r of s.payroll) {
     if (!r.paidAt) continue;
-    const net = r.salary + r.bonus - r.deduction;
+    // The advance installment stays with us — only the rest is handed over.
+    const net = payrollNet(r);
     if (net <= 0) continue;
     entries.push({
       id: `sal-${r.id}`,
@@ -157,6 +161,35 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       accountId: c.accountId,
       label: c.partnerName || "—",
       note: c.note,
+    });
+  }
+
+  // Advances: money out to the employee (an opening balance moved nothing).
+  const advanceNo = new Map(s.advances.map((a) => [a.id, a]));
+  for (const a of s.advances) {
+    if (a.isOpening || !a.accountId) continue;
+    entries.push({
+      id: `adv-${a.id}`,
+      date: a.date,
+      kind: "advance",
+      direction: "out",
+      amount: a.amount,
+      accountId: a.accountId,
+      label: `${employees.get(a.employeeId)?.name ?? "—"} · #${a.advanceNo}`,
+      note: a.reason,
+    });
+  }
+  for (const r of s.advanceRepayments) {
+    const a = advanceNo.get(r.advanceId);
+    entries.push({
+      id: `advp-${r.id}`,
+      date: r.date,
+      kind: "advance_repayment",
+      direction: "in",
+      amount: r.amount,
+      accountId: r.accountId,
+      label: `${a ? (employees.get(a.employeeId)?.name ?? "—") : "—"}${a ? ` · #${a.advanceNo}` : ""}`,
+      note: r.note,
     });
   }
 

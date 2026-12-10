@@ -2,7 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { brandName } from "@/lib/brand";
 import { useMemo, useRef, useState } from "react";
 import { Banknote, ChevronDown, ChevronRight, FileDown, Plus, Trash2, Upload } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { useStore, getState } from "@/lib/store";
+import {
+  maxAdvanceDeduction,
+  payrollNet,
+  suggestedAdvanceDeduction,
+} from "@/lib/advances";
 import {
   addPayrollEntry,
   deletePayrollEntry,
@@ -52,6 +57,12 @@ function Payroll() {
   const allEmployees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
   const accounts = useStore((s) => s.accounts);
+  const advances = useStore((s) => s.advances);
+  const advanceRepayments = useStore((s) => s.advanceRepayments);
+  const advState = useMemo(
+    () => ({ advances, advanceRepayments, payroll }),
+    [advances, advanceRepayments, payroll],
+  );
   // Only current staff can be added to a month's payroll; people who have left
   // stay resolvable by name so their past salaries still read correctly.
   const employees = useMemo(
@@ -67,14 +78,27 @@ function Payroll() {
     salary: number;
     bonus: number;
     deduction: number;
+    advanceDeduction: number;
     accountId: string | null;
   }>({
     employeeId: employees[0]?.id ?? "",
     salary: employees[0]?.baseSalary ?? 0,
     bonus: 0,
     deduction: 0,
+    advanceDeduction: 0,
     accountId: null,
   });
+
+  // Advance balance for the employee/month in the form (that month's own row excluded).
+  const formAdvanceMax = form.employeeId
+    ? maxAdvanceDeduction(advState, form.employeeId, month)
+    : 0;
+  const suggest = (employeeId: string, m: string) =>
+    employeeId ? suggestedAdvanceDeduction(advState, employeeId, m) : 0;
+  const formGross = form.salary + form.bonus - form.deduction;
+  // Never more than what is owed, nor more than the salary itself.
+  const clampAdvance = (v: number) =>
+    Math.max(0, Math.min(v, formAdvanceMax, Math.max(0, formGross)));
 
   const accountName = (id?: string | null) =>
     id ? (accounts.find((a) => a.id === id)?.name ?? "—") : "—";
@@ -98,6 +122,7 @@ function Payroll() {
         salary: form.salary,
         bonus: form.bonus,
         deduction: form.deduction,
+        advanceDeduction: clampAdvance(form.advanceDeduction),
         accountId: form.accountId,
         paidAt: form.accountId ? new Date().toISOString() : undefined,
       });
@@ -132,10 +157,7 @@ function Payroll() {
     }
   };
 
-  const totalNet = rows.reduce(
-    (a, r) => a + r.salary + r.bonus - r.deduction,
-    0,
-  );
+  const totalNet = rows.reduce((a, r) => a + payrollNet(r), 0);
 
   /** Printable summary of the month's saved payroll → "Save as PDF". */
   const exportSavedPdf = () => {
@@ -165,8 +187,9 @@ function Payroll() {
       employees: rows.map((r) => ({
         name: empName(r.employeeId),
         adjustment: fmtMoney(r.bonus),
-        otherDeduction: fmtMoney(r.deduction),
-        finalSalary: fmtMoney(r.salary + r.bonus - r.deduction),
+        // The advance installment is shown inside "deduction" on this sheet.
+        otherDeduction: fmtMoney(r.deduction + (r.advanceDeduction ?? 0)),
+        finalSalary: fmtMoney(payrollNet(r)),
         days: [],
       })),
     });
@@ -196,6 +219,7 @@ function Payroll() {
                     salary: first.baseSalary,
                     bonus: 0,
                     deduction: 0,
+                    advanceDeduction: suggest(first.id, month),
                     accountId: null,
                   });
                 setOpen(true);
@@ -238,6 +262,7 @@ function Payroll() {
                 <th className="text-start p-3">{t("salary")}</th>
                 <th className="text-start p-3">{t("bonus")}</th>
                 <th className="text-start p-3">{t("deduction")}</th>
+                <th className="text-start p-3">{t("advanceInstallment")}</th>
                 <th className="text-start p-3">{t("netSalary")}</th>
                 <th className="text-start p-3">{t("paidFrom")}</th>
                 <th className="text-start p-3"></th>
@@ -252,8 +277,11 @@ function Payroll() {
                   <td className="p-3 text-destructive">
                     {fmtMoney(r.deduction)}
                   </td>
+                  <td className="p-3 text-destructive">
+                    {r.advanceDeduction > 0 ? fmtMoney(r.advanceDeduction) : "—"}
+                  </td>
                   <td className="p-3 font-semibold">
-                    {fmtMoney(r.salary + r.bonus - r.deduction)}
+                    {fmtMoney(payrollNet(r))}
                   </td>
                   <td className="p-3 text-muted-foreground">
                     {r.paidAt ? (
@@ -302,6 +330,7 @@ function Payroll() {
                     ...form,
                     employeeId: v,
                     salary: e?.baseSalary ?? form.salary,
+                    advanceDeduction: suggest(v, month),
                   });
                 }}
               >
@@ -322,7 +351,10 @@ function Payroll() {
               <Input
                 type="month"
                 value={month}
-                onChange={(e) => setMonth(e.target.value)}
+                onChange={(e) => {
+                  setMonth(e.target.value);
+                  setForm({ ...form, advanceDeduction: suggest(form.employeeId, e.target.value) });
+                }}
               />
             </div>
             <div className="grid grid-cols-3 gap-3">
@@ -357,6 +389,21 @@ function Payroll() {
                 />
               </div>
             </div>
+            {formAdvanceMax > 0 && (
+              <div>
+                <Label>{t("advanceInstallment")}</Label>
+                <Input
+                  type="number"
+                  value={form.advanceDeduction}
+                  onChange={(e) =>
+                    setForm({ ...form, advanceDeduction: Number(e.target.value) })
+                  }
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("advanceBalance")}: {fmtMoney(formAdvanceMax)}
+                </p>
+              </div>
+            )}
             <AccountSelect
               label={t("paidFrom")}
               value={form.accountId}
@@ -369,7 +416,7 @@ function Payroll() {
                 {t("netSalary")}
               </div>
               <div className="font-bold text-lg">
-                {fmtMoney(form.salary + form.bonus - form.deduction)}
+                {fmtMoney(formGross - clampAdvance(form.advanceDeduction))}
               </div>
             </div>
           </div>
@@ -672,11 +719,19 @@ function ImportAttendanceDialog({ month }: { month: string }) {
         const existing = payroll.find(
           (p) => p.employeeId === emp.employeeId && p.month === month,
         );
+        // This month's advance installment, capped at what the salary can bear;
+        // anything short stays on the balance for next month.
+        const gross = emp.baseSalary + bonus - deduction;
+        const advanceDeduction = Math.max(
+          0,
+          Math.min(suggestedAdvanceDeduction(getState(), emp.employeeId, month), gross),
+        );
         if (existing) {
           await updatePayrollEntry(existing.id, {
             salary: emp.baseSalary,
             bonus,
             deduction,
+            advanceDeduction,
           });
         } else {
           await addPayrollEntry({
@@ -685,6 +740,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
             salary: emp.baseSalary,
             bonus,
             deduction,
+            advanceDeduction,
           });
         }
       }
