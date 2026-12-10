@@ -1,0 +1,138 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+/**
+ * Reads a customer's WhatsApp message or a photo of a hand-written
+ * measurements sheet and returns the windows/doors in it as draft quotation
+ * lines. The app shows them for review; nothing is saved from here and no
+ * prices come from the AI (the app prices every line from its price list).
+ *
+ * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
+ * - Only signed-in, active users who make quotations may call it
+ *   (verify_jwt is off at the gateway, as for admin-users; checked below).
+ * - Sizes come back AS WRITTEN with the unit if one was written; the app
+ *   converts them to millimetres with fixed rules, so the AI does no maths.
+ * - GEMINI_MODEL (optional secret) picks the model; default gemini-flash-latest.
+ *
+ * Enum answers use "unknown" for "not said" (the app reads anything outside
+ * its own lists as not said).
+ *
+ * Errors come back as { error: code } with code one of:
+ *   not_signed_in, not_allowed, bad_input, no_key, rate_limit, ai_error.
+ */
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const MAX_TEXT = 6000;
+const MAX_IMAGE_B64 = 7_000_000; // ~5 MB picture; the app shrinks photos first
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+
+const strList = (v: unknown, max = 60) =>
+  Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, max) : [];
+
+const LINE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    lines: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          location: { type: "STRING", description: "Room/place (صالة، مطبخ...) or empty" },
+          type: { type: "STRING", description: "One of the allowed window types exactly, or empty" },
+          width: { type: "NUMBER", description: "Width exactly as written (0 if missing)" },
+          height: { type: "NUMBER", description: "Height exactly as written (0 if missing)" },
+          unit: { type: "STRING", enum: ["mm", "cm", "m", "unknown"], description: "Unit only if written next to the sizes" },
+          count: { type: "INTEGER", description: "How many of this item (default 1)" },
+          glass: { type: "STRING", enum: ["single", "double", "unknown"] },
+          glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
+          mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "unknown"] },
+          georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
+          unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
+          note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
+        },
+        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "unsure", "note"],
+      },
+    },
+  },
+  required: ["lines"],
+};
+
+function prompt(types: string[], glassColors: string[]) {
+  return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English) or a photo of a hand-written measurements sheet.
+Return every window/door it lists, in order, as JSON lines.
+
+Rules:
+- Sizes: copy the numbers EXACTLY as written (convert Arabic-Indic digits ٠١٢٣٤٥٦٧٨٩ to normal digits and "٫" or "," decimals to "."). Do NOT convert units. Set "unit" only if a unit is written (مم/ملي/mm → "mm", سم/سنتي/cm → "cm", م/متر/m → "m"), else "unknown".
+- The first size is the width and the second the height, unless the text labels them (عرض = width, ارتفاع/طول = height).
+- count: "٢ شباك", "عدد ٣", "×2", "x3" after the sizes → that count. Default 1. Several items with the same specs and size → one line with a count.
+- type: choose the closest of these exactly: ${JSON.stringify(types)}. If none fits or it is not said, "".
+- glass: دبل/double → "double", سنجل/سينجل/single → "single", not said → "unknown".
+- glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس...), else "".
+- mesh (سلك/ناموسية): ثابت → "fixed", جرار/سحاب → "sliding", بليسيه/plisse → "plisse", بدون سلك → "none", not said → "unknown".
+- georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
+- location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
+- Ignore names, phone numbers, prices, greetings and anything that is not an item.
+- Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
+- If there are no items at all, return {"lines": []}.`;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+
+  try {
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const jwt = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
+    const { data: caller } = await admin.auth.getUser(jwt);
+    if (!caller?.user) return json({ error: "not_signed_in" }, 401);
+    const { data: profile } = await admin.from("profiles").select("role, active").eq("id", caller.user.id).single();
+    if (!profile || profile.active === false || profile.role === "technician") return json({ error: "not_allowed" }, 403);
+
+    const body = await req.json().catch(() => ({}));
+    const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);
+    const image = body.image as { data?: string; mimeType?: string } | undefined;
+    const hasImage = !!image?.data && IMAGE_TYPES.includes(String(image.mimeType)) && image.data.length <= MAX_IMAGE_B64;
+    if (!text && !hasImage) return json({ error: "bad_input" }, 400);
+
+    const key = Deno.env.get("GEMINI_API_KEY");
+    if (!key) return json({ error: "no_key" }, 500);
+    const model = Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest";
+
+    const parts: unknown[] = [{ text: prompt(strList(body.types), strList(body.glassColors)) }];
+    if (text) parts.push({ text: `Message:\n${text}` });
+    if (hasImage) parts.push({ inline_data: { mime_type: image!.mimeType, data: image!.data } });
+
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: LINE_SCHEMA },
+      }),
+    });
+    if (res.status === 429) return json({ error: "rate_limit" }, 429);
+    if (!res.ok) {
+      console.error("gemini", res.status, (await res.text()).slice(0, 500));
+      return json({ error: "ai_error" }, 502);
+    }
+    const out = await res.json();
+    const raw = (out?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
+    let parsed: { lines?: unknown[] };
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      console.error("gemini: not json", raw.slice(0, 300));
+      return json({ error: "ai_error" }, 502);
+    }
+    return json({ lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [] });
+  } catch (e) {
+    console.error(e);
+    return json({ error: "ai_error" }, 500);
+  }
+});

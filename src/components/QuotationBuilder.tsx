@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Check, ChevronsUpDown, Copy, Layers, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Check, ChevronsUpDown, Copy, Layers, Plus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -36,6 +36,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { QuoteAiImport } from "@/components/QuoteAiImport";
+import type { DraftLine } from "@/lib/quote-ai";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -265,6 +267,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     split: [70, 20, 10],
   });
   const [saving, setSaving] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
 
   const blank = (from: string): Quote => {
     const first = newLine(cfg, 1);
@@ -415,6 +418,52 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     });
     focusCell(at);
   };
+  /**
+   * Lines read from a message/photo (already reviewed), added at the end of a
+   * group. Each takes the specs of the line before it, then what was read;
+   * a group holding only one untouched empty line has it replaced.
+   */
+  const addDrafts = (drafts: DraftLine[], group: number) => {
+    setQuote((q) => {
+      let lines = q.lines;
+      const idx = lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
+      let at = idx.length ? idx[idx.length - 1] + 1 : lines.length;
+      let prev: QuoteLine | undefined = lines[at - 1];
+      const only = idx.length === 1 ? lines[idx[0]] : undefined;
+      if (only && !only.location.trim() && !(only.width > 0) && !(only.height > 0)) {
+        lines = lines.filter((_, i) => i !== idx[0]);
+        at = idx[0];
+        prev = only;
+      }
+      const added = drafts.map((d) => {
+        const base = prev ? copySpecs(prev, 0, group) : reprice(cfg, { ...newLine(cfg, 0), group }, manual);
+        const pl = listOf(cfg, base);
+        const patch: Partial<QuoteLine> = {
+          location: d.location,
+          width: d.width,
+          height: d.height,
+          count: d.count,
+          ...(d.type ? { type: d.type } : {}),
+          ...(d.glass ? { glass: d.glass } : {}),
+          ...(d.glassColor && pl?.glassColors.some((c) => c.name === d.glassColor) ? { glassColor: d.glassColor } : {}),
+          ...(d.mesh ? { mesh: d.mesh } : {}),
+          ...(d.georgian !== null ? { georgian: d.georgian } : {}),
+        };
+        const line = withPatch(base, patch);
+        prev = line;
+        return line;
+      });
+      return { ...q, lines: renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]) };
+    });
+  };
+  const aiGlassColors = uniq(cfg.priceLists.flatMap((pl) => pl.glassColors.map((c) => c.name)));
+  const aiGroups: Opt[] = grouped
+    ? groups.map((g) => {
+        const f = quote.lines[g.idx[0]];
+        return { value: String(g.group), label: `${f.profile} · ${f.profileColor}` };
+      })
+    : [];
+
   const copyLine = (i: number) => {
     setQuote((q) => ({ ...q, lines: renumber([...q.lines.slice(0, i + 1), { ...q.lines[i] }, ...q.lines.slice(i + 1)]) }));
   };
@@ -826,6 +875,21 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           )}
         </div>
       </div>
+
+      <div className="mb-2 flex justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={() => setAiOpen(true)} disabled={!ready}>
+          <Sparkles className="h-4 w-4 me-1 text-primary" /> {tq("aiButton")}
+        </Button>
+      </div>
+      <QuoteAiImport
+        open={aiOpen}
+        onOpenChange={setAiOpen}
+        types={cfg.types}
+        glassColors={aiGlassColors}
+        groups={aiGroups}
+        defaultGroup={quote.lines[quote.lines.length - 1]?.group ?? 0}
+        onAdd={addDrafts}
+      />
 
       {isMobile ? mobileLines : (
       <div className="card-surface overflow-x-auto p-3">
