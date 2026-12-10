@@ -4,6 +4,7 @@ import { ArrowRight, Check, ChevronsUpDown, Copy, Layers, Plus, Trash2, Triangle
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { addOrder, updateOrder } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
@@ -146,6 +147,29 @@ function ApplyAll({ label, options, onApply, allLabel }: { label: string; option
   );
 }
 
+/**
+ * Date as dd/mm/yyyy on phones: the native picker still opens (it sits,
+ * invisible, over the text), but iOS's own "Dec 2026 10" is not shown.
+ */
+function DateField({ value, onChange, mobile }: { value: string; onChange: (v: string) => void; mobile: boolean }) {
+  if (!mobile) return <Input type="date" value={value} onChange={(e) => onChange(e.target.value)} />;
+  const [y, m, d] = value.split("-");
+  return (
+    <div className="relative">
+      <div className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 text-sm tabular-nums" dir="ltr">
+        {value ? `${d}/${m}/${y}` : "—"}
+      </div>
+      <input
+        type="date"
+        aria-label="date"
+        className="absolute inset-0 h-full w-full opacity-0"
+        value={value}
+        onChange={(e) => e.target.value && onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
 /** Customer picker with search by name or customer number. */
 function CustomerPicker({
   customers,
@@ -224,6 +248,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const cfg: QuoteConfig = useMemo(() => quoteConfig(company), [company]);
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
+  const isMobile = useIsMobile();
   const order = orderId ? (orders.find((o) => o.id === orderId) ?? null) : null;
 
   const [ready, setReady] = useState(false);
@@ -347,7 +372,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   };
 
   const focusCell = (row: number) =>
-    setTimeout(() => document.querySelector<HTMLElement>(`[data-qrow="${row}"]`)?.focus(), 30);
+    setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-qrow="${row}"]`);
+      el?.focus();
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 30);
 
   /** A new row in a group takes the specs (and a typed price) of that group's last row; sizes start empty. */
   const copySpecs = (prev: QuoteLine, poz: number, group: number): QuoteLine => {
@@ -495,15 +524,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           )}
         </td>
         <td className="p-1"><NSelect value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
-        <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
-        <td className="p-1"><input className={cell} type="number" step="0.01" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
-        <td className="p-1"><input className={cell} type="number" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" inputMode="decimal" step="0.01" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" inputMode="decimal" step="0.01" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
+        <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
         <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
         <td className="p-1">
           <div className="flex items-center gap-1">
             <input
               className={`${cell} ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
-              type="number"
+              type="number" inputMode="decimal"
               min={0}
               value={l.price || ""}
               title={manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
@@ -527,6 +556,161 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       </tr>
     );
   };
+
+  // ---- phones: one card per line instead of a wide table ----
+  const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
+  const card = (l: QuoteLine, i: number) => {
+    const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
+    const minP = minPriceFor(cfg, l.listPrice);
+    const tooLow = !isPartner && !manual && l.price < minP - 0.004;
+    const num3 = (key: "width" | "height" | "count", label: string) => (
+      <label className="min-w-0">
+        <span className={fieldLabel}>{label}</span>
+        <input
+          className={`${cell} h-10 text-base`}
+          type="number"
+          inputMode="decimal"
+          step={key === "count" ? 1 : 0.01}
+          min={key === "count" ? 1 : 0}
+          value={l[key] || ""}
+          onChange={(e) => patchLine(i, { [key]: num(e.target.value) })}
+        />
+      </label>
+    );
+    return (
+      <div key={i} className="rounded-lg border border-border bg-background p-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <span className="w-6 shrink-0 text-center font-semibold">{l.poz}</span>
+          <input
+            data-qrow={i}
+            className={`${cell} h-10 text-base`}
+            placeholder={t("location")}
+            value={l.location}
+            onChange={(e) => patchLine(i, { location: e.target.value })}
+          />
+          <Button type="button" size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={() => copyLine(i)} aria-label={t("copyLine")}>
+            <Copy className="h-4 w-4" />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={() => removeLine(i)} aria-label={t("delete")}>
+            <Trash2 className="h-4 w-4 text-destructive" />
+          </Button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="min-w-0">
+            <span className={fieldLabel}>{t("windowType")}</span>
+            <NSelect className={`${cell} h-10`} value={l.type} options={typeOpts} onChange={(v) => patchLine(i, { type: v })} />
+          </label>
+          <label className="min-w-0">
+            <span className={fieldLabel}>{t("glass")}</span>
+            <NSelect className={`${cell} h-10`} value={l.glass} options={glassOpts} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} />
+          </label>
+          <label className="min-w-0">
+            <span className={fieldLabel}>{t("glassColor")}</span>
+            <NSelect className={`${cell} h-10`} value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onChange={(v) => patchLine(i, { glassColor: v })} />
+          </label>
+          <label className="min-w-0">
+            <span className={fieldLabel}>{t("mesh")}</span>
+            <NSelect className={`${cell} h-10`} value={l.mesh} options={meshOpts} onChange={(v) => patchLine(i, { mesh: v as MeshType })} />
+          </label>
+        </div>
+        {l.glass === "double" && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={l.georgian} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
+            {t("georgian")}
+          </label>
+        )}
+        <div className="grid grid-cols-3 gap-2">
+          {num3("width", t("widthM"))}
+          {num3("height", t("heightM"))}
+          {num3("count", t("count"))}
+        </div>
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1">
+            <span className={fieldLabel}>
+              {t("pricePerM2")}
+              {!manual && ` · ${t("listPrice")} ${fmtMoney(l.listPrice)}`}
+            </span>
+            <div className="flex items-center gap-1">
+              <input
+                className={`${cell} h-10 text-base ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
+                type="number"
+                inputMode="decimal"
+                min={0}
+                value={l.price || ""}
+                onChange={(e) => patchLine(i, { price: num(e.target.value) })}
+              />
+              {changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />}
+            </div>
+          </label>
+          <div className="pb-2 text-end">
+            <div className="text-[11px] text-muted-foreground">{lineArea(l)} {t("sqm")}</div>
+            <div className="font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  /** On phones, the group header is a band above its cards. */
+  const groupBand = (g: number, first: QuoteLine) => {
+    const pl = listOf(cfg, first);
+    return (
+      <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/70 p-2 text-xs font-semibold">
+        {mixP && (
+          <>
+            <label className="min-w-0">
+              <span className={fieldLabel}>{t("profile")}</span>
+              <NSelect className={`${cell} h-9`} value={first.profile} options={profileOpts} onChange={(v) => setGroupProfile(g, v)} />
+            </label>
+            {!manual && (
+              <label className="min-w-0">
+                <span className={fieldLabel}>{tq("priceList")}</span>
+                <NSelect className={`${cell} h-9`} value={first.priceListId} options={listOpts(first.profile)} onChange={(v) => setGroupList(g, v)} />
+              </label>
+            )}
+          </>
+        )}
+        <label className="min-w-0">
+          <span className={fieldLabel}>{t("profileColor")}</span>
+          <NSelect className={`${cell} h-9`} value={first.profileColor} options={colorOpts(pl)} onChange={(v) => patchEach(g, () => ({ profileColor: v }))} />
+        </label>
+      </div>
+    );
+  };
+
+  const addCardButton = (g: number) => (
+    <Button type="button" variant="outline" className="h-11 w-full" onClick={() => addLine(g)}>
+      <Plus className="h-4 w-4 me-1" /> {t("addLine")}
+    </Button>
+  );
+
+  const mobileLines = (
+    <div className="card-surface space-y-3 p-3">
+      {grouped ? (
+        <>
+          {groups.map((g) => (
+            <div key={g.group} className="space-y-2">
+              {groupBand(g.group, quote.lines[g.idx[0]])}
+              {g.idx.map((i) => card(quote.lines[i], i))}
+              {addCardButton(g.group)}
+            </div>
+          ))}
+          <Button type="button" variant="secondary" className="h-11 w-full" onClick={addGroup}>
+            <Layers className="h-4 w-4 me-1" /> {tq("newGroup")}
+          </Button>
+        </>
+      ) : (
+        <>
+          {quote.lines.map((l, i) => card(l, i))}
+          {addCardButton(quote.lines[quote.lines.length - 1]?.group ?? 0)}
+        </>
+      )}
+      <div className="flex justify-between border-t border-border pt-2 text-sm font-semibold">
+        <span>{totals.count} · {totals.area} {t("sqm")}</span>
+        <span className="tabular-nums">{fmtMoney(totals.linesTotal)}</span>
+      </div>
+    </div>
+  );
 
   /** The row above a group (mix): its profile, colour and price list. */
   const groupRow = (g: number, first: QuoteLine) => {
@@ -568,7 +752,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   );
 
   return (
-    <div>
+    <div className={isMobile ? "pb-24" : ""}>
       <PageHeader
         title={order ? `${t("edit")} · ${order.number}` : t("newQuotation")}
         action={
@@ -581,8 +765,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         }
       />
 
-      <div className="card-surface mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
+      <div className="card-surface mb-4 grid grid-cols-2 gap-3 p-3 sm:p-4 lg:grid-cols-4">
+        <div className="col-span-2 lg:col-span-1">
           <Label>{t("customer")}</Label>
           <CustomerPicker
             customers={customers}
@@ -595,17 +779,17 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </div>
         <div>
           <Label>{t("date")}</Label>
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateField mobile={isMobile} value={date} onChange={setDate} />
         </div>
         <div>
           <Label>{t("validUntil")}</Label>
-          <Input type="date" value={quote.validUntil} onChange={(e) => setQuote({ ...quote, validUntil: e.target.value })} />
+          <DateField mobile={isMobile} value={quote.validUntil} onChange={(v) => setQuote({ ...quote, validUntil: v })} />
         </div>
         <div>
           <Label>{tq("discount")}</Label>
           <div className="flex gap-1">
             <Input
-              type="number"
+              type="number" inputMode="decimal"
               min={0}
               value={quote.discount || ""}
               onChange={(e) => setQuote({ ...quote, discount: num(e.target.value) })}
@@ -643,6 +827,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </div>
       </div>
 
+      {isMobile ? mobileLines : (
       <div className="card-surface overflow-x-auto p-3">
         <table className="w-full min-w-[1100px] text-sm">
           <thead className="text-xs text-muted-foreground">
@@ -697,12 +882,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </table>
         <p className="mt-2 text-xs text-muted-foreground">{tq("keysHint")}</p>
       </div>
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_auto]">
         <div className="card-surface space-y-3 p-4">
           <div>
             <Label>{t("transportInstall")}</Label>
-            <Input type="number" min={0} value={quote.transport || ""} onChange={(e) => setQuote({ ...quote, transport: num(e.target.value) })} />
+            <Input type="number" inputMode="decimal" min={0} value={quote.transport || ""} onChange={(e) => setQuote({ ...quote, transport: num(e.target.value) })} />
           </div>
           <div>
             <Label>{t("paymentSplit")}</Label>
@@ -711,7 +897,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 <div key={idx}>
                   <span className="text-xs text-muted-foreground">{label} %</span>
                   <Input
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={0}
                     max={100}
                     value={quote.split[idx]}
@@ -748,6 +934,16 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <Button className="mt-3 w-full" onClick={save} disabled={saving || !ready}>{t("save")}</Button>
         </div>
       </div>
+      {isMobile && (
+        // Phones: the total and Save stay in reach while scrolling the lines.
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-border bg-card/95 px-4 py-3 backdrop-blur">
+          <div>
+            <div className="text-[11px] text-muted-foreground">{t("grandTotal")}</div>
+            <div className="text-lg font-bold tabular-nums">{fmtMoney(totals.grandTotal)}</div>
+          </div>
+          <Button className="h-11 px-8" onClick={save} disabled={saving || !ready}>{t("save")}</Button>
+        </div>
+      )}
     </div>
   );
 }
