@@ -315,6 +315,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
   <div class="meta">
     <span>${esc(t("customer"))}:<b>${esc(c?.name ?? "—")}</b></span>
+    ${c?.customerNo ? `<span>${esc(t("customerNo"))}:<b>${c.customerNo}</b></span>` : ""}
     ${c?.mobile ? `<span>${esc(t("mobile"))}:<b>${esc(c.mobile)}</b></span>` : ""}
     ${c?.address ? `<span>${esc(t("address"))}:<b>${esc(c.address)}</b></span>` : ""}
     <span>${esc(t("date"))}:<b>${esc(day(order.date, lang))}</b></span>

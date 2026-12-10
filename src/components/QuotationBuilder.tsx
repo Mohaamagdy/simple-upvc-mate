@@ -181,7 +181,7 @@ export function QuotationBuilder({
               <SelectTrigger><SelectValue placeholder={t("chooseCustomerFirst")} /></SelectTrigger>
               <SelectContent>
                 {customers.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>{c.name}{c.mobile ? ` — ${c.mobile}` : ""}</SelectItem>
+                  <SelectItem key={c.id} value={c.id}>{c.customerNo ? `#${c.customerNo} ` : ""}{c.name}{c.mobile ? ` — ${c.mobile}` : ""}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
