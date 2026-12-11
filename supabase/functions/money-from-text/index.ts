@@ -114,47 +114,67 @@ Deno.serve(async (req: Request) => {
     if (hasImage) parts.push({ text: "Photo of a supplier invoice (intent is purchase unless clearly not):" }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
     const started = Date.now();
-    // Google sometimes answers 503 "high demand" (or 500/429) for a while:
-    // wait a moment and try again, then try a lighter model, before giving up.
     const fallback = Deno.env.get("GEMINI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
-    const tries: { model: string; wait: number }[] = [
-      { model, wait: 0 },
-      { model, wait: 1500 },
-      ...(fallback && fallback !== model ? [{ model: fallback, wait: 0 }] : []),
+    // Busy days: the main model either says 503 or accepts and takes up to a
+    // minute. So it gets a time limit, and on "busy" or too slow the lighter
+    // model (usually free and fast then) reads it at once, with a longer limit.
+    const tries: { model: string; limit: number }[] = [
+      { model, limit: fallback && fallback !== model ? 12_000 : 40_000 },
+      ...(fallback && fallback !== model ? [{ model: fallback, limit: 30_000 }] : []),
     ];
     const RETRY = [429, 500, 502, 503, 504];
     let res: Response | null = null;
     let used = "";
     let usedModel = model;
+    let timedOut = false;
     for (const attempt of tries) {
-      if (attempt.wait) await new Promise((r) => setTimeout(r, attempt.wait));
       usedModel = attempt.model;
+      res = null;
+      timedOut = false;
       // Reading needs no "thinking": the least the model takes is much faster.
-      // Models differ in what they accept, so a refused setting (400) is dropped for the next.
-      const thinking: (Record<string, unknown> | null)[] = [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
-      for (const t of thinking) {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts }],
-            generationConfig: {
-              temperature: 0,
-              maxOutputTokens: hasImage ? 4096 : 1024,
-              responseMimeType: "application/json",
-              responseSchema: SCHEMA,
-              ...(t ? { thinkingConfig: t } : {}),
-            },
-          }),
-        });
-        used = t ? JSON.stringify(t) : "default";
-        if (res.status !== 400 || !t) break;
-        console.warn("gemini: thinking setting refused", attempt.model, used, (await res.text()).slice(0, 200));
+      // Models differ in what they accept, so a refused setting (400) is dropped
+      // for the next; lite models refuse a zero budget, so they start at minimal.
+      const thinking: (Record<string, unknown> | null)[] = /lite/i.test(attempt.model)
+        ? [{ thinkingLevel: "minimal" }, { thinkingBudget: 0 }, { thinkingLevel: "low" }, null]
+        : [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), attempt.limit);
+      try {
+        for (const t of thinking) {
+          res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`, {
+            method: "POST",
+            signal: stop.signal,
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts }],
+              generationConfig: {
+                temperature: 0,
+                maxOutputTokens: hasImage ? 4096 : 1024,
+                responseMimeType: "application/json",
+                responseSchema: SCHEMA,
+                ...(t ? { thinkingConfig: t } : {}),
+              },
+            }),
+          });
+          used = t ? JSON.stringify(t) : "default";
+          if (res.status !== 400 || !t) break;
+          console.warn("gemini: thinking setting refused", attempt.model, used, (await res.text()).slice(0, 200));
+        }
+        // Read the answer inside the time limit too.
+        if (res && res.ok) res = new Response(await res.text(), { status: res.status });
+      } catch (e) {
+        if (!stop.signal.aborted) throw e;
+        timedOut = true;
+        res = null;
+        console.warn("gemini slow", attempt.model, attempt.limit);
+      } finally {
+        clearTimeout(timer);
       }
+      if (timedOut) continue;
       if (!res || !RETRY.includes(res.status)) break;
       console.warn("gemini busy", attempt.model, res.status, (await res.text()).slice(0, 200));
     }
-    if (!res) return json({ error: "ai_error" }, 502);
+    if (!res) return json({ error: timedOut ? "busy" : "ai_error" }, timedOut ? 503 : 502);
     if (res.status === 429) return json({ error: "rate_limit" }, 429);
     // The main model was busy and the fallback name is unknown here: still "busy".
     if (RETRY.includes(res.status) || (usedModel !== model && res.status === 404)) {
