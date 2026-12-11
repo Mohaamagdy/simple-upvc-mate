@@ -19,6 +19,7 @@ import {
   Tags,
   Bot,
   BotMessageSquare,
+  Ruler,
   CalendarClock,
   ShoppingBag,
   Languages,
@@ -57,6 +58,7 @@ type NavKey =
   | "reports"
   | "priceLists"
   | "artBot"
+  | "measureTrials"
   | "moneyBot"
   | "obligations"
   | "settings";
@@ -82,6 +84,7 @@ const navGroups: NavGroup[] = [
     items: [
       // The order work flows in: customer → quotation → order.
       { to: "/art-bot", key: "artBot", icon: Bot },
+      { to: "/measure-trials", key: "measureTrials", icon: Ruler },
       { to: "/customers", key: "customers", icon: Users },
       { to: "/quotations", key: "quotations", icon: FileText },
       { to: "/orders", key: "orders", icon: ShoppingCart },
@@ -128,7 +131,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production", "/installation"];
-const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/art-bot"];
+const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/art-bot", "/measure-trials"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -152,7 +155,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hiddenPaths = [
     ...(profile?.role === "accountant" ? ["/settings", "/price-lists"] : []),
     // Art Bot: switched off per user by a partner (0036).
-    ...(canUseAi(profile) ? [] : ["/art-bot"]),
+    ...(canUseAi(profile) ? [] : ["/art-bot", "/measure-trials"]),
   ];
   const filteredGroups = navGroups
     .map((g) => ({

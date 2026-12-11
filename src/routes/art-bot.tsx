@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Bot, Camera, ClipboardList, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { Bot, Camera, ClipboardList, Ruler, FileText, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
@@ -43,6 +43,10 @@ import { agendaOf, parseSales, type ActionDraft, type SalesParsed } from "@/lib/
 import { SALES_T } from "@/lib/i18n-sales";
 import { localDay } from "@/lib/crm";
 import type { Customer } from "@/lib/types";
+import { OpeningResult, refLabel, type OpeningMsg } from "@/components/ArtBotMeasure";
+import { MEASURE_T } from "@/lib/i18n-measure";
+import { MAX_TRIALS, addTrial, computeOpening, imageSize, readOpening, trialThumb } from "@/lib/measure";
+import { defaultListFor, listPricePerM2 } from "@/lib/quote";
 
 /**
  * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
@@ -74,8 +78,10 @@ type Msg = {
   title?: string;
   /** What is due, shown live from the data. */
   agenda?: "today" | "tomorrow";
+  /** The answer to an opening photo. */
+  opening?: OpeningMsg;
 };
-type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null };
+type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null; batch?: string };
 
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) =>
@@ -100,7 +106,12 @@ function ArtBotPage() {
   const [header, setHeader] = useState<DraftHeader | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
-  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string; mode: "sheet" | "opening" } | null>(null);
+  // Which kind of photo the camera button is about to take.
+  const photoMode = useRef<"sheet" | "opening">("sheet");
+  const [picking, setPicking] = useState(false);
+  // This draft's session id for measuring trials (at most 5 per session).
+  const [batch, setBatch] = useState("");
   const [voice, setVoice] = useState<Voice | null>(null);
   const [busy, setBusy] = useState(false);
   const [making, setMaking] = useState(false);
@@ -117,6 +128,7 @@ function ArtBotPage() {
       setDrafts(s?.drafts ?? []);
       setCust(fromCustomer ? { ...EMPTY_CUSTOMER, existingId: fromCustomer } : (s?.cust ?? EMPTY_CUSTOMER));
       setHeader(s?.header ?? null);
+      setBatch(s?.batch ?? "");
     } catch {
       /* start empty */
     }
@@ -125,13 +137,13 @@ function ArtBotPage() {
   }, [key, loadedKey]);
   useEffect(() => {
     if (!key || loadedKey !== key) return;
-    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust, header };
+    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust, header, batch };
     try {
       localStorage.setItem(key, JSON.stringify(saved));
     } catch {
       /* storage full: keep going */
     }
-  }, [key, loadedKey, msgs, drafts, cust, header]);
+  }, [key, loadedKey, msgs, drafts, cust, header, batch]);
 
   // Once a day, on the first visit: what is due (only when something is).
   const briefKey = profile ? `artbot:brief:${profile.id}` : "";
@@ -160,7 +172,7 @@ function ArtBotPage() {
   const pickFile = async (file?: File) => {
     if (!file) return;
     try {
-      setImage(await shrinkImage(file));
+      setImage({ ...(await shrinkImage(file)), mode: photoMode.current });
     } catch {
       toast.error(tq("aiErrFailed"));
     }
@@ -202,11 +214,89 @@ function ArtBotPage() {
     scrollDown();
   };
 
+  /** An opening photo: its approximate size becomes a draft line marked for checking. */
+  const sendOpening = async (shot: NonNullable<typeof image>) => {
+    const tm = MEASURE_T[lang];
+    setMsgs((m) => [...m, { id: newId(), from: "me", text: tm.openingMsg, preview: shot.preview }]);
+    setImage(null);
+    scrollDown();
+    setBusy(true);
+    const [res, size] = await Promise.all([
+      readOpening({ data: shot.data, mimeType: shot.mimeType }),
+      imageSize(shot.preview).catch(() => ({ w: 0, h: 0 })),
+    ]);
+    setBusy(false);
+    if ("error" in res) {
+      if (res.error === "network") setImage((cur) => cur ?? shot);
+      setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
+      scrollDown();
+      return;
+    }
+    const got = size.w && size.h ? computeOpening(res, size.w, size.h) : ({ fail: "no_opening" } as const);
+    const h = header ?? toHeader(null, cfg);
+    let priceM2 = 0;
+    let measured: OpeningMsg["m"];
+    if (!("fail" in got)) {
+      measured = got;
+      const door = res.opening.kind === "door" || res.opening.kind === "balcony_door" ? cfg.types.find((t) => t.includes("باب")) ?? "" : "";
+      const [line] = toDrafts(
+        [{ type: door, width: got.widthMm, height: got.heightMm, unit: "mm", count: 1, glass: "unknown", mesh: "unknown", georgian: "unknown" }],
+        cfg,
+        h,
+      );
+      const ref = refLabel((k) => tm[k], got.reference, got.brickKind);
+      const d = { ...line, unsure: true, note: tm.lineNote.replace("{ref}", ref) };
+      const profile = d.profile || h.profile;
+      priceM2 = listPricePerM2(cfg, {
+        priceListId: defaultListFor(cfg, profile)?.id ?? "",
+        profile,
+        profileColor: d.profileColor || h.profileColor,
+        glass: d.glass || "double",
+        glassColor: d.glassColor,
+        georgian: d.georgian,
+        mesh: d.mesh,
+      });
+      if (!header) setHeader(h);
+      setDrafts((x) => [...x, d]);
+    }
+    const o: OpeningMsg = { ai: res, m: measured, fail: "fail" in got ? got.fail : undefined, priceM2 };
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: "", opening: o, preview: shot.preview, error: !measured }]);
+    scrollDown();
+  };
+
+  /** Keep this opening as an accuracy trial (a small thumbnail until the real size is in). */
+  const recordTrial = async (msg: Msg) => {
+    const tm = MEASURE_T[lang];
+    const o = msg.opening;
+    if (!o?.m || !msg.preview) return;
+    if (msgs.filter((x) => x.opening?.trial === "saved").length >= MAX_TRIALS) {
+      toast.error(tm.trialLimit.replace("{n}", String(MAX_TRIALS)));
+      return;
+    }
+    const b = batch || newId() + newId();
+    if (!batch) setBatch(b);
+    try {
+      await addTrial({
+        customerId: cust.existingId ?? null,
+        batch: b,
+        m: o.m,
+        priceM2: o.priceM2,
+        model: o.ai.model,
+        thumb: await trialThumb(msg.preview, o.ai),
+      });
+      patchMsg(msg.id, { opening: { ...o, trial: "saved" } });
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      toast.error(/at most 5/.test(text) ? tm.trialLimit.replace("{n}", String(MAX_TRIALS)) : text);
+    }
+  };
+
   /** `recorded`: a voice note just stopped — it goes at once, with anything typed. */
   const send = async (recorded?: Voice) => {
     const body = text.trim();
     const clip = recorded ?? voice;
     if ((!body && !image && !clip) || busy) return;
+    if (image?.mode === "opening" && !recorded) return sendOpening(image);
     const shot = image;
     const mine: Msg[] = [];
     const voiceLabel = clip ? `${tq("voiceMsg")} (${fmtSeconds(clip.seconds)})` : "";
@@ -310,6 +400,7 @@ function ArtBotPage() {
     setHeader(null);
     setText("");
     setImage(null);
+    setBatch("");
   };
 
   const { choice, problem } = customerChoice(cust, customers, true);
@@ -326,6 +417,7 @@ function ArtBotPage() {
       setDrafts([]);
       setCust(EMPTY_CUSTOMER);
       setHeader(null);
+      setBatch("");
       if (key) localStorage.removeItem(key);
       void navigate({ to: "/quotations/new" });
     } catch (e) {
@@ -343,7 +435,7 @@ function ArtBotPage() {
       <div
         data-bot-msg={kind}
         dir="auto"
-        className={`${kind === "action" || kind === "agenda" ? "min-w-0 flex-1 sm:max-w-[32rem]" : "max-w-[80%]"} whitespace-pre-wrap rounded-2xl rounded-es-sm px-3 py-2 text-sm shadow-sm ${
+        className={`${kind === "action" || kind === "agenda" || kind === "opening" ? "min-w-0 flex-1 sm:max-w-[32rem]" : "max-w-[80%]"} whitespace-pre-wrap rounded-2xl rounded-es-sm px-3 py-2 text-sm shadow-sm ${
           error ? "border border-destructive/30 bg-red-50 text-destructive dark:bg-red-950/40" : "border border-border bg-card"
         }`}
       >
@@ -354,6 +446,18 @@ function ArtBotPage() {
   const bubble = (m: Msg) =>
     m.agenda && profile ? (
       botRow(m.id, "agenda", <AgendaCard day={m.agenda} me={profile.id} onDone={doneWith} />)
+    ) : m.opening ? (
+      botRow(
+        m.id,
+        "opening",
+        <OpeningResult
+          o={m.opening}
+          preview={m.preview}
+          canTrial={!!m.preview && !!m.opening.m}
+          onTrial={() => recordTrial(m)}
+        />,
+        m.error,
+      )
     ) : m.action ? (
       botRow(
         m.id,
@@ -454,8 +558,11 @@ function ArtBotPage() {
           </div>
         )}
         {image && (
-          <div className="relative mb-2 inline-block">
+          <div className="relative mb-2 inline-block" data-photo-mode={image.mode}>
             <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
+            <span className="absolute bottom-1 start-1 rounded bg-background/90 px-1.5 text-[10px] shadow">
+              {image.mode === "opening" ? MEASURE_T[lang].pickOpening : MEASURE_T[lang].pickSheet}
+            </span>
             <button
               type="button"
               aria-label={tq("aiRemovePhoto")}
@@ -477,17 +584,48 @@ function ArtBotPage() {
               e.target.value = "";
             }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-11 w-11 shrink-0 rounded-full"
-            aria-label={tq("botPhoto")}
-            onClick={() => fileRef.current?.click()}
-            disabled={busy}
-          >
-            <Camera className="h-5 w-5" />
-          </Button>
+          <div className="relative shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 rounded-full"
+              aria-label={tq("botPhoto")}
+              data-camera-btn
+              onClick={() => setPicking((v) => !v)}
+              disabled={busy}
+            >
+              <Camera className="h-5 w-5" />
+            </Button>
+            {picking && (
+              <div className="absolute bottom-12 start-0 z-20 w-72 space-y-1 rounded-xl border border-border bg-card p-1.5 shadow-lg" data-photo-picker>
+                {(
+                  [
+                    ["sheet", FileText, MEASURE_T[lang].pickSheet, MEASURE_T[lang].pickSheetHint],
+                    ["opening", Ruler, MEASURE_T[lang].pickOpening, MEASURE_T[lang].pickOpeningHint],
+                  ] as const
+                ).map(([mode, Icon, title, hint]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-pick={mode}
+                    className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-start hover:bg-muted"
+                    onClick={() => {
+                      photoMode.current = mode;
+                      setPicking(false);
+                      fileRef.current?.click();
+                    }}
+                  >
+                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    <span>
+                      <span className="block text-sm font-medium">{title}</span>
+                      <span className="block text-[11px] leading-snug text-muted-foreground">{hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
           <textarea
             data-bot-input

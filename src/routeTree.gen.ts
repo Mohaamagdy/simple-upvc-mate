@@ -16,6 +16,7 @@ import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as InstallationRouteImport } from './routes/installation'
 import { Route as InventoryRouteImport } from './routes/inventory'
+import { Route as MeasureTrialsRouteImport } from './routes/measure-trials'
 import { Route as MoneyBotRouteImport } from './routes/money-bot'
 import { Route as ObligationsRouteImport } from './routes/obligations'
 import { Route as OrdersRouteImport } from './routes/orders'
@@ -65,6 +66,11 @@ const InstallationRoute = InstallationRouteImport.update({
 const InventoryRoute = InventoryRouteImport.update({
   id: '/inventory',
   path: '/inventory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeasureTrialsRoute = MeasureTrialsRouteImport.update({
+  id: '/measure-trials',
+  path: '/measure-trials',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MoneyBotRoute = MoneyBotRouteImport.update({
@@ -151,6 +157,7 @@ export interface FileRoutesByFullPath {
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
+  '/measure-trials': typeof MeasureTrialsRoute
   '/money-bot': typeof MoneyBotRoute
   '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
@@ -175,6 +182,7 @@ export interface FileRoutesByTo {
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
+  '/measure-trials': typeof MeasureTrialsRoute
   '/money-bot': typeof MoneyBotRoute
   '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
@@ -200,6 +208,7 @@ export interface FileRoutesById {
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
+  '/measure-trials': typeof MeasureTrialsRoute
   '/money-bot': typeof MoneyBotRoute
   '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
@@ -226,6 +235,7 @@ export interface FileRouteTypes {
     | '/expenses'
     | '/installation'
     | '/inventory'
+    | '/measure-trials'
     | '/money-bot'
     | '/obligations'
     | '/orders'
@@ -250,6 +260,7 @@ export interface FileRouteTypes {
     | '/expenses'
     | '/installation'
     | '/inventory'
+    | '/measure-trials'
     | '/money-bot'
     | '/obligations'
     | '/orders'
@@ -274,6 +285,7 @@ export interface FileRouteTypes {
     | '/expenses'
     | '/installation'
     | '/inventory'
+    | '/measure-trials'
     | '/money-bot'
     | '/obligations'
     | '/orders'
@@ -299,6 +311,7 @@ export interface RootRouteChildren {
   ExpensesRoute: typeof ExpensesRoute
   InstallationRoute: typeof InstallationRoute
   InventoryRoute: typeof InventoryRoute
+  MeasureTrialsRoute: typeof MeasureTrialsRoute
   MoneyBotRoute: typeof MoneyBotRoute
   ObligationsRoute: typeof ObligationsRoute
   OrdersRoute: typeof OrdersRoute
@@ -365,6 +378,13 @@ declare module '@tanstack/react-router' {
       path: '/inventory'
       fullPath: '/inventory'
       preLoaderRoute: typeof InventoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/measure-trials': {
+      id: '/measure-trials'
+      path: '/measure-trials'
+      fullPath: '/measure-trials'
+      preLoaderRoute: typeof MeasureTrialsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/money-bot': {
@@ -483,6 +503,7 @@ const rootRouteChildren: RootRouteChildren = {
   ExpensesRoute: ExpensesRoute,
   InstallationRoute: InstallationRoute,
   InventoryRoute: InventoryRoute,
+  MeasureTrialsRoute: MeasureTrialsRoute,
   MoneyBotRoute: MoneyBotRoute,
   ObligationsRoute: ObligationsRoute,
   OrdersRoute: OrdersRoute,
