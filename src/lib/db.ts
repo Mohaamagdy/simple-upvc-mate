@@ -1694,10 +1694,11 @@ const obligationRow = (o: Omit<FixedObligation, "id">) => ({
   notes: o.notes,
 });
 
-export async function addObligation(o: Omit<FixedObligation, "id">) {
-  const { error } = await supabase.from("fixed_obligations").insert(obligationRow(o));
+export async function addObligation(o: Omit<FixedObligation, "id">): Promise<string> {
+  const { data, error } = await supabase.from("fixed_obligations").insert(obligationRow(o)).select("id").single();
   fail(error);
   await refreshAll();
+  return data!.id as string;
 }
 
 export async function updateObligation(id: string, o: Omit<FixedObligation, "id">) {

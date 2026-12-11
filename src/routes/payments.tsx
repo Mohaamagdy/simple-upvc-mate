@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Plus, Printer, Trash2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, MessageCircle, Plus, Printer, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addPayment,
@@ -11,6 +11,7 @@ import {
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printReceipt } from "@/lib/print-docs";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
+import { shareOf, waLink, type PrintRef } from "@/lib/money-extras";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -48,6 +49,10 @@ function Payments() {
   const t = useT();
   const lang = useLang();
   const s = useStore((x) => x);
+  const wa = (ref: PrintRef) => {
+    const sh = shareOf(s, ref, lang);
+    if (sh) window.open(waLink(sh.phone, sh.text), "_blank", "noopener");
+  };
   const [collectOpen, setCollectOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
 
@@ -187,6 +192,11 @@ function Payments() {
                           <Printer className="h-4 w-4" />
                         </Button>
                       )}
+                      {p.receiptNo && (
+                        <Button size="icon" variant="ghost" title="WhatsApp" aria-label="WhatsApp" data-wa-receipt={p.receiptNo} onClick={() => wa({ doc: "receipt", id: p.id })}>
+                          <MessageCircle className="h-4 w-4" />
+                        </Button>
+                      )}
                       <Button
                         size="icon"
                         variant="ghost"
@@ -244,6 +254,11 @@ function Payments() {
                         onClick={() => printHtml(supplierVoucherHtml(s, p.voucherNo!, lang))}
                       >
                         <Printer className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                    {p.voucherNo ? (
+                      <Button size="icon" variant="ghost" title="WhatsApp" aria-label="WhatsApp" data-wa-supplier={p.voucherNo} onClick={() => wa({ doc: "supplier", id: p.id })}>
+                        <MessageCircle className="h-4 w-4" />
                       </Button>
                     ) : null}
                     <Button

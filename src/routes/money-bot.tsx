@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Printer, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
+import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Printer, RotateCcw, SendHorizontal, Sun, Wallet, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
-import { useLang, useT, type TKey } from "@/lib/i18n";
+import { translateDbError, useLang, useT, type TKey } from "@/lib/i18n";
 import { printAdvanceForm, printReceipt } from "@/lib/print-docs";
 import { custodyReceiptHtml, expenseVoucherHtml, printHtml, salaryReceiptsHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { MONEY_T, type MoneyTKey } from "@/lib/i18n-money";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { confirmDialog } from "@/lib/confirm";
-import { fmtDate, fmtMoney, monthISO } from "@/lib/format";
+import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import {
   addAdvance,
   addExpense,
@@ -24,6 +24,14 @@ import {
   addTransfer,
   advanceOrder,
   custodyAccountFor,
+  deleteAdvance,
+  deleteExpense,
+  deleteObligation,
+  deletePayment,
+  deletePayrollEntry,
+  deletePurchase,
+  deleteSupplierPayment,
+  deleteTransfer,
   issueReserved,
   refreshAll,
   reserveMaterial,
@@ -65,6 +73,19 @@ import { productionReport, type ProductionReport } from "@/lib/production";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { LiquidityCard } from "@/components/LiquidityCard";
+import { BriefCard, CloseCard, DocsCard, ShareButton, UndoCard } from "@/components/MoneyBotExtras";
+import {
+  findDoc,
+  frequentShortcuts,
+  lastUndoable,
+  loadUndo,
+  partyMoves,
+  saveUndo,
+  type DocRow,
+  type PrintRef,
+  type UndoEntry,
+  type UndoRef,
+} from "@/lib/money-extras";
 import { Button } from "@/components/ui/button";
 import { fmtSeconds, type Voice } from "@/lib/voice";
 import type { AppState } from "@/lib/types";
@@ -85,15 +106,7 @@ export const Route = createFileRoute("/money-bot")({
   component: MoneyBotPage,
 });
 
-/** What a saved card can print: the record is looked up again at print time (it carries its voucher number by then). */
-type PrintRef =
-  | { doc: "receipt"; id: string }
-  | { doc: "advance"; id: string }
-  | { doc: "expense"; id: string }
-  | { doc: "supplier"; id: string }
-  | { doc: "custody"; id: string }
-  | { doc: "salary"; ids: string[] };
-type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean; print?: PrintRef };
+type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean; print?: PrintRef; undone?: boolean };
 type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
 type Msg = {
   id: string;
@@ -105,7 +118,13 @@ type Msg = {
   custody?: CustodySnap;
   prod?: { cur: ProductionReport; prev: ProductionReport };
   /** Live cards (act on the current data). */
-  live?: "shortages" | "waiting";
+  live?: "shortages" | "waiting" | "brief";
+  /** "امسح آخر حركة": the movement it would take back. */
+  undo?: { key: string; label: string; status: "open" | "done" | "kept" };
+  /** Documents found by number or by person. */
+  docs?: { title: string; rows: DocRow[] };
+  /** Month closing card for this month (YYYY-MM). */
+  close?: string;
   preview?: string;
 };
 
@@ -141,6 +160,8 @@ function MoneyBotPage() {
   const s = useStore((x) => x);
   const key = profile ? `moneybot:v1:${profile.id}` : "";
   const acctKey = profile ? `moneybot:acct:${profile.id}` : "";
+  const undoKey = profile ? `moneybot:undo:${profile.id}` : "";
+  const briefKey = profile ? `moneybot:brief:${profile.id}` : "";
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
@@ -170,6 +191,16 @@ function MoneyBotPage() {
       /* storage full: keep going */
     }
   }, [key, loadedKey, msgs]);
+
+  // Once a day, the first time the assistant opens: what needs doing soon.
+  useEffect(() => {
+    if (!briefKey || loadedKey !== key || !allowed) return;
+    if (localStorage.getItem(briefKey) === todayISO()) return;
+    localStorage.setItem(briefKey, todayISO());
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: "", live: "brief" }]);
+  }, [briefKey, key, loadedKey, allowed]);
+
+  const shortcuts = useMemo(() => frequentShortcuts(s, lang), [s, lang]);
 
   const scrollDown = () => setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
 
@@ -204,6 +235,23 @@ function MoneyBotPage() {
       return { id, from: "bot", text: "", custody: snap };
     }
     if (q.q === "production") return { id, from: "bot", text: "", prod: { cur: productionReport(s, q.month), prev: productionReport(s, addMonths(q.month, -1)) } };
+    if (q.q === "undo") {
+      const e = lastUndoable(getState(), undoKey ? loadUndo(undoKey) : [], q.family);
+      if (!e) return { id, from: "bot", text: tm("undoNone"), error: true };
+      return { id, from: "bot", text: "", undo: { key: e.key, label: `${e.label}\n${fmtDate(e.at)}`, status: "open" } };
+    }
+    if (q.q === "doc") {
+      const rows = findDoc(s, q.doc, q.no, lang);
+      if (!rows.length) return { id, from: "bot", text: fill(tm("docNotFound"), { doc: tm(`doc_${q.doc}`), no: q.no }), error: true };
+      return { id, from: "bot", text: "", docs: { title: `${tm(`doc_${q.doc}`)} ${q.no}`, rows } };
+    }
+    if (q.q === "history") {
+      const rows = partyMoves(s, q.party, lang);
+      if (!rows.length) return { id, from: "bot", text: fill(tm("historyEmpty"), { name: q.party.name }) };
+      return { id, from: "bot", text: "", docs: { title: fill(tm("historyTitle"), { name: q.party.name }), rows } };
+    }
+    if (q.q === "historyAmbiguous") return { id, from: "bot", text: `${tm("historyWhich")}\n${q.names.map((n) => `• ${n}`).join("\n")}` };
+    if (q.q === "close") return { id, from: "bot", text: "", close: q.month };
     return { id, from: "bot", text: "", live: q.q };
   };
 
@@ -315,6 +363,7 @@ function MoneyBotPage() {
     let result = "";
     let after: Msg | null = null;
     let print: PrintRef | undefined;
+    let undo: UndoRef | undefined;
     switch (d.kind) {
       case "expense":
         print = { doc: "expense", id: await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId }) };
@@ -330,6 +379,7 @@ function MoneyBotPage() {
         }
         await refreshAll();
         if (first) print = { doc: "supplier", id: first };
+        undo = { t: "supplierPayments", ids: getState().supplierPayments.filter((x) => x.batchId === batchId).map((x) => x.id) };
         const left = openPurchases(getState(), d.supplierId!).reduce((a, p) => a + p.total - p.paid, 0);
         result = fill(tm("r_supplier"), { amount: fmtMoney(d.amount), name: name(st.suppliers, d.supplierId), left: fmtMoney(left) });
         break;
@@ -386,7 +436,7 @@ function MoneyBotPage() {
         break;
       }
       case "obligationAdd":
-        await addObligation({
+        undo = { t: "obligation", id: await addObligation({
           name: d.oblName.trim(),
           kind: d.oblKind,
           amount: d.amount,
@@ -397,7 +447,7 @@ function MoneyBotPage() {
           accountId: d.accountId,
           active: true,
           notes: "",
-        });
+        }) };
         result = fill(tm("r_obligationAdd"), { name: d.oblName.trim(), amount: fmtMoney(d.amount), day: d.dueDay });
         break;
       case "custodyOut": {
@@ -422,17 +472,19 @@ function MoneyBotPage() {
         const rows = salaryRows(st, d);
         const paidAt = new Date().toISOString();
         const ids: string[] = [];
+        const created: string[] = [];
         for (const r of rows) {
           if (r.entryId) {
             await updatePayrollEntry(r.entryId, { paidAt, accountId: d.accountId }, { refresh: false });
             ids.push(r.entryId);
           } else {
             const e = st.employees.find((x) => x.id === r.employeeId)!;
-            ids.push(await addPayrollEntry({ employeeId: e.id, month: d.month, salary: e.baseSalary, bonus: 0, deduction: 0, advanceDeduction: r.advanceDeduction, paidAt, accountId: d.accountId }, { refresh: false }));
+            created.push(await addPayrollEntry({ employeeId: e.id, month: d.month, salary: e.baseSalary, bonus: 0, deduction: 0, advanceDeduction: r.advanceDeduction, paidAt, accountId: d.accountId }, { refresh: false }));
           }
         }
         await refreshAll();
-        if (ids.length) print = { doc: "salary", ids };
+        if (ids.length + created.length) print = { doc: "salary", ids: [...ids, ...created] };
+        undo = { t: "salary", paid: ids, created };
         result = fill(tm("r_salary"), { n: rows.length, month: d.month, total: fmtMoney(rows.reduce((a, r) => a + r.net, 0)) });
         break;
       }
@@ -459,7 +511,9 @@ function MoneyBotPage() {
             toast.error(tm("photoNotSaved"));
           }
         }
-        if (d.paidNow > 0) print = { doc: "supplier", id: await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId }) };
+        const payId = d.paidNow > 0 ? await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId }) : null;
+        if (payId) print = { doc: "supplier", id: payId };
+        undo = { t: "purchase", id: pid, payments: payId ? [payId] : [] };
         result = fill(tm("r_purchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), n: items.length });
         const got = new Set(items.map((x) => x.itemId));
         if (waitingWithStock(getState()).some((w) => got.has(w.reservation.itemId))) after = { id: newId(), from: "bot", text: tm("waitingAfterPurchase"), live: "waiting" };
@@ -480,10 +534,84 @@ function MoneyBotPage() {
         break;
       }
     }
+    if (!undo && print) {
+      if (print.doc === "expense") undo = { t: "expense", id: print.id };
+      else if (print.doc === "receipt") undo = { t: "payment", id: print.id };
+      else if (print.doc === "custody") undo = { t: "transfer", id: print.id };
+      else if (print.doc === "advance") undo = { t: "advance", id: print.id };
+    }
+    if (undo && undoKey) {
+      const entry: UndoEntry = { key: id, kind: d.kind, label: result, at: new Date().toISOString(), ref: undo };
+      saveUndo(undoKey, [...loadUndo(undoKey), entry]);
+    }
     if (d.accountId && acctKey && !NO_ACCOUNT_KINDS.includes(d.kind)) localStorage.setItem(acctKey, d.accountId);
     photos.current.delete(id);
     setCard(id, (c) => ({ ...c, status: "done", draft: d, print }));
     setMsgs((m) => [...m, { id: newId(), from: "bot", text: `✓ ${result}` }, ...(after ? [after] : [])]);
+    scrollDown();
+  };
+
+  /** Takes back what a saved card created (asked for with "امسح آخر حركة"). */
+  const runUndo = async (msgId: string, key: string) => {
+    const list = undoKey ? loadUndo(undoKey) : [];
+    const e = list.find((x) => x.key === key);
+    if (!e) return;
+    const r = e.ref;
+    const st = getState();
+    try {
+      switch (r.t) {
+        case "expense":
+          await deleteExpense(r.id);
+          break;
+        case "payment":
+          await deletePayment(r.id);
+          break;
+        case "supplierPayments":
+          for (const pid of r.ids) if (st.supplierPayments.some((x) => x.id === pid)) await deleteSupplierPayment(pid);
+          break;
+        case "transfer":
+          await deleteTransfer(r.id);
+          break;
+        case "advance":
+          await deleteAdvance(r.id);
+          break;
+        case "obligation":
+          await deleteObligation(r.id);
+          break;
+        case "salary":
+          for (const pid of r.paid) await updatePayrollEntry(pid, { paidAt: undefined, accountId: null }, { refresh: false });
+          for (const pid of r.created) if (st.payroll.some((x) => x.id === pid)) await deletePayrollEntry(pid);
+          await refreshAll();
+          break;
+        case "purchase":
+          for (const pid of r.payments) if (st.supplierPayments.some((x) => x.id === pid)) await deleteSupplierPayment(pid);
+          await deletePurchase(r.id);
+          break;
+      }
+    } catch (err) {
+      const m = err instanceof Error ? err.message : String(err);
+      const text = m.includes("ADVANCE_HAS_REPAYMENTS") ? tm("undoAdvanceRepaid") : translateDbError(m);
+      setMsgs((ms) => [...ms, { id: newId(), from: "bot", text: `${tm("undoFailed")}\n${text}`, error: true }]);
+      scrollDown();
+      return;
+    }
+    saveUndo(undoKey, list.map((x) => (x.key === key ? { ...x, undone: true } : x)));
+    setMsgs((ms) => [
+      ...ms.map((x) =>
+        x.id === msgId && x.undo
+          ? { ...x, undo: { ...x.undo, status: "done" as const } }
+          : x.id === key && x.card
+            ? { ...x, card: { ...x.card, undone: true } }
+            : x,
+      ),
+      { id: newId(), from: "bot", text: `✓ ${fill(tm("undoResult"), { what: e.label })}` },
+    ]);
+    scrollDown();
+  };
+
+  /** A blank draft card (from the brief or a shortcut button). */
+  const pushDraft = (d: MoneyDraft, text = tm("readyCard")) => {
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text, card: { draft: withAccount(d), status: "open" } }]);
     scrollDown();
   };
 
@@ -524,6 +652,40 @@ function MoneyBotPage() {
     if (m.pos) return botRow(m.id, "position", <PositionCard p={m.pos} tm={tm} />, false, true);
     if (m.custody) return botRow(m.id, "custody", <CustodyCard snap={m.custody} tm={tm} />, false, true);
     if (m.prod) return botRow(m.id, "production", <ProductionCard r={m.prod.cur} prev={m.prod.prev} tm={tm} />, false, true);
+    if (m.docs) return botRow(m.id, "docs", <DocsCard s={s} tm={tm} title={m.docs.title} rows={m.docs.rows} onPrint={printDoc} />, false, true);
+    if (m.close) return botRow(m.id, "close", <CloseCard s={s} tm={tm} month={m.close} />, false, true);
+    if (m.undo) {
+      const u = m.undo;
+      return botRow(
+        m.id,
+        "undo",
+        <UndoCard
+          label={u.label}
+          status={u.status}
+          tm={tm}
+          onYes={() => runUndo(m.id, u.key)}
+          onNo={() => setMsgs((ms) => ms.map((x) => (x.id === m.id && x.undo ? { ...x, undo: { ...x.undo, status: "kept" as const } } : x)))}
+        />,
+        false,
+        true,
+      );
+    }
+    if (m.live === "brief")
+      return botRow(
+        m.id,
+        "brief",
+        <BriefCard
+          s={s}
+          tm={tm}
+          onDraft={(d) => pushDraft(d)}
+          onShow={(q) => {
+            setMsgs((ms) => [...ms, { id: newId(), from: "bot", text: "", live: q }]);
+            scrollDown();
+          }}
+        />,
+        false,
+        true,
+      );
     if (m.live)
       return botRow(
         m.id,
@@ -559,10 +721,12 @@ function MoneyBotPage() {
   };
 
   const quick: { k: string; label: MoneyTKey; icon: ReactNode; text: MoneyTKey }[] = [
+    { k: "brief", label: "q_brief", icon: <Sun className="h-4 w-4 me-1" />, text: "q_briefText" },
     { k: "position", label: "position", icon: <Landmark className="h-4 w-4 me-1" />, text: "position" },
     { k: "production", label: "q_production", icon: <Factory className="h-4 w-4 me-1" />, text: "q_productionText" },
     { k: "shortages", label: "q_shortages", icon: <PackageSearch className="h-4 w-4 me-1" />, text: "q_shortagesText" },
     { k: "custody", label: "q_custody", icon: <ClipboardList className="h-4 w-4 me-1" />, text: "q_custodyText" },
+    { k: "close", label: "q_close", icon: <CalendarCheck className="h-4 w-4 me-1" />, text: "q_closeText" },
   ];
 
   return (
@@ -601,6 +765,25 @@ function MoneyBotPage() {
           {quick.map((q) => (
             <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} disabled={busy} onClick={() => void send(undefined, tm(q.text))}>
               {q.icon} {tm(q.label)}
+            </Button>
+          ))}
+          {shortcuts.map((sc) => (
+            <Button
+              key={sc.key}
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="shrink-0 rounded-full"
+              data-shortcut={sc.key}
+              disabled={busy}
+              onClick={() =>
+                pushDraft(
+                  sc.kind === "expense" ? { ...blankDraft("expense", s), category: sc.value } : { ...blankDraft("supplier", s), supplierId: sc.value },
+                  tm("shortcutCard"),
+                )
+              }
+            >
+              <Zap className="h-4 w-4 me-1" /> {sc.label}
             </Button>
           ))}
         </div>
@@ -724,18 +907,21 @@ function DraftCard({
                     : name(s.customers, d.customerId);
     const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
     return (
-      <div data-money-card={card.status} className="flex items-center gap-2">
-        {card.status === "done" ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-muted-foreground" />}
-        <span className={card.status === "cancelled" ? "text-muted-foreground line-through" : ""}>
+      <div data-money-card={card.undone ? "undone" : card.status} className="flex flex-wrap items-center gap-2">
+        {card.status === "done" && !card.undone ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-muted-foreground" />}
+        <span className={card.status === "cancelled" || card.undone ? "text-muted-foreground line-through" : ""}>
           {tm(`k_${d.kind}`)} — {who}
           {money > 0 && ` — ${fmtMoney(money)}`}
         </span>
-        <span className="ms-auto text-xs text-muted-foreground">{tm(card.status === "done" ? "done" : "cancelled")}</span>
-        {card.status === "done" && card.print && (
-          <Button size="sm" variant="outline" className="h-7 px-2" data-money-print={card.print.doc} onClick={() => onPrint(card.print!)}>
-            <Printer className="h-3.5 w-3.5 me-1" />
-            {tm("print")}
-          </Button>
+        <span className="ms-auto text-xs text-muted-foreground">{tm(card.undone ? "undone" : card.status === "done" ? "done" : "cancelled")}</span>
+        {card.status === "done" && !card.undone && card.print && (
+          <span className="flex gap-1">
+            <Button size="sm" variant="outline" className="h-7 px-2" data-money-print={card.print.doc} onClick={() => onPrint(card.print!)}>
+              <Printer className="h-3.5 w-3.5 me-1" />
+              {tm("print")}
+            </Button>
+            <ShareButton s={s} doc={card.print} tm={tm} />
+          </span>
         )}
       </div>
     );

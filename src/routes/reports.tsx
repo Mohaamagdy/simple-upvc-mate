@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
 import { payrollMonths, payrollRowsIn, payrollTotals, topHours } from "@/lib/payroll-report";
 import { hoursText } from "@/lib/payroll-split";
+import { monthClose } from "@/lib/month-close";
+import { addMonths } from "@/lib/obligations";
 import {
   cashForecast,
   equitySnapshot,
@@ -37,6 +39,13 @@ function Reports() {
   const [range, setRange] = useState<Range>("month");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // Month closing: the month just ended until mid-month, then this one.
+  const [closeOf, setCloseOf] = useState(() => (new Date().getDate() <= 15 ? addMonths(monthISO(), -1) : monthISO()));
+  const closeReport = (kind: "print" | "excel") => {
+    const mc = monthClose(s, closeOf, t, lang);
+    if (kind === "excel") exportReportXlsx(mc.model, lang);
+    else if (!printReport(mc.model, lang)) toast.error(t("popupBlocked"));
+  };
 
   const period = useMemo(() => {
     const now = new Date();
@@ -291,6 +300,21 @@ function Reports() {
             <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
           </Button>
         </div>
+      </div>
+
+      {/* ---- Month closing: one printable report for a whole month ---- */}
+      <div className="card-surface p-3 mb-4 flex flex-wrap items-end gap-2" data-month-close>
+        <div className="me-auto">
+          <div className="font-semibold">{t("monthClose")}</div>
+          <p className="text-xs text-muted-foreground">{t("monthCloseHint")}</p>
+        </div>
+        <Input type="month" className="w-40" value={closeOf} onChange={(e) => e.target.value && setCloseOf(e.target.value)} />
+        <Button size="sm" onClick={() => closeReport("print")} data-month-close-print>
+          <Printer className="h-4 w-4 me-1" /> {t("print")}
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => closeReport("excel")}>
+          <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
+        </Button>
       </div>
 
       {/* ---- Profit & loss: revenue starts at 'approved', cost is what was consumed ---- */}

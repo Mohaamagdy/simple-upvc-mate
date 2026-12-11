@@ -104,7 +104,18 @@ export type Query =
   | { q: "custody"; person: string }
   | { q: "production"; month: string }
   | { q: "shortages" }
-  | { q: "waiting" };
+  | { q: "waiting" }
+  /** "امسح آخر حركة" / "امسح آخر مصروف": family narrows which kind. */
+  | { q: "undo"; family: string | null }
+  /** "إيصال مصروف 15": a saved document by its number. */
+  | { q: "doc"; doc: "expense" | "supplier" | "salary" | "custody" | "receipt" | "advance"; no: number }
+  /** "آخر حركات محمود": someone's recent movements. */
+  | { q: "history"; party: { type: "customer" | "supplier" | "employee"; id: string; name: string } }
+  | { q: "historyAmbiguous"; names: string[] }
+  /** What needs doing soon (the morning card). */
+  | { q: "brief" }
+  /** قفلة الشهر */
+  | { q: "close"; month: string };
 
 export type Parsed =
   | { type: "draft"; draft: MoneyDraft }
@@ -475,6 +486,77 @@ export function parseLines(text: string, s: AppState, withPrice: boolean): Line[
 }
 
 /** "إنتاجنا الشهر ده"/"إنتاج نوفمبر" and the like: what is being asked, with no amount. */
+const RE_UNDO = /^(?:لو سمحت\s+|ممكن\s+)?(امسح|امسحلي|الغي|الغيلي|شيل|احذف|امسح لي|كنسل|الغاء|مسح)\s+(.+)$/;
+const RE_UNDO_WHAT = /(اخر|الحركه|اللي فات|اللي لسه|المصروف|مصروف|الدفعه|التحصيل|العهده|السلفه|المرتب|الفاتوره|الالتزام|الايصال|اللي سجلته|اللي اتسجل)/;
+const RE_DOC = /(?:^|\s)(ايصال|اذن|استماره|وصل)\s+(?:صرف\s+)?(?:(مصروف|مصاريف|نقديه|مورد|المورد|لمورد|مرتب|المرتب|مرتبات|عهده|العهده|تحصيل|عميل|العميل|استلام|سلفه|السلفه)\s+)?(?:رقم\s*)?(\d+)\s*$/;
+const RE_HISTORY = /(^|\s)(حركات|اخر حركات|اخر الحركات|كشف حساب|سجل)(\s|$)/;
+const RE_BRIEF = /(ملخص النهارده|ملخص اليوم|النهارده ايه|ايه المطلوب|المطلوب النهارده|ورايا ايه|ورانا ايه|عندنا ايه النهارده|ملخص الصبح|المطلوب مني)/;
+const RE_CLOSE = /(قفله|تقفيل|نقفل|اقفل|قفل)\s*(ال)?شهر/;
+
+/** The month a closing most likely means: the one just ended early in a month, else this one. */
+function closeMonth(): string {
+  const now = new Date();
+  return now.getDate() <= 15 ? addMonths(thisMonth(), -1) : thisMonth();
+}
+
+/** Requests that are about saved movements, checked before any amount is read ("إيصال 15" is not 15 pounds). */
+function findSpecial(t: string, text: string, s: AppState): Query | null {
+  const u = t.match(RE_UNDO);
+  if (u && RE_UNDO_WHAT.test(u[2])) {
+    const w = u[2];
+    const family = /مصروف|المصروف|مصاريف/.test(w)
+      ? "expense"
+      : /تحصيل|التحصيل/.test(w)
+        ? "collect"
+        : /فاتوره/.test(w)
+          ? "purchase"
+          : /مورد/.test(w)
+            ? "supplier"
+            : /عهد/.test(w)
+              ? "custody"
+              : /سلف/.test(w)
+                ? "advance"
+                : /مرتب/.test(w)
+                  ? "salary"
+                  : /التزام|قسط|ايجار/.test(w)
+                    ? "obligation"
+                    : null;
+    return { q: "undo", family };
+  }
+  const d = t.match(RE_DOC);
+  if (d) {
+    const word = d[2] ?? "";
+    const doc = /مصروف|مصاريف|نقديه/.test(word)
+      ? "expense"
+      : /مورد/.test(word)
+        ? "supplier"
+        : /مرتب/.test(word)
+          ? "salary"
+          : /عهد/.test(word)
+            ? "custody"
+            : /سلف/.test(word) || d[1] === "استماره"
+              ? "advance"
+              : /تحصيل|عميل|استلام/.test(word)
+                ? "receipt"
+                : d[1] === "اذن"
+                  ? "expense"
+                  : "receipt";
+    return { q: "doc", doc, no: Number(d[3]) };
+  }
+  if (RE_BRIEF.test(t)) return { q: "brief" };
+  if (RE_CLOSE.test(t)) return { q: "close", month: findMonth(text, "past") ?? closeMonth() };
+  if (RE_HISTORY.test(t) && !RE_CUSTODY.test(t)) {
+    const found = [
+      ...matchNames(text, s.customers, (c) => c.name).map((c) => ({ type: "customer" as const, id: c.id, name: c.name })),
+      ...matchNames(text, s.suppliers, (c) => c.name).map((c) => ({ type: "supplier" as const, id: c.id, name: c.name })),
+      ...matchNames(text, s.employees, (c) => c.name).map((c) => ({ type: "employee" as const, id: c.id, name: c.name })),
+    ];
+    if (found.length === 1) return { q: "history", party: found[0] };
+    if (found.length > 1) return { q: "historyAmbiguous", names: found.map((f) => f.name) };
+  }
+  return null;
+}
+
 function findQuery(t: string, text: string, s: AppState): Query | null {
   if (RE_CUSTODY.test(t) && /(كام|فيها|فيه|رصيد|باقي|معاه|معاها|حساب|كشف)/.test(t)) {
     return { q: "custody", person: pickPerson(s, text).person };
@@ -501,6 +583,10 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   const hasLines = parseLines(text, s, false).length > 0;
 
   if (hint === "position") return { type: "position", sections: querySections(t) };
+  if (!hint) {
+    const sp = findSpecial(t, text, s);
+    if (sp) return { type: "query", query: sp };
+  }
   if (!hint && amount <= 0) {
     const q = findQuery(t, text, s);
     if (q) return { type: "query", query: q };
