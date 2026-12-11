@@ -49,10 +49,13 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { forJob, jobProfiles, otherProfile } from "@/lib/stock";
 import { toast } from "sonner";
 import type { Order, OrderAttachment, OrderStatus } from "@/lib/types";
 
@@ -641,6 +644,9 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const allPayments = s.payments;
   const allRequests = s.paymentRequests;
   const inventory = s.inventory;
+  // This job's profiles (from its quotation): their items and general ones first (0042).
+  const jobProfs = useMemo(() => jobProfiles(order), [order]);
+  const pick = useMemo(() => forJob(inventory, jobProfs), [inventory, jobProfs]);
   const { profile } = useAuth();
   // Sales: records payments for confirmation, edits only while a quotation,
   // never sees materials/costs (the database would refuse those anyway).
@@ -1196,13 +1202,30 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                       <SelectValue placeholder={t("chooseMaterial")} />
                     </SelectTrigger>
                     <SelectContent>
-                      {inventory.map((i) => (
+                      {pick.mine.map((i) => (
                         <SelectItem key={i.id} value={i.id}>
-                          {i.name} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
+                          {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile || t("generalShort")} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
                         </SelectItem>
                       ))}
+                      {pick.others.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>{t("otherProfiles")}</SelectLabel>
+                          {pick.others.map((i) => (
+                            <SelectItem key={i.id} value={i.id}>
+                              {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
                     </SelectContent>
                   </Select>
+                  {otherProfile(inventory.find((i) => i.id === matItem), jobProfs) && (
+                    <div className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-profile-warn>
+                      {t("profileMismatch")
+                        .replace("{job}", [...jobProfs].join(" / "))
+                        .replace("{item}", inventory.find((i) => i.id === matItem)?.profile ?? "")}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <Label>{t("quantity")}</Label>

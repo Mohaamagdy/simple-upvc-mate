@@ -306,6 +306,8 @@ export interface InventoryItem {
   length?: number;
   /** Optional width in millimetres (mm). */
   width?: number;
+  /** Profile system (a price list's profile, e.g. Emapen); "" = general (0042). */
+  profile?: string;
 }
 
 /**

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Copy, Plus, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
-import { updateCompany } from "@/lib/db";
+import { renameStockProfile, updateCompany } from "@/lib/db";
+import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { MESH_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
@@ -139,6 +140,8 @@ function PriceListsPage() {
     setSaving(true);
     try {
       await updateCompany({ quoteConfig: next });
+      // A profile renamed here: its stock items keep following it (0042).
+      for (const [from, to] of renamedProfiles(cfg.priceLists, priceLists)) await renameStockProfile(from, to);
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

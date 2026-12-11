@@ -69,6 +69,7 @@ import {
 } from "@/lib/money-bot";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
 import { orderText, shortages, waitingWithStock } from "@/lib/materials";
+import { GENERAL, forJob, itemLabel, jobProfiles, otherProfile, suggestCode } from "@/lib/stock";
 import { productionReport, type ProductionReport } from "@/lib/production";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
@@ -492,12 +493,19 @@ function MoneyBotPage() {
         const items: { itemId: string | null; quantity: number; price: number }[] = [];
         const extra: string[] = [];
         const cat = st.inventoryCategories[0] ?? "";
+        // New items get a code like the inventory page gives (general profile; fix it there).
+        const codes = st.inventory.map((i) => i.itemCode);
         for (const l of d.lines) {
           if (l.mode === "none") {
             extra.push(`${l.text} (${l.qty} × ${l.price})`);
             continue;
           }
-          const itemId = l.mode === "new" ? await addInventoryItemReturning({ name: l.text, category: cat, quantity: 0, purchasePrice: l.price, minStock: 0 }) : l.itemId!;
+          let itemId = l.itemId!;
+          if (l.mode === "new") {
+            const itemCode = suggestCode(codes, GENERAL, cat);
+            codes.push(itemCode);
+            itemId = await addInventoryItemReturning({ name: l.text, category: cat, quantity: 0, purchasePrice: l.price, minStock: 0, itemCode, profile: GENERAL });
+          }
           items.push({ itemId, quantity: l.qty, price: l.price });
         }
         const total = purchaseTotal(d);
@@ -1340,6 +1348,10 @@ function LinesEditor({
   const purchase = d.kind === "purchase";
   const plan = purchase ? [] : materialsPlan(s, d);
   const items = [...s.inventory].sort((a, b) => a.name.localeCompare(b.name));
+  // Materials for a job: its quotation's profiles (and general items) first (0042).
+  const profiles = purchase ? new Set<string>() : jobProfiles(s.orders.find((o) => o.id === d.orderId));
+  const split = forJob(s.inventory, profiles);
+  const label = (it: (typeof items)[number]) => (purchase ? it.name : itemLabel(it, tm("generalShort")));
   return (
     <div className="space-y-2" data-lines>
       <div className="text-xs text-muted-foreground">{tm(purchase ? "invoiceLines" : "materialLines")}</div>
@@ -1364,12 +1376,32 @@ function LinesEditor({
             <option value="">{tm("chooseItem")}</option>
             {purchase && <option value="__new__">{tm("newItem")}</option>}
             {purchase && <option value="__none__">{tm("notStock")}</option>}
-            {items.map((it) => (
-              <option key={it.id} value={it.id}>
-                {it.name}
-              </option>
-            ))}
+            {purchase
+              ? items.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.name}
+                  </option>
+                ))
+              : split.mine.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {label(it)}
+                  </option>
+                ))}
+            {!purchase && split.others.length > 0 && (
+              <optgroup label={tm("otherProfiles")}>
+                {split.others.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {label(it)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+          {!purchase && l.itemId && otherProfile(s.inventory.find((it) => it.id === l.itemId), profiles) && (
+            <div className="text-xs text-amber-700 dark:text-amber-400" data-profile-warn={i}>
+              {fill(tm("profileMismatch"), { job: [...profiles].join(" / "), item: s.inventory.find((it) => it.id === l.itemId)?.profile ?? "" })}
+            </div>
+          )}
           {purchase && l.mode !== "item" && (
             <input data-f="lineText" className={fieldCls} dir="auto" placeholder={tm("itemName")} value={l.text} disabled={locked} onChange={(e) => setLine(i, { text: e.target.value })} />
           )}

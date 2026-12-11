@@ -7,6 +7,8 @@ import {
   AlertTriangle,
   Upload,
   FileDown,
+  ChevronDown,
+  Wand2,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
@@ -18,6 +20,9 @@ import {
   releaseReservation,
 } from "@/lib/db";
 import { reservedOf } from "@/lib/materials";
+import { profilesOf, quoteConfig } from "@/lib/quote";
+import { GENERAL, byCodeName, codeTaken, groupStock, stockProfiles, suggestCode } from "@/lib/stock";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useT, useLang } from "@/lib/i18n";
 import * as XLSX from "xlsx";
 import { confirmDialog } from "@/lib/confirm";
@@ -44,6 +49,9 @@ import {
 import { toast } from "sonner";
 import type { InventoryItem } from "@/lib/types";
 
+/** Select items can't hold "": the general profile in the pick lists. */
+const GENERAL_KEY = "__general__";
+
 export const Route = createFileRoute("/inventory")({
   component: Inventory,
 });
@@ -54,10 +62,15 @@ function Inventory() {
   const cats = useStore((s) => s.inventoryCategories);
   const stocktakes = useStore((s) => s.stocktakes);
   const reservations = useStore((s) => s.materialReservations);
+  const company = useStore((s) => s.company);
+  const profiles = useMemo(() => stockProfiles(profilesOf(quoteConfig(company)), items), [company, items]);
   const lang = useLang();
   const rt = RES_T[lang];
+  const isMobile = useIsMobile();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
+  const [prof, setProf] = useState<string>("all");
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -72,15 +85,26 @@ function Inventory() {
     [stocktakes],
   );
 
-  const filtered = useMemo(
-    () =>
-      items.filter(
-        (i) =>
-          (cat === "all" || i.category === cat) &&
-          i.name.toLowerCase().includes(q.toLowerCase()),
-      ),
-    [items, q, cat],
-  );
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return items.filter(
+      (i) =>
+        (cat === "all" || i.category === cat) &&
+        (prof === "all" || (i.profile ?? GENERAL) === (prof === GENERAL_KEY ? GENERAL : prof)) &&
+        (!needle || [i.name, i.itemCode, i.brand].some((x) => (x ?? "").toLowerCase().includes(needle))),
+    );
+  }, [items, q, cat, prof]);
+  const groups = useMemo(() => groupStock(filtered, cats, profiles), [filtered, cats, profiles]);
+  // Searching or filtering opens every group, so nothing found stays hidden.
+  const filtering = q.trim() !== "" || cat !== "all" || prof !== "all";
+  const toggle = (c: string) =>
+    setClosed((s) => {
+      const n = new Set(s);
+      if (n.has(c)) n.delete(c);
+      else n.add(c);
+      return n;
+    });
+  const profName = (p: string) => p || t("generalShort");
 
   const lowCount = items.filter((i) => i.quantity <= i.minStock).length;
 
@@ -149,6 +173,20 @@ function Inventory() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={prof} onValueChange={setProf}>
+          <SelectTrigger className="w-48" data-filter-profile>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("allProfiles")}</SelectItem>
+            {profiles.map((p) => (
+              <SelectItem key={p} value={p}>
+                {p}
+              </SelectItem>
+            ))}
+            <SelectItem value={GENERAL_KEY}>{t("generalShort")}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {filtered.length === 0 ? (
@@ -156,85 +194,148 @@ function Inventory() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground bg-muted/50">
-              <tr>
-                <th className="text-start p-3">{t("itemName")}</th>
-                <th className="text-start p-3">{t("itemCode")}</th>
-                <th className="text-start p-3">{t("brand")}</th>
-                <th className="text-start p-3">{t("category")}</th>
-                <th className="text-start p-3">{t("quantity")}</th>
-                <th className="text-start p-3">{rt.reserved}</th>
-                <th className="text-start p-3">{rt.free}</th>
-                <th className="text-start p-3">{t("purchasePrice")}</th>
-                <th className="text-start p-3">{t("minStock")}</th>
-                <th className="text-start p-3">{t("actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((i) => {
-                const low = i.quantity <= i.minStock;
-                const held = reservedOf({ materialReservations: reservations }, i.id);
-                return (
-                  <tr key={i.id} className="border-t border-border" data-item={i.name}>
-                    <td className="p-3 font-medium">{i.name}</td>
-                    <td className="p-3 text-muted-foreground">
-                      {i.itemCode || "—"}
-                    </td>
-                    <td className="p-3 text-muted-foreground">
-                      {i.brand || "—"}
-                    </td>
-                    <td className="p-3 text-muted-foreground">{i.category}</td>
-                    <td className="p-3">
-                      <span
-                        className={
-                          low ? "text-destructive font-semibold" : "font-medium"
-                        }
-                      >
-                        {i.quantity}
-                      </span>
-                    </td>
-                    <td className="p-3 text-muted-foreground" data-reserved>
-                      {held ? Math.round(held * 1000) / 1000 : "—"}
-                    </td>
-                    <td className="p-3 font-medium" data-free>
-                      {Math.round((i.quantity - held) * 1000) / 1000}
-                    </td>
-                    <td className="p-3">{fmtMoney(i.purchasePrice)}</td>
-                    <td className="p-3 text-muted-foreground">{i.minStock}</td>
-                    <td className="p-3">
-                      <div className="flex gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setEditing(i);
-                            setOpen(true);
-                          }}
-                        >
-                          {t("edit")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => remove(i.id)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          {groups.map((g) => {
+            const isOpen = filtering || !closed.has(g.category);
+            return (
+              <div key={g.category} className="card-surface overflow-hidden" data-group={g.category}>
+                <button
+                  type="button"
+                  className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 p-3 text-start hover:bg-muted/40"
+                  onClick={() => toggle(g.category)}
+                  aria-expanded={isOpen}
+                  data-group-toggle
+                >
+                  <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />
+                  <span className="font-semibold">{g.category}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {g.items} {t("itemsWord")}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t("stockValue")}: <span className="font-medium text-foreground">{fmtMoney(g.value)}</span>
+                  </span>
+                  {g.low > 0 && (
+                    <span className="text-xs font-medium text-destructive" data-group-low>
+                      {g.low} {t("lowItems")}
+                    </span>
+                  )}
+                </button>
+                {isOpen &&
+                  (isMobile ? (
+                    <div className="border-t border-border">
+                      {g.profiles.map((pg) => (
+                        <div key={pg.profile} data-profile-group={profName(pg.profile)}>
+                          <div className="bg-muted/50 px-3 py-1.5 text-xs font-semibold text-muted-foreground">{profName(pg.profile)}</div>
+                          {pg.items.map((i) => {
+                            const low = i.quantity <= i.minStock;
+                            const held = reservedOf({ materialReservations: reservations }, i.id);
+                            return (
+                              <div key={i.id} className="border-t border-border p-3 text-sm" data-item={i.name}>
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-medium">{i.name}</div>
+                                    <div className="text-xs text-muted-foreground" dir="ltr">
+                                      {[i.itemCode, i.brand].filter(Boolean).join(" · ") || "—"}
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 gap-1">
+                                    <Button variant="ghost" size="sm" onClick={() => { setEditing(i); setOpen(true); }}>
+                                      {t("edit")}
+                                    </Button>
+                                    <Button variant="ghost" size="icon" onClick={() => remove(i.id)}>
+                                      <Trash2 className="h-4 w-4 text-destructive" />
+                                    </Button>
+                                  </div>
+                                </div>
+                                <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                                  <div>
+                                    <div className="text-muted-foreground">{t("quantity")}</div>
+                                    <div className={low ? "font-semibold text-destructive" : "font-medium"}>{i.quantity}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-muted-foreground">{rt.free}</div>
+                                    <div className="font-medium" data-free>{Math.round((i.quantity - held) * 1000) / 1000}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-muted-foreground">{t("purchasePrice")}</div>
+                                    <div>{fmtMoney(i.purchasePrice)}</div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto border-t border-border">
+                      <table className="w-full text-sm">
+                        <thead className="text-xs text-muted-foreground bg-muted/30">
+                          <tr>
+                            <th className="text-start p-3">{t("itemCode")}</th>
+                            <th className="text-start p-3">{t("itemName")}</th>
+                            <th className="text-start p-3">{t("brand")}</th>
+                            <th className="text-start p-3">{t("quantity")}</th>
+                            <th className="text-start p-3">{rt.reserved}</th>
+                            <th className="text-start p-3">{rt.free}</th>
+                            <th className="text-start p-3">{t("purchasePrice")}</th>
+                            <th className="text-start p-3">{t("minStock")}</th>
+                            <th className="text-start p-3">{t("actions")}</th>
+                          </tr>
+                        </thead>
+                        {g.profiles.map((pg) => (
+                          <tbody key={pg.profile} data-profile-group={profName(pg.profile)}>
+                            <tr className="border-t border-border bg-muted/50">
+                              <td colSpan={9} className="px-3 py-1.5 text-xs font-semibold text-muted-foreground">
+                                {profName(pg.profile)} · {pg.items.length}
+                              </td>
+                            </tr>
+                            {pg.items.map((i) => {
+                              const low = i.quantity <= i.minStock;
+                              const held = reservedOf({ materialReservations: reservations }, i.id);
+                              return (
+                                <tr key={i.id} className="border-t border-border" data-item={i.name}>
+                                  <td className="p-3 text-muted-foreground" dir="ltr">{i.itemCode || "—"}</td>
+                                  <td className="p-3 font-medium">{i.name}</td>
+                                  <td className="p-3 text-muted-foreground">{i.brand || "—"}</td>
+                                  <td className="p-3">
+                                    <span className={low ? "text-destructive font-semibold" : "font-medium"}>{i.quantity}</span>
+                                  </td>
+                                  <td className="p-3 text-muted-foreground" data-reserved>
+                                    {held ? Math.round(held * 1000) / 1000 : "—"}
+                                  </td>
+                                  <td className="p-3 font-medium" data-free>
+                                    {Math.round((i.quantity - held) * 1000) / 1000}
+                                  </td>
+                                  <td className="p-3">{fmtMoney(i.purchasePrice)}</td>
+                                  <td className="p-3 text-muted-foreground">{i.minStock}</td>
+                                  <td className="p-3">
+                                    <div className="flex gap-1">
+                                      <Button variant="ghost" size="sm" onClick={() => { setEditing(i); setOpen(true); }}>
+                                        {t("edit")}
+                                      </Button>
+                                      <Button variant="ghost" size="icon" onClick={() => remove(i.id)}>
+                                        <Trash2 className="h-4 w-4 text-destructive" />
+                                      </Button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        ))}
+                      </table>
+                    </div>
+                  ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
-      <ItemDialog open={open} setOpen={setOpen} editing={editing} />
+      <ItemDialog open={open} setOpen={setOpen} editing={editing} profiles={profiles} />
       <StocktakeDialog open={countOpen} setOpen={setCountOpen} />
-      <ImportDialog open={importOpen} setOpen={setImportOpen} />
+      <ImportDialog open={importOpen} setOpen={setImportOpen} profiles={profiles} />
 
       {reservations.length > 0 && <ReservationsList />}
 
@@ -293,7 +394,8 @@ function StocktakeDialog({
   setOpen: (v: boolean) => void;
 }) {
   const t = useT();
-  const items = useStore((s) => s.inventory);
+  const all = useStore((s) => s.inventory);
+  const items = useMemo(() => [...all].sort((a, b) => (a.category ?? "").localeCompare(b.category ?? "") || (a.profile ?? "").localeCompare(b.profile ?? "") || byCodeName(a, b)), [all]);
   const [date, setDate] = useState(todayISO());
   const [note, setNote] = useState("");
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -433,13 +535,19 @@ function ItemDialog({
   open,
   setOpen,
   editing,
+  profiles,
 }: {
   open: boolean;
   setOpen: (v: boolean) => void;
   editing: InventoryItem | null;
+  profiles: string[];
 }) {
   const t = useT();
   const cats = useStore((s) => s.inventoryCategories);
+  const items = useStore((s) => s.inventory);
+  // The code follows the profile and category until it is typed by hand.
+  const [autoCode, setAutoCode] = useState(true);
+  const codes = useMemo(() => items.filter((i) => i.id !== editing?.id).map((i) => i.itemCode), [items, editing]);
   const [form, setForm] = useState<Omit<InventoryItem, "id">>({
     name: "",
     category: cats[0] ?? "",
@@ -455,24 +563,36 @@ function ItemDialog({
   useMemo(() => {
     if (editing) {
       const { id, ...rest } = editing;
-      setForm(rest);
+      setForm({ ...rest, profile: rest.profile ?? GENERAL });
+      setAutoCode(false);
     } else {
+      const category = cats[0] ?? "";
       setForm({
         name: "",
-        category: cats[0] ?? "",
+        category,
         quantity: 0,
         purchasePrice: 0,
         minStock: 0,
-        itemCode: "",
+        itemCode: suggestCode(codes, GENERAL, category),
         brand: "",
         length: undefined,
         width: undefined,
+        profile: GENERAL,
       });
+      setAutoCode(true);
     }
   }, [editing, open]);
 
+  /** Profile or category changed: a suggested code follows. */
+  const setKind = (patch: Partial<Pick<InventoryItem, "profile" | "category">>) =>
+    setForm((f) => {
+      const next = { ...f, ...patch };
+      return autoCode ? { ...next, itemCode: suggestCode(codes, next.profile ?? GENERAL, next.category) } : next;
+    });
+
   const submit = async () => {
     if (!form.name.trim()) return;
+    if (codeTaken(items, form.itemCode, editing?.id)) return toast.error(t("itemCodeTaken"));
     try {
       if (editing) {
         await updateInventoryItem(editing.id, form);
@@ -502,31 +622,75 @@ function ItemDialog({
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </div>
-          <div>
-            <Label>{t("category")}</Label>
-            <Select
-              value={form.category}
-              onValueChange={(v) => setForm({ ...form, category: v })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {cats.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label>{t("category")}</Label>
+              <Select value={form.category} onValueChange={(v) => setKind({ category: v })}>
+                <SelectTrigger data-f="category">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {cats.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>{t("stockProfile")}</Label>
+              <Select
+                value={form.profile ? form.profile : GENERAL_KEY}
+                onValueChange={(v) => setKind({ profile: v === GENERAL_KEY ? GENERAL : v })}
+              >
+                <SelectTrigger data-f="profile">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {profiles.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={GENERAL_KEY}>{t("generalProfile")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <Label>{t("itemCode")}</Label>
-              <Input
-                value={form.itemCode ?? ""}
-                onChange={(e) => setForm({ ...form, itemCode: e.target.value })}
-              />
+              <div className="flex gap-1">
+                <Input
+                  dir="ltr"
+                  data-f="itemCode"
+                  value={form.itemCode ?? ""}
+                  onChange={(e) => {
+                    setAutoCode(false);
+                    setForm({ ...form, itemCode: e.target.value });
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  title={t("autoCode")}
+                  aria-label={t("autoCode")}
+                  data-auto-code
+                  onClick={() => {
+                    setAutoCode(true);
+                    setForm({ ...form, itemCode: suggestCode(codes, form.profile ?? GENERAL, form.category) });
+                  }}
+                >
+                  <Wand2 className="h-4 w-4" />
+                </Button>
+              </div>
+              {codeTaken(items, form.itemCode, editing?.id) && (
+                <div className="mt-1 text-xs text-destructive" data-code-taken>
+                  {t("itemCodeTaken")}
+                </div>
+              )}
             </div>
             <div>
               <Label>{t("brand")}</Label>
@@ -624,6 +788,7 @@ const FIELD_ALIASES: Record<string, string[]> = {
   minStock: ["min stock", "minimum", "min", "الحد الأدنى"],
   itemCode: ["item code", "code", "sku", "كود الصنف", "الكود", "كود"],
   brand: ["brand", "الماركة", "ماركة", "العلامة التجارية"],
+  profile: ["profile", "profile system", "القطاع", "قطاع", "نوع القطاع"],
   length: ["length", "length (mm)", "الطول", "الطول (مم)"],
   width: ["width", "width (mm)", "العرض", "العرض (مم)"],
   // Older templates were in centimetres: still read, converted to mm.
@@ -633,12 +798,17 @@ const FIELD_ALIASES: Record<string, string[]> = {
 
 const cmToMm = (v: number | undefined) => (v == null ? undefined : Math.round(v * 10));
 
+/** "عام" / "general" / empty in a sheet = the general profile. */
+const GENERAL_WORDS = ["", "عام", "عامة", "general", "any", "الكل"];
+
 function ImportDialog({
   open,
   setOpen,
+  profiles,
 }: {
   open: boolean;
   setOpen: (v: boolean) => void;
+  profiles: string[];
 }) {
   const t = useT();
   const lang = useLang();
@@ -661,11 +831,12 @@ function ImportDialog({
 
   const templateHeaders =
     lang === "ar"
-      ? ["الاسم", "التصنيف", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (مم)", "العرض (مم)"]
-      : ["Name", "Category", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (mm)", "Width (mm)"];
+      ? ["الاسم", "التصنيف", "القطاع", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (مم)", "العرض (مم)"]
+      : ["Name", "Category", "Profile", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (mm)", "Width (mm)"];
 
   const downloadTemplate = () => {
-    const example = ["Example", cats[0] ?? "", 100, 50, 10, "PRF-001", "Brand X", 6000, 60];
+    // Code left empty: one is given on import.
+    const example = ["Example", cats[0] ?? "", profiles[0] ?? "", 100, 50, 10, "", "Brand X", 6000, 60];
     const ws = XLSX.utils.aoa_to_sheet([templateHeaders, example]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inventory");
@@ -694,12 +865,18 @@ function ImportDialog({
       const catSet = new Set(cats.map((c) => c.toLowerCase()));
       const existing = new Set(items.map((i) => i.name.trim().toLowerCase()));
       const seen = new Set<string>();
+      // Codes so far (stock + earlier rows), so the given ones never repeat.
+      const codes: (string | undefined)[] = items.map((i) => i.itemCode);
+      const profByLower = new Map(profiles.map((p) => [p.toLowerCase(), p]));
       const out: ParsedRow[] = [];
       for (let i = 1; i < raw.length; i++) {
         const r = raw[i];
         if (!r || r.every((c) => c == null || c === "")) continue;
         const name = String(cell(r, "name") ?? "").trim();
         const rawCat = String(cell(r, "category") ?? "").trim();
+        const rawProf = String(cell(r, "profile") ?? "").trim();
+        const general = GENERAL_WORDS.includes(rawProf.toLowerCase());
+        const profile = general ? GENERAL : (profByLower.get(rawProf.toLowerCase()) ?? rawProf);
         const item: Omit<InventoryItem, "id"> = {
           name,
           category: rawCat || (cats[0] ?? ""),
@@ -710,6 +887,7 @@ function ImportDialog({
           brand: String(cell(r, "brand") ?? "").trim() || undefined,
           length: num(cell(r, "length"), undefined) ?? cmToMm(num(cell(r, "lengthCm"), undefined)),
           width: num(cell(r, "width"), undefined) ?? cmToMm(num(cell(r, "widthCm"), undefined)),
+          profile,
         };
         const lname = name.toLowerCase();
         let status: ParsedRow["status"] = "ready";
@@ -720,9 +898,17 @@ function ImportDialog({
         } else if (rawCat && !catSet.has(rawCat.toLowerCase())) {
           status = "error";
           error = t("errUnknownCategory");
+        } else if (!general && !profByLower.has(rawProf.toLowerCase())) {
+          status = "error";
+          error = `${t("errUnknownProfile")} (${rawProf})`;
         } else if (existing.has(lname) || seen.has(lname)) {
           status = "duplicate";
+        } else if (item.itemCode && codes.some((c) => (c ?? "").trim().toLowerCase() === item.itemCode!.toLowerCase())) {
+          status = "error";
+          error = t("itemCodeTaken");
         }
+        if (status === "ready" && !item.itemCode) item.itemCode = suggestCode(codes, profile, item.category);
+        if (status === "ready") codes.push(item.itemCode);
         if (status !== "error") seen.add(lname);
         out.push({ item, status, error });
       }
@@ -783,6 +969,9 @@ function ImportDialog({
           <div className="text-xs text-muted-foreground">
             {t("allowedCategories")}: {cats.join("، ")}
           </div>
+          <div className="text-xs text-muted-foreground" data-allowed-profiles>
+            {t("stockProfile")}: {[...profiles, t("generalShort")].join("، ")}
+          </div>
 
           {parsed && (
             <>
@@ -809,6 +998,7 @@ function ImportDialog({
                       <tr>
                         <th className="text-start p-2">{t("itemName")}</th>
                         <th className="text-start p-2">{t("category")}</th>
+                        <th className="text-start p-2">{t("stockProfile")}</th>
                         <th className="text-start p-2">{t("quantity")}</th>
                         <th className="text-start p-2">{t("purchasePrice")}</th>
                         <th className="text-start p-2">{t("itemCode")}</th>
@@ -821,9 +1011,10 @@ function ImportDialog({
                         <tr key={i} className="border-t border-border">
                           <td className="p-2 font-medium">{r.item.name || "—"}</td>
                           <td className="p-2 text-muted-foreground">{r.item.category || "—"}</td>
+                          <td className="p-2 text-muted-foreground">{r.item.profile || t("generalShort")}</td>
                           <td className="p-2">{r.item.quantity}</td>
                           <td className="p-2">{r.item.purchasePrice}</td>
-                          <td className="p-2 text-muted-foreground">{r.item.itemCode || "—"}</td>
+                          <td className="p-2 text-muted-foreground" dir="ltr">{r.item.itemCode || "—"}</td>
                           <td className="p-2 text-muted-foreground">{r.item.brand || "—"}</td>
                           <td className={"p-2 font-medium " + badge(r.status)}>
                             {r.status === "ready"
