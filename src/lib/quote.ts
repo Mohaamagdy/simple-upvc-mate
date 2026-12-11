@@ -15,35 +15,10 @@ export const MIX = "*";
 
 export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse"];
 
-const DEFAULT_PROFILE_COLORS: PricedOption[] = [
-  { name: "أوف وايت", price: 1300 },
-  { name: "بيج", price: 1400 },
-  // Price to be set on the price lists page (a 0 price can't be saved on a quotation).
-  { name: "أبيض", price: 0 },
-];
-const DEFAULT_GLASS_COLORS: PricedOption[] = [
-  { name: "شفاف", price: 260 },
-  { name: "عاكس بني", price: 370 },
-  { name: "عاكس لايت جولد", price: 370 },
-  { name: "عاكس أخضر", price: 370 },
-  { name: "عاكس أبيض", price: 470 },
-  // Price (double glass only) to be set on the price lists page.
-  { name: "مصنفر", price: 0 },
-];
-
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
-  priceLists: [
-    {
-      id: "emapen-main",
-      name: "الأساسية",
-      profile: "Emapen",
-      isDefault: true,
-      profileColors: DEFAULT_PROFILE_COLORS,
-      glassColors: DEFAULT_GLASS_COLORS,
-      georgianPrice: 0,
-      plissePrice: 0,
-    },
-  ],
+  // No prices in the code: price lists live only in company_settings
+  // (the price lists page). A new company starts with none.
+  priceLists: [],
   types: ["جرار", "مفصلي", "قلاب", "ثابت"],
   // The workshop's usual specs when the customer does not say (0036).
   typeDefaults: {
@@ -70,24 +45,25 @@ export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
   ].join("\n"),
 };
 
-/**
- * The company's settings with every missing field taken from the defaults.
- * Settings saved before price lists (one flat list) become one list for the
- * first profile.
- */
+/** The company's settings with every missing field (not prices) taken from the defaults. */
 export function quoteConfig(company: CompanyInfo): QuoteConfig {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const raw = (company.quoteConfig ?? {}) as any;
   const cfg: QuoteConfig = { ...DEFAULT_QUOTE_CONFIG, ...raw };
   if (!raw.typeDefaults || typeof raw.typeDefaults !== "object") cfg.typeDefaults = DEFAULT_QUOTE_CONFIG.typeDefaults;
-  if (!Array.isArray(raw.priceLists) || raw.priceLists.length === 0) {
+  if (!Array.isArray(raw.priceLists)) cfg.priceLists = [];
+  // Settings saved before price lists (one flat list) become one list for the first profile.
+  if (cfg.priceLists.length === 0 && Array.isArray(raw.profileColors) && raw.profileColors.length) {
     cfg.priceLists = [
       {
-        ...DEFAULT_QUOTE_CONFIG.priceLists[0],
-        profile: raw.profiles?.[0] ?? DEFAULT_QUOTE_CONFIG.priceLists[0].profile,
-        profileColors: raw.profileColors ?? DEFAULT_PROFILE_COLORS,
-        glassColors: raw.glassColors ?? DEFAULT_GLASS_COLORS,
+        id: "main",
+        name: "الأساسية",
+        profile: raw.profiles?.[0] ?? "",
+        isDefault: true,
+        profileColors: raw.profileColors,
+        glassColors: raw.glassColors ?? [],
         georgianPrice: raw.georgianPrice ?? 0,
+        plissePrice: 0,
       },
     ];
   }

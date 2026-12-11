@@ -186,6 +186,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const isPartner = profile?.role === "partner";
   const isMobile = useIsMobile();
   const order = orderId ? (orders.find((o) => o.id === orderId) ?? null) : null;
+  // Prices live only in the price lists (none in the code): without one, nothing can be priced.
+  const noLists = loaded && cfg.priceLists.length === 0;
 
   const [ready, setReady] = useState(false);
   const [customerId, setCustomerId] = useState("");
@@ -809,10 +811,21 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <Button variant="outline" onClick={() => void back()}>
               <BackIcon className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t("cancel")}
             </Button>
-            <Button onClick={save} disabled={saving || !ready}>{t("save")}</Button>
+            <Button onClick={save} disabled={saving || !ready || noLists}>{t("save")}</Button>
           </div>
         }
       />
+      {noLists && (
+        <div className="mb-4 card-surface p-3 border-warning/40 bg-warning/10 flex flex-wrap items-center gap-2 text-sm" data-no-price-lists>
+          <TriangleAlert className="h-4 w-4 text-warning" />
+          {tq("noPriceLists")}
+          {isPartner && (
+            <Link to="/price-lists" className="underline font-medium">
+              {tq("openPriceLists")}
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="card-surface mb-4 grid grid-cols-2 gap-3 p-3 sm:p-4 lg:grid-cols-4">
         <div className="col-span-2 lg:col-span-1">
@@ -997,7 +1010,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <div className="flex justify-between gap-6 border-t border-border pt-2 text-lg">
             <span>{t("grandTotal")}</span><b className="tabular-nums">{fmtMoney(totals.grandTotal)}</b>
           </div>
-          <Button className="mt-3 w-full" onClick={save} disabled={saving || !ready}>{t("save")}</Button>
+          <Button className="mt-3 w-full" onClick={save} disabled={saving || !ready || noLists}>{t("save")}</Button>
         </div>
       </div>
       {isMobile && (
@@ -1007,7 +1020,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <div className="text-[11px] text-muted-foreground">{t("grandTotal")}</div>
             <div className="text-lg font-bold tabular-nums">{fmtMoney(totals.grandTotal)}</div>
           </div>
-          <Button className="h-11 px-8" onClick={save} disabled={saving || !ready}>{t("save")}</Button>
+          <Button className="h-11 px-8" onClick={save} disabled={saving || !ready || noLists}>{t("save")}</Button>
         </div>
       )}
     </div>
