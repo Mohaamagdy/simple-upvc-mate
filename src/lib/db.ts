@@ -32,6 +32,8 @@ import type {
   Employee,
   PayrollEntry,
   EmployeeAdvance,
+  FixedObligation,
+  MaterialReservation,
   AdvanceRepayment,
   CompanyInfo,
   Quote,
@@ -201,6 +203,33 @@ const mapExpense = (r: any): Expense => ({
   description: r.description,
   accountId: r.account_id ?? null,
   orderId: r.order_id ?? null,
+  obligationId: r.obligation_id ?? null,
+  obligationMonth: r.obligation_month ?? null,
+});
+
+const mapObligation = (r: any): FixedObligation => ({
+  id: r.id,
+  name: r.name,
+  kind: r.kind,
+  amount: Number(r.amount),
+  dueDay: Number(r.due_day),
+  startMonth: r.start_month,
+  endMonth: r.end_month ?? null,
+  category: r.category ?? "",
+  accountId: r.account_id ?? null,
+  active: r.active !== false,
+  notes: r.notes ?? "",
+});
+
+const mapReservation = (r: any): MaterialReservation => ({
+  id: r.id,
+  orderId: r.order_id,
+  itemId: r.item_id,
+  requested: Number(r.requested),
+  reserved: Number(r.reserved),
+  note: r.note ?? "",
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
 });
 
 const mapEmployee = (r: any): Employee => ({
@@ -371,6 +400,8 @@ async function refreshForTechnician(): Promise<void> {
     payroll: [],
     advances: [],
     advanceRepayments: [],
+    fixedObligations: [],
+    materialReservations: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
       id: r.id,
       name: r.name,
@@ -402,7 +433,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays,
+    advs, advPays, obls, ress,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -431,9 +462,11 @@ export async function refreshAll(): Promise<void> {
     selectAll("cash_counts", "date"),
     selectAll("employee_advances", "date"),
     selectAll("advance_repayments", "date"),
+    selectAll("fixed_obligations", "created_at"),
+    selectAll("material_reservations", "created_at"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -584,6 +617,8 @@ export async function refreshAll(): Promise<void> {
     payroll: (roll.data ?? []).map(mapPayroll),
     advances: (advs.data ?? []).map(mapAdvance),
     advanceRepayments: (advPays.data ?? []).map(mapAdvanceRepayment),
+    fixedObligations: (obls.data ?? []).map(mapObligation),
+    materialReservations: (ress.data ?? []).map(mapReservation),
     expenseCategories:
       expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
     inventoryCategories:
@@ -1198,6 +1233,7 @@ export async function addExpense(e: Omit<Expense, "id">) {
     date: e.date, category: e.category, amount: e.amount, description: e.description,
     account_id: e.accountId ?? null,
     order_id: e.orderId ?? null,
+    ...(e.obligationId ? { obligation_id: e.obligationId, obligation_month: e.obligationMonth ?? null } : {}),
   });
   fail(error);
   await refreshAll();
@@ -1558,4 +1594,99 @@ export async function assignUnassignedTo(accountId: string) {
     fail(error);
   }
   await refreshAll();
+}
+
+// ---------- fixed obligations (0037) ----------
+
+const obligationRow = (o: Omit<FixedObligation, "id">) => ({
+  name: o.name.trim(),
+  kind: o.kind,
+  amount: o.amount,
+  due_day: o.dueDay,
+  start_month: o.startMonth,
+  end_month: o.endMonth || null,
+  category: o.category,
+  account_id: o.accountId ?? null,
+  active: o.active,
+  notes: o.notes,
+});
+
+export async function addObligation(o: Omit<FixedObligation, "id">) {
+  const { error } = await supabase.from("fixed_obligations").insert(obligationRow(o));
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateObligation(id: string, o: Omit<FixedObligation, "id">) {
+  const { error } = await supabase.from("fixed_obligations").update(obligationRow(o)).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteObligation(id: string) {
+  const { error } = await supabase.from("fixed_obligations").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- material reservations (0037) ----------
+
+/** Sets what a job needs of an item and reserves what is free; returns what was reserved. */
+export async function reserveMaterial(orderId: string, itemId: string, requested: number, note = ""): Promise<number> {
+  const { data, error } = await supabase.rpc("reserve_material", {
+    p_order: orderId, p_item: itemId, p_requested: requested, p_note: note,
+  });
+  fail(error);
+  return Number(data ?? 0);
+}
+
+/** Issues everything reserved for a job to it (stock out, cost on the job). */
+export async function issueReserved(orderId: string, date: string): Promise<number> {
+  const { data, error } = await supabase.rpc("issue_reserved", { p_order: orderId, p_date: date });
+  fail(error);
+  await refreshAll();
+  return Number(data ?? 0);
+}
+
+export async function releaseReservation(id: string) {
+  const { error } = await supabase.from("material_reservations").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** A new stock item, returning its id (the money assistant adds one from an invoice line). */
+export async function addInventoryItemReturning(i: Omit<InventoryItem, "id">): Promise<string> {
+  const { data, error } = await supabase
+    .from("inventory_items")
+    .insert({
+      name: i.name, category: i.category, quantity: i.quantity,
+      purchase_price: i.purchasePrice, min_stock: i.minStock,
+      item_code: i.itemCode ?? null, brand: i.brand ?? null,
+      length: i.length ?? null, width: i.width ?? null,
+    })
+    .select("id")
+    .single();
+  fail(error);
+  return data!.id as string;
+}
+
+/** The custody (عهدة) account of a person, created the first time (0037). */
+export async function custodyAccountFor(person: string): Promise<string> {
+  const name = person.trim();
+  const found = getState().accounts.find((a) => a.kind === "custody" && a.holder.trim() === name);
+  if (found) {
+    if (!found.active) await updateAccount(found.id, { active: true });
+    return found.id;
+  }
+  const { data, error } = await supabase
+    .from("accounts")
+    .insert({
+      name: `عهدة ${name}`, kind: "custody", holder: name, opening_balance: 0,
+      opening_date: new Date().toISOString().slice(0, 10), active: true, notes: "",
+    })
+    .select("id")
+    .single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
 }

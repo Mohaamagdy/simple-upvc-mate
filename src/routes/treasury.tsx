@@ -53,7 +53,7 @@ export const Route = createFileRoute("/treasury")({
   component: Treasury,
 });
 
-const ACCOUNT_KINDS: AccountKind[] = ["cash", "wallet", "bank", "other"];
+const ACCOUNT_KINDS: AccountKind[] = ["cash", "wallet", "bank", "other", "custody"];
 
 const emptyAccount = (): Omit<Account, "id"> => ({
   name: "",

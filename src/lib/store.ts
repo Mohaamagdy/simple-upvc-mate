@@ -30,6 +30,8 @@ const defaultState: AppState = {
   payroll: [],
   advances: [],
   advanceRepayments: [],
+  fixedObligations: [],
+  materialReservations: [],
   expenseCategories: [
     "الإيجار",
     "الرواتب",

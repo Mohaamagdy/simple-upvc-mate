@@ -253,7 +253,8 @@ export interface Payment {
 export type PaymentStatus = "pending" | "confirmed" | "rejected";
 
 /** A place money sits: cash in hand, a mobile wallet, a bank account. */
-export type AccountKind = "cash" | "wallet" | "bank" | "other";
+/** custody = عهدة: money a person holds to spend for the business (0037). */
+export type AccountKind = "cash" | "wallet" | "bank" | "other" | "custody";
 
 export interface Account {
   id: string;
@@ -376,6 +377,40 @@ export interface Expense {
   accountId?: string | null;
   /** Charged to this job (transport, installation…): a job cost, not overhead. */
   orderId?: string | null;
+  /** Pays this fixed obligation for this month (YYYY-MM), 0037. */
+  obligationId?: string | null;
+  obligationMonth?: string | null;
+}
+
+export type ObligationKind = "rent" | "installment" | "subscription" | "other";
+
+/** A cost due every month: rent, an asset installment, a subscription (0037). Salaries are not listed: they come from the employees. */
+export interface FixedObligation {
+  id: string;
+  name: string;
+  kind: ObligationKind;
+  amount: number;
+  /** Day of the month it is due (1–31; a short month uses its last day). */
+  dueDay: number;
+  startMonth: string;
+  /** Last month due (installments); null = open-ended. */
+  endMonth: string | null;
+  category: string;
+  accountId: string | null;
+  active: boolean;
+  notes: string;
+}
+
+/** Stock set aside for one job (0037). requested − reserved is still short. */
+export interface MaterialReservation {
+  id: string;
+  orderId: string;
+  itemId: string;
+  requested: number;
+  reserved: number;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Employee {
@@ -490,6 +525,8 @@ export interface AppState {
   payroll: PayrollEntry[];
   advances: EmployeeAdvance[];
   advanceRepayments: AdvanceRepayment[];
+  fixedObligations: FixedObligation[];
+  materialReservations: MaterialReservation[];
   expenseCategories: string[];
   inventoryCategories: string[];
   users: AppUser[];
