@@ -29,11 +29,14 @@ import {
   AiHeaderBox,
   AiLinesEditor,
   EMPTY_CUSTOMER,
+  VoiceButton,
+  VoiceChip,
   customerChoice,
   draftMissing,
   type CustomerInput,
 } from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
+import { fmtSeconds, type Voice } from "@/lib/voice";
 
 /**
  * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
@@ -74,6 +77,7 @@ function ArtBotPage() {
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
   const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [voice, setVoice] = useState<Voice | null>(null);
   const [busy, setBusy] = useState(false);
   const [making, setMaking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -123,25 +127,34 @@ function ArtBotPage() {
     }
   };
 
-  const send = async () => {
+  /** `recorded`: a voice note just stopped — it goes at once, with anything typed. */
+  const send = async (recorded?: Voice) => {
     const body = text.trim();
-    if ((!body && !image) || busy) return;
+    const clip = recorded ?? voice;
+    if ((!body && !image && !clip) || busy) return;
     const shot = image;
     const mine: Msg[] = [];
+    const voiceLabel = clip ? `${tq("voiceMsg")} (${fmtSeconds(clip.seconds)})` : "";
+    const voiceId = newId();
+    if (clip) mine.push({ id: voiceId, from: "me", text: voiceLabel });
     if (shot) mine.push({ id: newId(), from: "me", text: tq("botPhotoMsg"), preview: shot.preview });
     if (body) mine.push({ id: newId(), from: "me", text: body });
     setMsgs((m) => [...m, ...mine]);
     setText("");
     setImage(null);
+    setVoice(null);
     scrollDown();
-    // No numbers and no photo: nothing to measure, so no AI call (saves tokens).
-    if (!shot && !hasDigits(body)) {
+    // No numbers, no photo, no voice: nothing to measure, so no AI call (saves tokens).
+    if (!shot && !clip && !hasDigits(body)) {
       setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq("botNoDigits"), error: true }]);
       return;
     }
     setBusy(true);
 
-    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined, ...aiLists(cfg) });
+    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
+      audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
+      ...aiLists(cfg),
+    });
     setBusy(false);
     const masked = !!body && maskPhones(body) !== latinDigits(body);
     if ("error" in res) {
@@ -149,6 +162,7 @@ function ArtBotPage() {
       if (res.error === "network") {
         setText((cur) => cur || body);
         setImage((cur) => cur ?? shot);
+        setVoice((cur) => cur ?? clip);
       }
       setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
       scrollDown();
@@ -166,6 +180,8 @@ function ArtBotPage() {
       return same ? { ...x, profile: "", profileColor: "" } : { ...x, ...spec };
     });
     if (!header && d.length) setHeader(draftHeader);
+    // Show under the voice note what was understood from it.
+    if (clip && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     const parts: string[] = [];
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
     else parts.push(tq("aiNoLines"));
@@ -284,6 +300,11 @@ function ArtBotPage() {
 
       {/* Composer, stuck to the bottom like a chat app. */}
       <div className="sticky bottom-0 -mx-3 border-t border-border bg-background/95 px-3 py-2 backdrop-blur sm:mx-0 sm:rounded-t-xl">
+        {voice && (
+          <div className="mb-2">
+            <VoiceChip voice={voice} onRemove={() => setVoice(null)} disabled={busy} />
+          </div>
+        )}
         {image && (
           <div className="relative mb-2 inline-block">
             <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
@@ -319,6 +340,7 @@ function ArtBotPage() {
           >
             <Camera className="h-5 w-5" />
           </Button>
+          <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
           <textarea
             data-bot-input
             dir="auto"
@@ -345,12 +367,14 @@ function ArtBotPage() {
             className="h-11 w-11 shrink-0 rounded-full"
             aria-label={tq("botSend")}
             onClick={() => void send()}
-            disabled={busy || (!text.trim() && !image)}
+            disabled={busy || (!text.trim() && !image && !voice)}
           >
             {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />}
           </Button>
         </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">{tq("aiPrivacy")}</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {tq("aiPrivacy")} {tq("voiceHint")}
+        </p>
       </div>
     </div>
   );

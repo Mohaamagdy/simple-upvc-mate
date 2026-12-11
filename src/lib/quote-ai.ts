@@ -188,11 +188,14 @@ export type AiError = "not_signed_in" | "not_allowed" | "bad_input" | "no_key" |
 export async function readQuoteLines(input: {
   text: string;
   image?: { data: string; mimeType: string };
+  audio?: { data: string; mimeType: string };
   types: string[];
   glassColors: string[];
   profiles: string[];
   profileColors: string[];
-}): Promise<{ lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string } } | { error: AiError }> {
+}): Promise<
+  { lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string }; heard: string } | { error: AiError }
+> {
   try {
     const body = { ...input, text: maskPhones(input.text) };
     const { data, error } = await supabase.functions.invoke("quote-from-text", { body });
@@ -214,6 +217,8 @@ export async function readQuoteLines(input: {
       lines: Array.isArray(data?.lines) ? data.lines : [],
       customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim() },
       header: { profile: String(data?.profile ?? "").trim(), profileColor: String(data?.profileColor ?? "").trim() },
+      // What was understood from a voice note (a phone number said aloud is hidden here too).
+      heard: maskPhones(String(data?.heard ?? "").trim()),
     };
   } catch {
     return { error: "network" };

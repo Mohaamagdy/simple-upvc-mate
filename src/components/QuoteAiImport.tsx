@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Camera, Loader2, Sparkles, Trash2, UserCheck, UserPlus, X } from "lucide-react";
+import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
@@ -20,6 +20,7 @@ import {
   type DraftLine,
 } from "@/lib/quote-ai";
 import type { Customer, QuoteConfig } from "@/lib/types";
+import { fmtSeconds, useRecorder, type RecorderError, type Voice } from "@/lib/voice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -51,6 +52,59 @@ export const AI_ERR: Record<AiError, QuoteTKey> = {
 
 const box = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const label = (s: string) => <span className="mb-0.5 block text-[11px] text-muted-foreground">{s}</span>;
+
+export const MIC_ERR: Record<RecorderError, QuoteTKey> = { denied: "micDenied", unsupported: "micUnsupported", failed: "micFailed" };
+
+/** Tap to record, tap to stop (the button turns red and shows the time). */
+export function VoiceButton({
+  onVoice,
+  disabled,
+  className = "",
+}: {
+  onVoice: (v: Voice) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const r = useRecorder(onVoice, (e) => toast.error(tq(MIC_ERR[e])));
+  return (
+    <Button
+      type="button"
+      variant={r.recording ? "destructive" : "outline"}
+      data-voice={r.recording ? "recording" : "idle"}
+      className={`gap-1 ${className}`}
+      aria-label={tq(r.recording ? "voiceStop" : "voice")}
+      onClick={r.toggle}
+      disabled={(disabled && !r.recording) || r.converting}
+    >
+      {r.converting ? (
+        <Loader2 className="h-5 w-5 animate-spin" />
+      ) : r.recording ? (
+        <>
+          <Square className="h-4 w-4 fill-current" />
+          <span className="tabular-nums text-xs">{fmtSeconds(r.seconds)}</span>
+        </>
+      ) : (
+        <Mic className="h-5 w-5" />
+      )}
+    </Button>
+  );
+}
+
+/** A recorded voice note waiting to be sent. */
+export function VoiceChip({ voice, onRemove, disabled }: { voice: Voice; onRemove: () => void; disabled?: boolean }) {
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  return (
+    <span data-voice-chip className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-3 py-1 text-sm">
+      {tq("voiceMsg")} <bdi className="tabular-nums">{fmtSeconds(voice.seconds)}</bdi>
+      <button type="button" aria-label={tq("voiceRemove")} className="rounded-full p-0.5 hover:bg-background" onClick={onRemove} disabled={disabled}>
+        <X className="h-4 w-4" />
+      </button>
+    </span>
+  );
+}
 
 /**
  * The mobile (typed by hand) decides: a known one picks that customer, a new
@@ -420,6 +474,8 @@ export function QuoteAiImport({
   const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [voice, setVoice] = useState<Voice | null>(null);
+  const [heard, setHeard] = useState("");
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<DraftLine[] | null>(null);
   const [group, setGroup] = useState(String(defaultGroup));
@@ -428,6 +484,8 @@ export function QuoteAiImport({
   const reset = () => {
     setText("");
     setImage(null);
+    setVoice(null);
+    setHeard("");
     setDrafts(null);
     setBusy(false);
     setCust(EMPTY_CUSTOMER);
@@ -448,12 +506,13 @@ export function QuoteAiImport({
   };
 
   const read = async () => {
-    if (!text.trim() && !image) return toast.error(tq("aiNeedInput"));
-    if (!image && !hasDigits(text)) return toast.error(tq("botNoDigits"));
+    if (!text.trim() && !image && !voice) return toast.error(tq("aiNeedInput"));
+    if (!image && !voice && !hasDigits(text)) return toast.error(tq("botNoDigits"));
     setBusy(true);
     const res = await readQuoteLines({
       text: text.trim(),
       image: image ? { data: image.data, mimeType: image.mimeType } : undefined,
+      audio: voice ? { data: voice.data, mimeType: voice.mimeType } : undefined,
       ...aiLists(cfg),
     });
     setBusy(false);
@@ -461,6 +520,7 @@ export function QuoteAiImport({
     // Lines go into a group that already has its profile: no per-line profile here.
     const d = toDrafts(res.lines, cfg, toHeader(res.header, cfg)).map((x) => ({ ...x, profile: "", profileColor: "" }));
     if (!d.length) return toast.error(tq("aiNoLines"));
+    setHeard(res.heard);
     setDrafts(d);
     if (customers) setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
   };
@@ -508,6 +568,11 @@ export function QuoteAiImport({
                 e.target.value = "";
               }}
             />
+            <div className="flex flex-wrap items-center gap-2">
+              <VoiceButton onVoice={setVoice} disabled={busy} />
+              {voice && <VoiceChip voice={voice} onRemove={() => setVoice(null)} disabled={busy} />}
+            </div>
+            {voice && <p className="text-xs text-muted-foreground">{tq("voiceHint")}</p>}
             {image ? (
               <div className="relative inline-block">
                 <img src={image.preview} alt="" className="max-h-48 rounded-md border border-border" />
@@ -540,6 +605,12 @@ export function QuoteAiImport({
         ) : (
           <div className="space-y-3">
             {customers && <AiCustomerBox cust={cust} onChange={setCust} customers={customers} />}
+            {heard && (
+              <p data-voice-heard className="whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm" dir="auto">
+                <span className="text-xs text-muted-foreground">{tq("voiceHeard")}: </span>
+                {heard}
+              </p>
+            )}
             <AiLinesEditor drafts={drafts} onChange={setDrafts} cfg={cfg} />
             <div className="flex flex-wrap items-end justify-between gap-2">
               {groups.length > 1 ? (

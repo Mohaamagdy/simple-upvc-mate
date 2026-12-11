@@ -2,8 +2,9 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 /**
- * Reads a customer's WhatsApp message or a photo of a hand-written
- * measurements sheet and returns the windows/doors in it as draft quotation
+ * Reads a customer's WhatsApp message, a photo of a hand-written
+ * measurements sheet or a sales person's voice note (16 kHz WAV, two minutes
+ * at most; not stored) and returns the windows/doors in it as draft quotation
  * lines, plus the customer's name and address if written. The app shows them
  * for review; nothing is saved from here and no prices come from the AI (the
  * app prices every line from its price list). Phone numbers are removed by the
@@ -40,6 +41,8 @@ const json = (body: unknown, status = 200) =>
 const MAX_TEXT = 6000;
 const MAX_IMAGE_B64 = 7_000_000; // ~5 MB picture; the app shrinks photos first
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const AUDIO_TYPES = ["audio/wav"];
+const MAX_AUDIO_B64 = 6_000_000; // two minutes of 16 kHz mono WAV is ~5.1 MB in base64
 
 const strList = (v: unknown, max = 60) =>
   Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, max) : [];
@@ -71,6 +74,7 @@ const LINE_SCHEMA = {
         required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
+    heard: { type: "STRING", description: "For a voice note only: what was said, written in Arabic as spoken, with any phone number replaced by [رقم]; else empty" },
     profile: { type: "STRING", description: "Profile written for the whole order (usually at the top): one of the allowed profiles exactly, else empty" },
     profileColor: { type: "STRING", description: "Profile colour written for the whole order: one of the allowed profile colours exactly, else empty" },
     customer: {
@@ -82,11 +86,11 @@ const LINE_SCHEMA = {
       required: ["name", "address"],
     },
   },
-  required: ["lines", "profile", "profileColor", "customer"],
+  required: ["lines", "heard", "profile", "profileColor", "customer"],
 };
 
 function prompt(types: string[], glassColors: string[], profiles: string[], profileColors: string[]) {
-  return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English) or a photo of a hand-written measurements sheet.
+  return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English), a photo of a hand-written measurements sheet, or a voice note in which a sales person reads out the order.
 Return every window/door it lists, in order, as JSON lines.
 
 Rules:
@@ -105,6 +109,7 @@ Rules:
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
 - Ignore phone numbers (they are removed as "[رقم]"), prices, greetings and anything else that is not an item or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
+- Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "".
 - If there are no items at all, return an empty "lines" list.`;
 }
 
@@ -125,7 +130,9 @@ Deno.serve(async (req: Request) => {
     const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);
     const image = body.image as { data?: string; mimeType?: string } | undefined;
     const hasImage = !!image?.data && IMAGE_TYPES.includes(String(image.mimeType)) && image.data.length <= MAX_IMAGE_B64;
-    if (!text && !hasImage) return json({ error: "bad_input" }, 400);
+    const audio = body.audio as { data?: string; mimeType?: string } | undefined;
+    const hasAudio = !!audio?.data && AUDIO_TYPES.includes(String(audio.mimeType)) && audio.data.length <= MAX_AUDIO_B64;
+    if (!text && !hasImage && !hasAudio) return json({ error: "bad_input" }, 400);
 
     const key = Deno.env.get("GEMINI_API_KEY");
     if (!key) return json({ error: "no_key" }, 500);
@@ -134,6 +141,7 @@ Deno.serve(async (req: Request) => {
     const parts: unknown[] = [{ text: prompt(strList(body.types), strList(body.glassColors), strList(body.profiles), strList(body.profileColors)) }];
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasImage) parts.push({ inline_data: { mime_type: image!.mimeType, data: image!.data } });
+    if (hasAudio) parts.push({ text: "Voice note:" }, { inline_data: { mime_type: audio!.mimeType, data: audio!.data } });
 
     // Reading and copying needs no "thinking": the least the model takes is
     // much faster. Models differ in what they accept, so a refused setting is
@@ -176,11 +184,12 @@ Deno.serve(async (req: Request) => {
       return json({ error: "ai_error" }, 502);
     }
     // Timing only — nothing of the message is logged.
-    console.log("read", JSON.stringify({ model, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage }));
+    console.log("read", JSON.stringify({ model, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage, audio: hasAudio }));
     const top = parsed as { customer?: { name?: unknown; address?: unknown }; profile?: unknown; profileColor?: unknown };
     const c = top.customer ?? {};
     return json({
       lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [],
+      heard: hasAudio ? String((parsed as { heard?: unknown }).heard ?? "").slice(0, 3000) : "",
       profile: String(top.profile ?? "").slice(0, 80),
       profileColor: String(top.profileColor ?? "").slice(0, 80),
       customer: { name: String(c.name ?? "").slice(0, 120), address: String(c.address ?? "").slice(0, 300) },
