@@ -97,6 +97,37 @@ export function toDrafts(lines: unknown[], types: string[], glassColors: string[
   });
 }
 
+/** Customer details read from a message. The phone is never sent: the sales person types it. */
+export interface AiCustomer {
+  name: string;
+  address: string;
+}
+
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+/** Arabic-Indic / Persian digits → 0-9. */
+export const latinDigits = (s: string) =>
+  s.replace(/[٠-٩۰-۹]/g, (d) => String(Math.max(AR_DIGITS.indexOf(d), PERSIAN_DIGITS.indexOf(d))));
+
+/** A mobile number in the form it is stored and compared: 01xxxxxxxxx, digits only. */
+export function normalizeMobile(s: string): string {
+  let d = latinDigits(s).replace(/\D/g, "");
+  if (d.startsWith("0020")) d = d.slice(4);
+  else if (d.startsWith("20") && d.length === 12) d = d.slice(2);
+  if (d.length === 10 && d.startsWith("1")) d = "0" + d;
+  return d;
+}
+
+/**
+ * An Egyptian mobile as people write it: 01x xxxx xxxx, or with +20 / 0020,
+ * with spaces or dashes anywhere. It must start a number (sizes never start
+ * with 0 or +, and "100 110 120..." does not match from inside "100").
+ */
+const MOBILE_RE = /(?<![\d+])(?:(?:\+|00)20[ \-]?0?|0)1[0-25](?:[ \-]?\d){8}(?!\d)/g;
+
+/** Remove phone numbers from a message before it leaves the device. */
+export const maskPhones = (text: string) => latinDigits(text).replace(MOBILE_RE, "[رقم]");
+
 export type AiError = "not_signed_in" | "not_allowed" | "bad_input" | "no_key" | "rate_limit" | "ai_error" | "network";
 
 /** Ask the edge function to read a message and/or a picture. */
@@ -105,9 +136,10 @@ export async function readQuoteLines(input: {
   image?: { data: string; mimeType: string };
   types: string[];
   glassColors: string[];
-}): Promise<{ lines: unknown[] } | { error: AiError }> {
+}): Promise<{ lines: unknown[]; customer: AiCustomer } | { error: AiError }> {
   try {
-    const { data, error } = await supabase.functions.invoke("quote-from-text", { body: input });
+    const body = { ...input, text: maskPhones(input.text) };
+    const { data, error } = await supabase.functions.invoke("quote-from-text", { body });
     if (error) {
       let code = (data as { error?: AiError } | null)?.error;
       // supabase-js keeps a non-2xx body on error.context (the raw Response).
@@ -121,7 +153,11 @@ export async function readQuoteLines(input: {
       }
       return { error: code ?? "network" };
     }
-    return { lines: Array.isArray(data?.lines) ? data.lines : [] };
+    const c = (data?.customer ?? {}) as Partial<AiCustomer>;
+    return {
+      lines: Array.isArray(data?.lines) ? data.lines : [],
+      customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim() },
+    };
   } catch {
     return { error: "network" };
   }

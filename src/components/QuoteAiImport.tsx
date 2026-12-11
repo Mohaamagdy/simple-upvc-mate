@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { Camera, Loader2, Sparkles, Trash2, X } from "lucide-react";
+import { Camera, Loader2, Sparkles, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { MESH_TYPES } from "@/lib/quote";
-import { readQuoteLines, shrinkImage, toDrafts, type AiError, type DraftLine } from "@/lib/quote-ai";
+import { normalizeMobile, readQuoteLines, shrinkImage, toDrafts, type AiError, type DraftLine } from "@/lib/quote-ai";
+import type { Customer } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,6 +18,9 @@ import { Textarea } from "@/components/ui/textarea";
  */
 
 type Opt = { value: string; label: string };
+
+/** Who the quotation is for, as chosen on the review screen (new quotations only). */
+export type AiCustomerChoice = { id: string } | { name: string; mobile: string; address: string };
 
 const ERR: Record<AiError, QuoteTKey> = {
   no_key: "aiErrNoKey",
@@ -37,6 +41,7 @@ export function QuoteAiImport({
   glassColors,
   groups,
   defaultGroup,
+  customers,
   onAdd,
 }: {
   open: boolean;
@@ -46,7 +51,10 @@ export function QuoteAiImport({
   /** The quotation's groups, when it has more than one (mix). */
   groups: Opt[];
   defaultGroup: number;
-  onAdd: (lines: DraftLine[], group: number) => void;
+  /** Given on a new quotation: the customer can be picked/added from here too. */
+  customers?: Customer[];
+  /** Resolves false to keep the dialog open (e.g. the customer could not be saved). */
+  onAdd: (lines: DraftLine[], group: number, customer: AiCustomerChoice | null) => boolean | Promise<boolean>;
 }) {
   const t = useT();
   const lang = useLang();
@@ -57,12 +65,14 @@ export function QuoteAiImport({
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<DraftLine[] | null>(null);
   const [group, setGroup] = useState(String(defaultGroup));
+  const [cust, setCust] = useState({ name: "", mobile: "", address: "" });
 
   const reset = () => {
     setText("");
     setImage(null);
     setDrafts(null);
     setBusy(false);
+    setCust({ name: "", mobile: "", address: "" });
   };
   const close = (v: boolean) => {
     if (!v) reset();
@@ -93,14 +103,32 @@ export function QuoteAiImport({
     const d = toDrafts(res.lines, types, glassColors);
     if (!d.length) return toast.error(tq("aiNoLines"));
     setDrafts(d);
+    if (customers) setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
   };
+
+  // The customer part: the mobile (typed by hand) decides existing or new.
+  const mobile = normalizeMobile(cust.mobile);
+  const validMobile = /^01[0-25]\d{8}$/.test(mobile);
+  const existing = validMobile ? customers?.find((c) => normalizeMobile(c.mobile) === mobile) : undefined;
+  let custProblem: QuoteTKey | null = null;
+  let choice: AiCustomerChoice | null = null;
+  if (customers) {
+    if (!cust.mobile.trim()) custProblem = cust.name.trim() ? "aiNeedMobile" : null;
+    else if (!validMobile) custProblem = "aiBadMobile";
+    else if (existing) choice = { id: existing.id };
+    else if (!cust.name.trim()) custProblem = "aiNeedName";
+    else choice = { name: cust.name.trim(), mobile, address: cust.address.trim() };
+  }
 
   const patch = (i: number, p: Partial<DraftLine>) =>
     setDrafts((ds) => ds && ds.map((d, idx) => (idx === i ? { ...d, ...p } : d)));
 
-  const add = () => {
-    if (!drafts?.length) return;
-    onAdd(drafts, Number(group));
+  const add = async () => {
+    if (!drafts?.length || custProblem) return;
+    setBusy(true);
+    const ok = await onAdd(drafts, Number(group), choice);
+    setBusy(false);
+    if (!ok) return;
     toast.success(tq("aiAdded"));
     close(false);
   };
@@ -189,6 +217,49 @@ export function QuoteAiImport({
           </div>
         ) : (
           <div className="space-y-3">
+            {customers && (
+              <div data-ai-customer className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
+                <div className="text-sm font-semibold">{tq("aiCustomer")}</div>
+                <p className="text-xs text-muted-foreground">{tq("aiCustomerHint")}</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="min-w-0">
+                    {label(tq("aiMobile"))}
+                    <input
+                      className={box}
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      placeholder="01xxxxxxxxx"
+                      value={cust.mobile}
+                      onChange={(e) => setCust({ ...cust, mobile: e.target.value })}
+                    />
+                  </label>
+                  {!existing && (
+                    <>
+                      <label className="min-w-0">
+                        {label(tq("aiName"))}
+                        <input className={box} value={cust.name} onChange={(e) => setCust({ ...cust, name: e.target.value })} />
+                      </label>
+                      <label className="min-w-0">
+                        {label(tq("aiAddress"))}
+                        <input className={box} value={cust.address} onChange={(e) => setCust({ ...cust, address: e.target.value })} />
+                      </label>
+                    </>
+                  )}
+                </div>
+                {existing ? (
+                  <p data-ai-cust-status="existing" className="flex items-center gap-1 text-sm text-emerald-700 dark:text-emerald-400">
+                    <UserCheck className="h-4 w-4" /> {tq("aiExisting")}: {existing.customerNo ? `#${existing.customerNo} ` : ""}{existing.name}
+                  </p>
+                ) : choice ? (
+                  <p data-ai-cust-status="new" className="flex items-center gap-1 text-sm text-primary">
+                    <UserPlus className="h-4 w-4" /> {tq("aiNewCustomer")}
+                  </p>
+                ) : custProblem ? (
+                  <p data-ai-cust-status="problem" className="text-sm text-destructive">{tq(custProblem)}</p>
+                ) : null}
+              </div>
+            )}
             {drafts.map((d, i) => (
               <div
                 key={i}
@@ -297,10 +368,11 @@ export function QuoteAiImport({
                 <span />
               )}
               <div className="flex gap-2">
-                <Button type="button" variant="outline" onClick={() => setDrafts(null)}>
+                <Button type="button" variant="outline" onClick={() => setDrafts(null)} disabled={busy}>
                   {tq("aiBack")}
                 </Button>
-                <Button type="button" onClick={add} disabled={!drafts.length}>
+                <Button type="button" onClick={() => void add()} disabled={!drafts.length || !!custProblem || busy}>
+                  {busy && <Loader2 className="h-4 w-4 me-1 animate-spin" />}
                   {tq("aiAdd")} ({drafts.length})
                 </Button>
               </div>

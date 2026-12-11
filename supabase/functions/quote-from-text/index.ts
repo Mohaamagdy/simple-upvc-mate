@@ -4,8 +4,10 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 /**
  * Reads a customer's WhatsApp message or a photo of a hand-written
  * measurements sheet and returns the windows/doors in it as draft quotation
- * lines. The app shows them for review; nothing is saved from here and no
- * prices come from the AI (the app prices every line from its price list).
+ * lines, plus the customer's name and address if written. The app shows them
+ * for review; nothing is saved from here and no prices come from the AI (the
+ * app prices every line from its price list). Phone numbers are removed by the
+ * app before the text is sent; the sales person types the customer's mobile.
  *
  * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
  * - Only signed-in, active users who make quotations may call it
@@ -60,8 +62,16 @@ const LINE_SCHEMA = {
         required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "unsure", "note"],
       },
     },
+    customer: {
+      type: "OBJECT",
+      properties: {
+        name: { type: "STRING", description: "Customer's name if written, else empty" },
+        address: { type: "STRING", description: "Customer's address or area if written, else empty" },
+      },
+      required: ["name", "address"],
+    },
   },
-  required: ["lines"],
+  required: ["lines", "customer"],
 };
 
 function prompt(types: string[], glassColors: string[]) {
@@ -78,9 +88,10 @@ Rules:
 - mesh (سلك/ناموسية): ثابت → "fixed", جرار/سحاب → "sliding", بليسيه/plisse → "plisse", بدون سلك → "none", not said → "unknown".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
-- Ignore names, phone numbers, prices, greetings and anything that is not an item.
+- customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
+- Ignore phone numbers (they are removed as "[رقم]"), prices, greetings and anything else that is not an item or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
-- If there are no items at all, return {"lines": []}.`;
+- If there are no items at all, return an empty "lines" list.`;
 }
 
 Deno.serve(async (req: Request) => {
@@ -130,7 +141,11 @@ Deno.serve(async (req: Request) => {
       console.error("gemini: not json", raw.slice(0, 300));
       return json({ error: "ai_error" }, 502);
     }
-    return json({ lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [] });
+    const c = (parsed as { customer?: { name?: unknown; address?: unknown } }).customer ?? {};
+    return json({
+      lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [],
+      customer: { name: String(c.name ?? "").slice(0, 120), address: String(c.address ?? "").slice(0, 300) },
+    });
   } catch (e) {
     console.error(e);
     return json({ error: "ai_error" }, 500);

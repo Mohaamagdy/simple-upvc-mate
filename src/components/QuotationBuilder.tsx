@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { addOrder, updateOrder } from "@/lib/db";
+import { addCustomer, addOrder, updateOrder } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { fmtMoney, todayISO } from "@/lib/format";
@@ -36,7 +36,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { QuoteAiImport } from "@/components/QuoteAiImport";
+import { QuoteAiImport, type AiCustomerChoice } from "@/components/QuoteAiImport";
 import type { DraftLine } from "@/lib/quote-ai";
 
 /**
@@ -455,6 +455,22 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       });
       return { ...q, lines: renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]) };
     });
+  };
+  /** "Add" in the read-from-message dialog: the customer first (picked or added), then the lines. */
+  const addFromAi = async (drafts: DraftLine[], group: number, cust: AiCustomerChoice | null) => {
+    if (cust) {
+      if ("id" in cust) setCustomerId(cust.id);
+      else {
+        try {
+          setCustomerId(await addCustomer({ name: cust.name, mobile: cust.mobile, address: cust.address, notes: "" }));
+        } catch (e) {
+          toast.error((e as Error).message);
+          return false;
+        }
+      }
+    }
+    addDrafts(drafts, group);
+    return true;
   };
   const aiGlassColors = uniq(cfg.priceLists.flatMap((pl) => pl.glassColors.map((c) => c.name)));
   const aiGroups: Opt[] = grouped
@@ -888,7 +904,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         glassColors={aiGlassColors}
         groups={aiGroups}
         defaultGroup={quote.lines[quote.lines.length - 1]?.group ?? 0}
-        onAdd={addDrafts}
+        customers={orderId ? undefined : customers}
+        onAdd={addFromAi}
       />
 
       {isMobile ? mobileLines : (
