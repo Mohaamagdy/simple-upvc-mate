@@ -74,9 +74,9 @@ export const QUOTE_T = {
     aiNeedMobile: "اكتب موبايل العميل",
     aiNeedName: "اكتب اسم العميل",
     aiBadMobile: "رقم الموبايل مش صحيح (11 رقم يبدأ بـ 01)",
-    botSubtitle: "ابعت رسالة العميل أو صورة ورقة المقاسات، وأنا أجهّزلك عرض السعر",
+    botSubtitle: "عروض الأسعار ومتابعة عملائك في مكان واحد",
     botWelcome:
-      "أهلاً 👋 أنا آرت بوت. الصق رسالة العميل زي ما هي من الواتس، أو صوّر ورقة المقاسات. هقرا المقاسات والمواصفات واسم العميل وأجهّز مسودة، وإنت تراجعها وتعمل العرض. لو العميل بعت على أكتر من رسالة، ابعتهم ورا بعض وأنا هزوّد على نفس المسودة.",
+      "أهلاً 👋 أنا آرت بوت. الصق رسالة العميل زي ما هي من الواتس، أو صوّر ورقة المقاسات. هقرا المقاسات والمواصفات واسم العميل وأجهّز مسودة، وإنت تراجعها وتعمل العرض. لو العميل بعت على أكتر من رسالة، ابعتهم ورا بعض وأنا هزوّد على نفس المسودة.\n\nوكمان سجّل متابعاتك مع عملائك بكلامك العادي، كتابة أو فويس: «كلمت أحمد محمود، عايز يفكر، أكلمه الخميس» أو «بعت العرض لعميل ١٠١» أو «أم كريم وافقت». واسألني «عندي إيه النهارده؟» وهفكّرك كل يوم الصبح باللي عليك.",
     botCustomerHint: "اختار عميل متسجل، أو اكتب في الرسالة مسلسله (#101). لعميل جديد اكتب موبايله: لو طلع متسجل هيتختار، ولو جديد هيتسجّل لما تعمل العرض.",
     botPlaceholder: "اكتب أو الصق…",
     botSend: "إرسال",
@@ -197,9 +197,9 @@ export const QUOTE_T = {
     aiNeedMobile: "Type the customer's mobile",
     aiNeedName: "Type the customer's name",
     aiBadMobile: "Invalid mobile (11 digits starting with 01)",
-    botSubtitle: "Send the customer's message or a photo of the measurements sheet and I'll prepare the quotation",
+    botSubtitle: "Quotations and your customer follow-ups in one place",
     botWelcome:
-      "Hi 👋 I'm Art Bot. Paste the customer's WhatsApp message as it is, or photograph the measurements sheet. I'll read the sizes, specs and the customer's name into a draft; you review it and make the quotation. If the customer sent several messages, send them one after another and I'll add to the same draft.",
+      "Hi 👋 I'm Art Bot. Paste the customer's WhatsApp message as it is, or photograph the measurements sheet. I'll read the sizes, specs and the customer's name into a draft; you review it and make the quotation. If the customer sent several messages, send them one after another and I'll add to the same draft.\n\nYou can also log follow-ups in plain words, typed or spoken: \"called Ahmed, call him Thursday\". Ask \"what do I have today?\" and every morning I'll remind you what's due.",
     botCustomerHint: "Pick an existing customer, or write their number in the message (#101). For a new one type the mobile: a known one is picked, a new one is added when you make the quotation.",
     botPlaceholder: "Type or paste…",
     botSend: "Send",

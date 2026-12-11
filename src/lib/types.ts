@@ -30,7 +30,7 @@ export interface Customer {
 }
 
 export type CustomerStage = "lead" | "inspection" | "quoted" | "negotiating" | "won" | "lost";
-export type NextActionType = "call" | "visit" | "inspection" | "whatsapp";
+export type NextActionType = "call" | "visit" | "inspection" | "whatsapp" | "quote_sent" | "measure";
 export type ActivityType = NextActionType | "note";
 
 export interface CustomerActivity {

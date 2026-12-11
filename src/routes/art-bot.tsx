@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Bot, Camera, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { Bot, Camera, ClipboardList, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
@@ -38,6 +38,11 @@ import {
 } from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
 import { fmtSeconds, type Voice } from "@/lib/voice";
+import { ActionCard, AgendaCard, type ActionStatus } from "@/components/ArtBotSales";
+import { agendaOf, parseSales, type ActionDraft, type SalesParsed } from "@/lib/sales-bot";
+import { SALES_T } from "@/lib/i18n-sales";
+import { localDay } from "@/lib/crm";
+import type { Customer } from "@/lib/types";
 
 /**
  * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
@@ -57,7 +62,19 @@ export const Route = createFileRoute("/art-bot")({
   component: ArtBotPage,
 });
 
-type Msg = { id: string; from: "me" | "bot"; text: string; error?: boolean; preview?: string };
+type Msg = {
+  id: string;
+  from: "me" | "bot";
+  text: string;
+  error?: boolean;
+  preview?: string;
+  /** A follow-up to confirm (sales side). */
+  action?: ActionDraft;
+  status?: ActionStatus;
+  title?: string;
+  /** What is due, shown live from the data. */
+  agenda?: "today" | "tomorrow";
+};
 type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null };
 
 const newId = () => Math.random().toString(36).slice(2);
@@ -72,6 +89,8 @@ function ArtBotPage() {
   const { profile } = useAuth();
   const company = useStore((s) => s.company);
   const customers = useStore((s) => s.customers);
+  const activities = useStore((s) => s.activities);
+  const dataLoaded = useStore((s) => s.dataLoaded);
   const cfg = useMemo(() => quoteConfig(company), [company]);
 
   const key = profile ? `artbot:v1:${profile.id}` : "";
@@ -114,6 +133,19 @@ function ArtBotPage() {
     }
   }, [key, loadedKey, msgs, drafts, cust, header]);
 
+  // Once a day, on the first visit: what is due (only when something is).
+  const briefKey = profile ? `artbot:brief:${profile.id}` : "";
+  useEffect(() => {
+    if (!briefKey || !profile || loadedKey !== key || !dataLoaded) return;
+    const today = localDay();
+    if (localStorage.getItem(briefKey) === today) return;
+    localStorage.setItem(briefKey, today);
+    const a = agendaOf(customers, new Set(activities.map((x) => x.customerId)), profile.id, today, true);
+    if (!a.due.length && !a.fresh.length) return;
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: "", agenda: "today" }]);
+    scrollDown();
+  }, [briefKey, key, loadedKey, dataLoaded]);
+
   const scrollDown = () => setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
 
   if (!canUseAi(profile)) {
@@ -134,6 +166,42 @@ function ArtBotPage() {
     }
   };
 
+  /** A sales follow-up or an agenda question becomes its card. */
+  const showSales = (p: NonNullable<SalesParsed>) => {
+    if (p.kind === "agenda") setMsgs((m) => [...m, { id: newId(), from: "bot", text: "", agenda: p.day }]);
+    else setMsgs((m) => [...m, { id: newId(), from: "bot", text: "", action: p.draft, status: "open" }]);
+    scrollDown();
+  };
+  const patchMsg = (id: string, p: Partial<Msg>) => setMsgs((m) => m.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  /** "Done" on a due customer: a card to say what happened and what next. */
+  const doneWith = (c: Customer) => {
+    setMsgs((m) => [
+      ...m,
+      {
+        id: newId(),
+        from: "bot",
+        text: "",
+        status: "open",
+        title: SALES_T[lang].doneTitle.replace("{name}", c.name),
+        action: {
+          customerId: c.id,
+          ambiguous: [],
+          type: c.nextActionType ?? "call",
+          note: "",
+          nextType: null,
+          nextDate: null,
+          stage: null,
+          lostReason: "",
+        },
+      },
+    ]);
+    scrollDown();
+  };
+  const askAgenda = () => {
+    setMsgs((m) => [...m, { id: newId(), from: "me", text: SALES_T[lang].agendaBtn }, { id: newId(), from: "bot", text: "", agenda: "today" }]);
+    scrollDown();
+  };
+
   /** `recorded`: a voice note just stopped — it goes at once, with anything typed. */
   const send = async (recorded?: Voice) => {
     const body = text.trim();
@@ -152,6 +220,11 @@ function ArtBotPage() {
     setImage(null);
     setVoice(null);
     scrollDown();
+    // "كلمت أحمد، أكلمه الخميس" / "عندي إيه النهارده": a follow-up, read here (no AI).
+    if (!shot && !clip && body) {
+      const p = parseSales(body, customers, cust.existingId ?? null);
+      if (p) return showSales(p);
+    }
     // A customer serial (#101, عميل 101) picks that customer here, and is not sent.
     const serial = findSerial(body);
     const sent = serial ? serial.rest : body;
@@ -188,6 +261,14 @@ function ArtBotPage() {
       setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
       scrollDown();
       return;
+    }
+    // A voice note with no sizes may be a follow-up: read what was said.
+    if (clip && !res.lines.length && res.heard) {
+      const p = parseSales(res.heard, customers, cust.existingId ?? null);
+      if (p) {
+        setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
+        return showSales(p);
+      }
     }
     // The first message with sizes sets the draft's profile/colour; a later
     // message that names another one keeps it on its own lines.
@@ -262,7 +343,7 @@ function ArtBotPage() {
       <div
         data-bot-msg={kind}
         dir="auto"
-        className={`max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-es-sm px-3 py-2 text-sm shadow-sm ${
+        className={`${kind === "action" || kind === "agenda" ? "min-w-0 flex-1 sm:max-w-[32rem]" : "max-w-[80%]"} whitespace-pre-wrap rounded-2xl rounded-es-sm px-3 py-2 text-sm shadow-sm ${
           error ? "border border-destructive/30 bg-red-50 text-destructive dark:bg-red-950/40" : "border border-border bg-card"
         }`}
       >
@@ -271,7 +352,28 @@ function ArtBotPage() {
     </div>
   );
   const bubble = (m: Msg) =>
-    m.from === "bot" ? (
+    m.agenda && profile ? (
+      botRow(m.id, "agenda", <AgendaCard day={m.agenda} me={profile.id} onDone={doneWith} />)
+    ) : m.action ? (
+      botRow(
+        m.id,
+        "action",
+        <ActionCard
+          draft={m.action}
+          status={m.status ?? "open"}
+          title={m.title}
+          onChange={(d) => patchMsg(m.id, { action: d })}
+          onSaved={(summary) => {
+            setMsgs((all) => [
+              ...all.map((x) => (x.id === m.id ? { ...x, status: "saved" as const } : x)),
+              { id: newId(), from: "bot", text: summary },
+            ]);
+            scrollDown();
+          }}
+          onCancel={() => patchMsg(m.id, { status: "cancelled" })}
+        />,
+      )
+    ) : m.from === "bot" ? (
       botRow(m.id, "bot", m.text, m.error)
     ) : (
       <div key={m.id} className="flex justify-end">
@@ -300,9 +402,14 @@ function ArtBotPage() {
             <p className="truncate text-xs text-muted-foreground">{tq("botSubtitle")}</p>
           </div>
         </div>
+        <div className="flex shrink-0 gap-1.5">
+        <Button variant="outline" size="sm" data-agenda-btn onClick={askAgenda} disabled={busy}>
+          <ClipboardList className="h-4 w-4 sm:me-1" /> <span className="hidden sm:inline">{SALES_T[lang].agendaBtn}</span>
+        </Button>
         <Button variant="outline" size="sm" onClick={() => void reset()} disabled={busy || making}>
           <RotateCcw className="h-4 w-4 me-1" /> {tq("botNew")}
         </Button>
+        </div>
       </div>
 
       <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
