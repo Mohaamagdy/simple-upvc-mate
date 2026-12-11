@@ -127,10 +127,10 @@ export function buildAttendanceReportHtml(d: AttendanceReportData): string {
 <meta charset="utf-8" />
 <title>${esc(L.title)} · ${esc(d.month)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
 <style>
   * { box-sizing: border-box; }
-  body { font-family: Montserrat, system-ui, sans-serif; color: #111827; margin: 24px; font-size: 11px; }
+  body { font-family: Cairo, system-ui, sans-serif; color: #111827; margin: 24px; font-size: 11px; }
   header { display: flex; align-items: baseline; justify-content: space-between;
            border-bottom: 2px solid #D4A23A; padding-bottom: 10px; margin-bottom: 16px; }
   header .brand { font-size: 16px; font-weight: 700; }
