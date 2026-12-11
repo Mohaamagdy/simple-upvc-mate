@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Bot, Camera, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
@@ -82,6 +82,7 @@ function ArtBotPage() {
   const [making, setMaking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // This device's saved chat + draft for this user.
   useEffect(() => {
@@ -141,6 +142,7 @@ function ArtBotPage() {
     if (body) mine.push({ id: newId(), from: "me", text: body });
     setMsgs((m) => [...m, ...mine]);
     setText("");
+    if (inputRef.current) inputRef.current.style.height = "";
     setImage(null);
     setVoice(null);
     scrollDown();
@@ -225,34 +227,50 @@ function ArtBotPage() {
     }
   };
 
-  const bubble = (m: Msg) => (
-    <div key={m.id} className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}>
+  /** The bot's side: its avatar, then a white bubble (red-tinted for a problem). */
+  const botRow = (key: string, kind: string, content: ReactNode, error = false) => (
+    <div key={key} className="flex items-end justify-start gap-2">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <Bot className="h-4 w-4" />
+      </span>
       <div
-        data-bot-msg={m.from}
-        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm shadow-sm ${
-          m.from === "me"
-            ? "rounded-se-sm bg-primary/15"
-            : m.error
-              ? "rounded-ss-sm border border-destructive/30 bg-destructive/10 text-destructive"
-              : "rounded-ss-sm border border-border bg-background"
-        }`}
+        data-bot-msg={kind}
         dir="auto"
+        className={`max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-es-sm px-3 py-2 text-sm shadow-sm ${
+          error ? "border border-destructive/30 bg-red-50 text-destructive dark:bg-red-950/40" : "border border-border bg-card"
+        }`}
       >
-        {m.preview && <img src={m.preview} alt="" className="mb-1 max-h-48 rounded-lg" />}
-        {m.text}
+        {content}
       </div>
     </div>
   );
+  const bubble = (m: Msg) =>
+    m.from === "bot" ? (
+      botRow(m.id, "bot", m.text, m.error)
+    ) : (
+      <div key={m.id} className="flex justify-end">
+        <div
+          data-bot-msg="me"
+          dir="auto"
+          className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-ee-sm bg-primary px-3 py-2 text-sm text-primary-foreground shadow-sm"
+        >
+          {m.preview && <img src={m.preview} alt="" className="mb-1 max-h-48 rounded-lg" />}
+          {m.text}
+        </div>
+      </div>
+    );
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col">
-      <div className="mb-3 flex items-center justify-between gap-2">
+    // One framed chat filling the screen under the top bar: header, scrolling
+    // messages (and the draft), and the composer always at the bottom.
+    <div className="mx-auto flex h-[calc(100dvh-104px)] max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm lg:h-[calc(100dvh-128px)]">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
             <Bot className="h-5 w-5" />
           </span>
           <div className="min-w-0">
-            <h1 className="text-xl font-bold leading-tight">{QUOTE_T[lang].botOpen}</h1>
+            <h1 className="text-lg font-bold leading-tight">{QUOTE_T[lang].botOpen}</h1>
             <p className="truncate text-xs text-muted-foreground">{tq("botSubtitle")}</p>
           </div>
         </div>
@@ -261,23 +279,20 @@ function ArtBotPage() {
         </Button>
       </div>
 
-      <div className="space-y-2 pb-3">
-        <div className="flex justify-start">
-          <div className="max-w-[85%] rounded-2xl rounded-ss-sm border border-border bg-background px-3 py-2 text-sm shadow-sm" data-bot-msg="welcome">
-            {tq("botWelcome")}
-          </div>
-        </div>
+      <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
+        {botRow("welcome", "welcome", tq("botWelcome"))}
         {msgs.map(bubble)}
-        {busy && (
-          <div className="flex justify-start">
-            <div className="flex items-center gap-2 rounded-2xl rounded-ss-sm border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
+        {busy &&
+          botRow(
+            "busy",
+            "busy",
+            <span className="flex items-center gap-2 text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> {tq("botReading")}
-            </div>
-          </div>
-        )}
+            </span>,
+          )}
 
         {(drafts.length > 0 || cust.name || cust.mobile) && (
-          <div data-bot-draft className="card-surface mt-3 space-y-3 p-3">
+          <div data-bot-draft className="mt-4 space-y-3 rounded-xl border border-border bg-card p-3 shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">
                 {tq("botDraft")} {drafts.length > 0 && <span className="text-muted-foreground">({drafts.length})</span>}
@@ -298,8 +313,8 @@ function ArtBotPage() {
         <div ref={endRef} />
       </div>
 
-      {/* Composer, stuck to the bottom like a chat app. */}
-      <div className="sticky bottom-0 -mx-3 border-t border-border bg-background/95 px-3 py-2 backdrop-blur sm:mx-0 sm:rounded-t-xl">
+      {/* Composer: always at the bottom of the frame. */}
+      <div className="shrink-0 border-t border-border bg-card px-3 py-2">
         {voice && (
           <div className="mb-2">
             <VoiceChip voice={voice} onRemove={() => setVoice(null)} disabled={busy} />
@@ -343,6 +358,7 @@ function ArtBotPage() {
           <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
           <textarea
             data-bot-input
+            ref={inputRef}
             dir="auto"
             rows={1}
             value={text}
