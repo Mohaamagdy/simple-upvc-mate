@@ -46,7 +46,7 @@ export const AI_ERR: Record<AiError, QuoteTKey> = {
   not_signed_in: "aiErrAllowed",
   bad_input: "aiNeedInput",
   ai_error: "aiErrFailed",
-  network: "aiErrFailed",
+  network: "aiErrNetwork",
 };
 
 const box = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";

@@ -135,14 +135,32 @@ Deno.serve(async (req: Request) => {
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasImage) parts.push({ inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts }],
-        generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: LINE_SCHEMA },
-      }),
-    });
+    // Reading and copying needs no "thinking": the least the model takes is
+    // much faster. Models differ in what they accept, so a refused setting is
+    // dropped for the next one (a 400 comes back at once).
+    const started = Date.now();
+    const thinking: (Record<string, unknown> | null)[] = [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
+    let res: Response | null = null;
+    let used = "";
+    for (const t of thinking) {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: "application/json",
+            responseSchema: LINE_SCHEMA,
+            ...(t ? { thinkingConfig: t } : {}),
+          },
+        }),
+      });
+      used = t ? JSON.stringify(t) : "default";
+      if (res.status !== 400 || !t) break;
+      console.warn("gemini: thinking setting refused", used, (await res.text()).slice(0, 200));
+    }
+    if (!res) return json({ error: "ai_error" }, 502);
     if (res.status === 429) return json({ error: "rate_limit" }, 429);
     if (!res.ok) {
       console.error("gemini", res.status, (await res.text()).slice(0, 500));
@@ -157,6 +175,8 @@ Deno.serve(async (req: Request) => {
       console.error("gemini: not json", raw.slice(0, 300));
       return json({ error: "ai_error" }, 502);
     }
+    // Timing only — nothing of the message is logged.
+    console.log("read", JSON.stringify({ model, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage }));
     const top = parsed as { customer?: { name?: unknown; address?: unknown }; profile?: unknown; profileColor?: unknown };
     const c = top.customer ?? {};
     return json({

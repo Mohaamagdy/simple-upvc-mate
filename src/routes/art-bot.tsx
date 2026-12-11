@@ -145,6 +145,11 @@ function ArtBotPage() {
     setBusy(false);
     const masked = !!body && maskPhones(body) !== latinDigits(body);
     if ("error" in res) {
+      // Lost on the way (page left, connection dropped): give the message back to resend.
+      if (res.error === "network") {
+        setText((cur) => cur || body);
+        setImage((cur) => cur ?? shot);
+      }
       setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
       scrollDown();
       return;
