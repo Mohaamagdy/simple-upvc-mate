@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import {
   ClipboardCheck,
   Plus,
@@ -53,6 +53,9 @@ import type { InventoryItem } from "@/lib/types";
 const GENERAL_KEY = "__general__";
 
 export const Route = createFileRoute("/inventory")({
+  // ?cat=<category>: the category tab, kept on refresh and in shared links.
+  validateSearch: (s: Record<string, unknown>): { cat?: string } =>
+    typeof s.cat === "string" && s.cat ? { cat: s.cat } : {},
   component: Inventory,
 });
 
@@ -68,7 +71,25 @@ function Inventory() {
   const rt = RES_T[lang];
   const isMobile = useIsMobile();
   const [q, setQ] = useState("");
-  const [cat, setCat] = useState<string>("all");
+  const navigate = useNavigate();
+  const { cat: catParam } = Route.useSearch();
+  // Categories as tabs: the stock's categories, plus any an item still has.
+  const tabs = useMemo(() => {
+    const out = [...cats];
+    for (const i of items) if (i.category && !out.includes(i.category)) out.push(i.category);
+    return out;
+  }, [cats, items]);
+  const cat = catParam && tabs.includes(catParam) ? catParam : "all";
+  const setCat = (c: string) =>
+    void navigate({ to: "/inventory", search: c === "all" ? {} : { cat: c }, replace: true });
+  // On a phone the chosen tab may be off-screen (a link, a refresh): bring it into view.
+  useEffect(() => {
+    document.querySelector(`[data-cat-tab="${CSS.escape(cat)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [cat]);
+  const tabStats = (c: string) => {
+    const mine = c === "all" ? items : items.filter((i) => i.category === c);
+    return { n: mine.length, low: mine.some((i) => i.quantity <= i.minStock) };
+  };
   const [prof, setProf] = useState<string>("all");
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
@@ -96,7 +117,9 @@ function Inventory() {
   }, [items, q, cat, prof]);
   const groups = useMemo(() => groupStock(filtered, cats, profiles), [filtered, cats, profiles]);
   // Searching or filtering opens every group, so nothing found stays hidden.
-  const filtering = q.trim() !== "" || cat !== "all" || prof !== "all";
+  const filtering = q.trim() !== "" || prof !== "all";
+  // One category's tab: its group is always open, its header only shows the figures.
+  const single = cat !== "all";
   const toggle = (c: string) =>
     setClosed((s) => {
       const n = new Set(s);
@@ -153,6 +176,32 @@ function Inventory() {
         </div>
       )}
 
+      <div className="-mx-1 mb-3 overflow-x-auto px-1" role="tablist" data-cat-tabs>
+        <div className="flex w-max gap-1 border-b border-border">
+          {["all", ...tabs].map((c) => {
+            const st = tabStats(c);
+            const active = cat === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-cat-tab={c}
+                onClick={() => setCat(c)}
+                className={`relative -mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors ${
+                  active ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {c === "all" ? t("all") : c}
+                <span className={`rounded-full px-1.5 text-xs ${active ? "bg-primary/15 text-foreground" : "bg-muted"}`}>{st.n}</span>
+                {st.low && <span className="h-1.5 w-1.5 rounded-full bg-destructive" data-tab-low aria-label={t("lowItems")} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="flex flex-wrap gap-2 mb-3">
         <Input
           placeholder={t("search")}
@@ -160,19 +209,6 @@ function Inventory() {
           onChange={(e) => setQ(e.target.value)}
           className="max-w-sm"
         />
-        <Select value={cat} onValueChange={setCat}>
-          <SelectTrigger className="w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("all")}</SelectItem>
-            {cats.map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Select value={prof} onValueChange={setProf}>
           <SelectTrigger className="w-48" data-filter-profile>
             <SelectValue />
@@ -196,17 +232,17 @@ function Inventory() {
       ) : (
         <div className="space-y-3">
           {groups.map((g) => {
-            const isOpen = filtering || !closed.has(g.category);
+            const isOpen = single || filtering || !closed.has(g.category);
             return (
               <div key={g.category} className="card-surface overflow-hidden" data-group={g.category}>
                 <button
                   type="button"
-                  className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 p-3 text-start hover:bg-muted/40"
-                  onClick={() => toggle(g.category)}
+                  className={`flex w-full flex-wrap items-center gap-x-4 gap-y-1 p-3 text-start ${single ? "cursor-default" : "hover:bg-muted/40"}`}
+                  onClick={() => !single && toggle(g.category)}
                   aria-expanded={isOpen}
                   data-group-toggle
                 >
-                  <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />
+                  {!single && <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />}
                   <span className="font-semibold">{g.category}</span>
                   <span className="text-xs text-muted-foreground">
                     {g.items} {t("itemsWord")}
