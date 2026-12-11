@@ -81,6 +81,8 @@ export interface QuoteLine {
   listPrice: number;
   /** Price per m² actually offered. */
   price: number;
+  /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
+  notes?: string;
 }
 
 export interface Quote {
@@ -136,6 +138,18 @@ export interface QuoteConfig {
   defaultSplit: [number, number, number];
   terms: string;
   notes: string;
+  /**
+   * What a window type gets when the customer does not say (Art Bot): e.g.
+   * قلاب → single frosted glass, fixed mesh. "" / missing = no rule.
+   */
+  typeDefaults: Record<string, TypeDefaults>;
+}
+
+/** Defaults for one window type (see QuoteConfig.typeDefaults). */
+export interface TypeDefaults {
+  glass?: "single" | "double" | "";
+  glassColor?: string;
+  mesh?: MeshType | "";
 }
 
 export interface OrderAttachment {

@@ -292,7 +292,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
 
   const row = (l: (typeof q.lines)[number]) => `<tr>
     <td class="n">${l.poz}</td>
-    <td>${esc(l.location)}</td>
+    <td>${esc(l.location)}${l.notes ? `<div style="font-size:9px;color:#666">${esc(l.notes)}</div>` : ""}</td>
     <td>${esc(l.type)}</td>
     <td class="n">${mm(l.width)}</td>
     <td class="n">${mm(l.height)}</td>

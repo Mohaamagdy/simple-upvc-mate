@@ -17,6 +17,11 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  *   converts them to millimetres with fixed rules, so the AI does no maths.
  * - GEMINI_MODEL (optional secret) picks the model; default gemini-flash-latest.
  *
+ * Mesh, glass and glass colour are returned only when written: the app fills
+ * the workshop's usual specs per window type (quote_config.typeDefaults).
+ * Profile and profile colour are read once from the top of the message, and
+ * per window only when written next to it and different.
+ *
  * Enum answers use "unknown" for "not said" (the app reads anything outside
  * its own lists as not said).
  *
@@ -57,12 +62,17 @@ const LINE_SCHEMA = {
           glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
           mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "unknown"] },
           georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
+          profile: { type: "STRING", description: "Only if a different profile is written next to this item: one of the allowed profiles exactly, else empty" },
+          profileColor: { type: "STRING", description: "Only if a different profile colour is written next to this item: one of the allowed profile colours exactly, else empty" },
+          notes: { type: "STRING", description: "Extra details written for this item that fit no other field (e.g. فتحة شفاط يمين), in Arabic, else empty" },
           unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
           note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
         },
-        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "unsure", "note"],
+        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
+    profile: { type: "STRING", description: "Profile written for the whole order (usually at the top): one of the allowed profiles exactly, else empty" },
+    profileColor: { type: "STRING", description: "Profile colour written for the whole order: one of the allowed profile colours exactly, else empty" },
     customer: {
       type: "OBJECT",
       properties: {
@@ -72,10 +82,10 @@ const LINE_SCHEMA = {
       required: ["name", "address"],
     },
   },
-  required: ["lines", "customer"],
+  required: ["lines", "profile", "profileColor", "customer"],
 };
 
-function prompt(types: string[], glassColors: string[]) {
+function prompt(types: string[], glassColors: string[], profiles: string[], profileColors: string[]) {
   return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English) or a photo of a hand-written measurements sheet.
 Return every window/door it lists, in order, as JSON lines.
 
@@ -84,9 +94,12 @@ Rules:
 - The first size is the width and the second the height, unless the text labels them (عرض = width, ارتفاع/طول = height).
 - count: "٢ شباك", "عدد ٣", "×2", "x3" after the sizes → that count. Default 1. Several items with the same specs and size → one line with a count.
 - type: choose the closest of these exactly: ${JSON.stringify(types)}. If none fits or it is not said, "".
+- Only report what is WRITTEN. Never infer glass, glass colour or mesh from the window type: the workshop fills its usual specs itself.
 - glass: دبل/double → "double", سنجل/سينجل/single → "single", not said → "unknown".
-- glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس...), else "".
-- mesh (سلك/ناموسية): ثابت → "fixed", جرار/سحاب → "sliding", بليسيه/plisse → "plisse", بدون سلك → "none", not said → "unknown".
+- glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس، مصنفر...), else "".
+- mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه/plisse → "plisse", بدون سلك → "none". Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
+- profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
+- notes: any other detail written for that item (فتحة شفاط، اتجاه الفتح، تقسيمة...), short, in Arabic; else "".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
@@ -118,7 +131,7 @@ Deno.serve(async (req: Request) => {
     if (!key) return json({ error: "no_key" }, 500);
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest";
 
-    const parts: unknown[] = [{ text: prompt(strList(body.types), strList(body.glassColors)) }];
+    const parts: unknown[] = [{ text: prompt(strList(body.types), strList(body.glassColors), strList(body.profiles), strList(body.profileColors)) }];
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasImage) parts.push({ inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
@@ -144,9 +157,12 @@ Deno.serve(async (req: Request) => {
       console.error("gemini: not json", raw.slice(0, 300));
       return json({ error: "ai_error" }, 502);
     }
-    const c = (parsed as { customer?: { name?: unknown; address?: unknown } }).customer ?? {};
+    const top = parsed as { customer?: { name?: unknown; address?: unknown }; profile?: unknown; profileColor?: unknown };
+    const c = top.customer ?? {};
     return json({
       lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [],
+      profile: String(top.profile ?? "").slice(0, 80),
+      profileColor: String(top.profileColor ?? "").slice(0, 80),
       customer: { name: String(c.name ?? "").slice(0, 120), address: String(c.address ?? "").slice(0, 300) },
     });
   } catch (e) {

@@ -3,9 +3,23 @@ import { Camera, Loader2, Sparkles, Trash2, UserCheck, UserPlus, X } from "lucid
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { MESH_TYPES } from "@/lib/quote";
-import { normalizeMobile, readQuoteLines, shrinkImage, toDrafts, type AiError, type DraftLine } from "@/lib/quote-ai";
-import type { Customer } from "@/lib/types";
+import { MESH_TYPES, profilesOf } from "@/lib/quote";
+import {
+  aiLists,
+  allGlassColors,
+  draftSpec,
+  hasDigits,
+  normalizeMobile,
+  profileColorsOf,
+  readQuoteLines,
+  shrinkImage,
+  toDrafts,
+  toHeader,
+  type AiError,
+  type DraftHeader,
+  type DraftLine,
+} from "@/lib/quote-ai";
+import type { Customer, QuoteConfig } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -120,26 +134,104 @@ export function AiCustomerBox({
   );
 }
 
-/** Editable draft lines: yellow = needs checking; an empty spec takes the line above's. */
+/** The draft's profile and colour (from the top of the message), for every line without its own. */
+export function AiHeaderBox({ header, onChange, cfg }: { header: DraftHeader; onChange: (h: DraftHeader) => void; cfg: QuoteConfig }) {
+  const t = useT();
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const colors = profileColorsOf(cfg, header.profile);
+  return (
+    <div data-ai-header className="space-y-2 rounded-lg border border-border bg-muted/40 p-2">
+      <div className="text-sm font-semibold">{tq("profileHeader")}</div>
+      <p className="text-xs text-muted-foreground">{tq("profileHeaderHint")}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="min-w-0">
+          {label(t("profile"))}
+          <select
+            className={box}
+            value={header.profile}
+            onChange={(e) => {
+              const profile = e.target.value;
+              const cs = profileColorsOf(cfg, profile);
+              onChange({ profile, profileColor: cs.includes(header.profileColor) ? header.profileColor : (cs[0] ?? "") });
+            }}
+          >
+            {profilesOf(cfg).map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-0">
+          {label(t("profileColor"))}
+          <select className={box} value={header.profileColor} onChange={(e) => onChange({ ...header, profileColor: e.target.value })}>
+            {colors.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** A line is complete when it has sizes, a type, the glass and its colour. */
+export const draftMissing = (d: DraftLine) => !(d.width > 0 && d.height > 0) || !d.type || !d.glass || !d.glassColor;
+
+/**
+ * Editable draft lines: yellow = needs checking. Usual specs are already
+ * filled from the price lists' per-type rules; what is still empty is for the
+ * sales person. With `header`, a line can take a different profile/colour.
+ */
 export function AiLinesEditor({
   drafts,
   onChange,
-  types,
-  glassColors,
+  cfg,
+  header,
 }: {
   drafts: DraftLine[];
   onChange: (d: DraftLine[]) => void;
-  types: string[];
-  glassColors: string[];
+  cfg: QuoteConfig;
+  header?: DraftHeader;
 }) {
   const t = useT();
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
-  const patch = (i: number, p: Partial<DraftLine>) => onChange(drafts.map((d, idx) => (idx === i ? { ...d, ...p } : d)));
-  const same: Opt = { value: "", label: tq("aiSame") };
-  const sel = (value: string, options: Opt[], on: (v: string) => void) => (
-    <select className={box} value={value} onChange={(e) => on(e.target.value)}>
-      {[same, ...options].map((o) => (
+  const glassColors = allGlassColors(cfg);
+  const patch = (i: number, p: Partial<DraftLine>) =>
+    onChange(
+      drafts.map((d, idx) => {
+        if (idx !== i) return d;
+        const n = { ...d, ...p };
+        if (n.glass === "single") n.georgian = false;
+        // Filled in by hand: no longer needs checking once complete.
+        if (d.unsure && !draftMissing(n) && ("type" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
+        return n;
+      }),
+    );
+  /** Changing the type fills that type's usual specs where still empty. */
+  const setType = (i: number, type: string) => {
+    const d = drafts[i];
+    const rule = cfg.typeDefaults[type] ?? {};
+    const glass = d.glass || rule.glass || "";
+    patch(i, {
+      type,
+      glass,
+      glassColor: d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
+      mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
+    });
+  };
+  const sel = (value: string, options: Opt[], on: (v: string) => void, placeholder = true) => (
+    <select className={`${box} ${placeholder && !value ? "text-muted-foreground" : ""}`} value={value} onChange={(e) => on(e.target.value)}>
+      {placeholder && !value && (
+        <option value="" disabled>
+          {tq("choose")}
+        </option>
+      )}
+      {options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
         </option>
@@ -159,94 +251,144 @@ export function AiLinesEditor({
   );
   return (
     <>
-      {drafts.map((d, i) => (
-        <div
-          key={i}
-          data-ai-line={i}
-          data-unsure={d.unsure || undefined}
-          className={`space-y-2 rounded-lg border p-2 ${d.unsure ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30" : "border-border bg-background"}`}
-        >
-          <div className="flex items-center gap-2">
-            <span className="w-6 shrink-0 text-center font-semibold">{i + 1}</span>
-            <input className={box} value={d.location} placeholder={t("location")} onChange={(e) => patch(i, { location: e.target.value })} />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0 text-destructive"
-              aria-label={t("delete")}
-              onClick={() => onChange(drafts.filter((_, idx) => idx !== i))}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+      {drafts.map((d, i) => {
+        const own = !!(header && (d.profile || d.profileColor));
+        const spec = header ? draftSpec(d, header) : null;
+        return (
+          <div
+            key={i}
+            data-ai-line={i}
+            data-unsure={d.unsure || undefined}
+            className={`space-y-2 rounded-lg border p-2 ${d.unsure ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30" : "border-border bg-background"}`}
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-6 shrink-0 text-center font-semibold">{i + 1}</span>
+              <input className={box} value={d.location} placeholder={t("location")} onChange={(e) => patch(i, { location: e.target.value })} />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 shrink-0 text-destructive"
+                aria-label={t("delete")}
+                onClick={() => onChange(drafts.filter((_, idx) => idx !== i))}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="min-w-0">
+                {label(t("widthM"))}
+                {numIn(d.width, (n) => patch(i, { width: n }))}
+              </label>
+              <label className="min-w-0">
+                {label(t("heightM"))}
+                {numIn(d.height, (n) => patch(i, { height: n }))}
+              </label>
+              <label className="min-w-0">
+                {label(t("count"))}
+                {numIn(d.count, (n) => patch(i, { count: n }), 1)}
+              </label>
+            </div>
+            {(d.written || d.note) && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                {d.written && (
+                  <span>
+                    {tq("aiWas")}: <bdi>{d.written}</bdi>
+                  </span>
+                )}
+                {d.written && d.note && " · "}
+                {d.note}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <label className="min-w-0">
+                {label(t("windowType"))}
+                {sel(d.type, cfg.types.map((x) => ({ value: x, label: x })), (v) => setType(i, v))}
+              </label>
+              <label className="min-w-0">
+                {label(t("glass"))}
+                {sel(
+                  d.glass,
+                  [
+                    { value: "double", label: t("glassDouble") },
+                    { value: "single", label: t("glassSingle") },
+                  ],
+                  (v) => patch(i, { glass: v as DraftLine["glass"] }),
+                )}
+              </label>
+              <label className="min-w-0">
+                {label(t("glassColor"))}
+                {sel(d.glassColor, glassColors.map((x) => ({ value: x, label: x })), (v) => patch(i, { glassColor: v }))}
+              </label>
+              <label className="min-w-0">
+                {label(t("mesh"))}
+                {sel(
+                  d.mesh,
+                  MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) })),
+                  (v) => patch(i, { mesh: v as DraftLine["mesh"] }),
+                  false,
+                )}
+              </label>
+              {d.glass !== "single" && (
+                <label className="min-w-0" data-ai-georgian>
+                  {label(t("georgian"))}
+                  {sel(
+                    d.georgian ? "yes" : "no",
+                    [
+                      { value: "no", label: tq("aiNo") },
+                      { value: "yes", label: tq("aiYes") },
+                    ],
+                    (v) => patch(i, { georgian: v === "yes" }),
+                    false,
+                  )}
+                </label>
+              )}
+            </div>
+            {header && spec && (
+              <div className="space-y-2">
+                <label className="flex w-fit items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    data-ai-own-profile
+                    checked={own}
+                    onChange={(e) =>
+                      patch(i, e.target.checked ? { profile: header.profile, profileColor: header.profileColor } : { profile: "", profileColor: "" })
+                    }
+                  />
+                  {tq("differentProfile")}
+                  {!own && <span className="text-muted-foreground">({header.profile} · {header.profileColor})</span>}
+                </label>
+                {own && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {sel(
+                      spec.profile,
+                      profilesOf(cfg).map((x) => ({ value: x, label: x })),
+                      (profile) => {
+                        const cs = profileColorsOf(cfg, profile);
+                        patch(i, { profile, profileColor: cs.includes(spec.profileColor) ? spec.profileColor : (cs[0] ?? "") });
+                      },
+                      false,
+                    )}
+                    {sel(
+                      spec.profileColor,
+                      profileColorsOf(cfg, spec.profile).map((x) => ({ value: x, label: x })),
+                      (profileColor) => patch(i, { profile: spec.profile, profileColor }),
+                      false,
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            <input
+              className={box}
+              data-ai-notes
+              value={d.notes}
+              placeholder={tq("lineNotes")}
+              onChange={(e) => patch(i, { notes: e.target.value })}
+            />
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <label className="min-w-0">
-              {label(t("widthM"))}
-              {numIn(d.width, (n) => patch(i, { width: n }))}
-            </label>
-            <label className="min-w-0">
-              {label(t("heightM"))}
-              {numIn(d.height, (n) => patch(i, { height: n }))}
-            </label>
-            <label className="min-w-0">
-              {label(t("count"))}
-              {numIn(d.count, (n) => patch(i, { count: n }), 1)}
-            </label>
-          </div>
-          {(d.written || d.note) && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
-              {d.written && (
-                <span>
-                  {tq("aiWas")}: <bdi>{d.written}</bdi>
-                </span>
-              )}
-              {d.written && d.note && " · "}
-              {d.note}
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <label className="min-w-0">
-              {label(t("windowType"))}
-              {sel(d.type, types.map((x) => ({ value: x, label: x })), (v) => patch(i, { type: v }))}
-            </label>
-            <label className="min-w-0">
-              {label(t("glass"))}
-              {sel(
-                d.glass,
-                [
-                  { value: "double", label: t("glassDouble") },
-                  { value: "single", label: t("glassSingle") },
-                ],
-                (v) => patch(i, { glass: v as DraftLine["glass"] }),
-              )}
-            </label>
-            <label className="min-w-0">
-              {label(t("glassColor"))}
-              {sel(d.glassColor, glassColors.map((x) => ({ value: x, label: x })), (v) => patch(i, { glassColor: v }))}
-            </label>
-            <label className="min-w-0">
-              {label(t("mesh"))}
-              {sel(
-                d.mesh,
-                MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) })),
-                (v) => patch(i, { mesh: v as DraftLine["mesh"] }),
-              )}
-            </label>
-            <label className="min-w-0">
-              {label(t("georgian"))}
-              {sel(
-                d.georgian === null ? "" : d.georgian ? "yes" : "no",
-                [
-                  { value: "yes", label: tq("aiYes") },
-                  { value: "no", label: tq("aiNo") },
-                ],
-                (v) => patch(i, { georgian: v === "" ? null : v === "yes" }),
-              )}
-            </label>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }
@@ -255,8 +397,7 @@ export function AiLinesEditor({
 export function QuoteAiImport({
   open,
   onOpenChange,
-  types,
-  glassColors,
+  cfg,
   groups,
   defaultGroup,
   customers,
@@ -264,8 +405,7 @@ export function QuoteAiImport({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  types: string[];
-  glassColors: string[];
+  cfg: QuoteConfig;
   /** The quotation's groups, when it has more than one (mix). */
   groups: Opt[];
   defaultGroup: number;
@@ -309,16 +449,17 @@ export function QuoteAiImport({
 
   const read = async () => {
     if (!text.trim() && !image) return toast.error(tq("aiNeedInput"));
+    if (!image && !hasDigits(text)) return toast.error(tq("botNoDigits"));
     setBusy(true);
     const res = await readQuoteLines({
       text: text.trim(),
       image: image ? { data: image.data, mimeType: image.mimeType } : undefined,
-      types,
-      glassColors,
+      ...aiLists(cfg),
     });
     setBusy(false);
     if ("error" in res) return toast.error(tq(AI_ERR[res.error] ?? "aiErrFailed"));
-    const d = toDrafts(res.lines, types, glassColors);
+    // Lines go into a group that already has its profile: no per-line profile here.
+    const d = toDrafts(res.lines, cfg, toHeader(res.header, cfg)).map((x) => ({ ...x, profile: "", profileColor: "" }));
     if (!d.length) return toast.error(tq("aiNoLines"));
     setDrafts(d);
     if (customers) setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
@@ -328,6 +469,7 @@ export function QuoteAiImport({
 
   const add = async () => {
     if (!drafts?.length || problem) return;
+    if (drafts.some(draftMissing)) return toast.error(tq("aiFillMissing"));
     setBusy(true);
     const ok = await onAdd(drafts, Number(group), choice);
     setBusy(false);
@@ -398,7 +540,7 @@ export function QuoteAiImport({
         ) : (
           <div className="space-y-3">
             {customers && <AiCustomerBox cust={cust} onChange={setCust} customers={customers} />}
-            <AiLinesEditor drafts={drafts} onChange={setDrafts} types={types} glassColors={glassColors} />
+            <AiLinesEditor drafts={drafts} onChange={setDrafts} cfg={cfg} />
             <div className="flex flex-wrap items-end justify-between gap-2">
               {groups.length > 1 ? (
                 <label className="min-w-[180px]">

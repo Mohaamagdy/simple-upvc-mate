@@ -10,16 +10,29 @@ import { quoteConfig } from "@/lib/quote";
 import { addCustomer } from "@/lib/db";
 import { confirmDialog } from "@/lib/confirm";
 import {
+  aiLists,
   canUseAi,
+  hasDigits,
   latinDigits,
   maskPhones,
   readQuoteLines,
   setHandoff,
   shrinkImage,
   toDrafts,
+  toHeader,
+  type DraftHeader,
   type DraftLine,
 } from "@/lib/quote-ai";
-import { AI_ERR, AiCustomerBox, AiLinesEditor, EMPTY_CUSTOMER, customerChoice, type CustomerInput } from "@/components/QuoteAiImport";
+import {
+  AI_ERR,
+  AiCustomerBox,
+  AiHeaderBox,
+  AiLinesEditor,
+  EMPTY_CUSTOMER,
+  customerChoice,
+  draftMissing,
+  type CustomerInput,
+} from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -38,7 +51,7 @@ export const Route = createFileRoute("/art-bot")({
 });
 
 type Msg = { id: string; from: "me" | "bot"; text: string; error?: boolean; preview?: string };
-type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput };
+type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null };
 
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) =>
@@ -52,13 +65,12 @@ function ArtBotPage() {
   const company = useStore((s) => s.company);
   const customers = useStore((s) => s.customers);
   const cfg = useMemo(() => quoteConfig(company), [company]);
-  const types = cfg.types;
-  const glassColors = useMemo(() => [...new Set(cfg.priceLists.flatMap((pl) => pl.glassColors.map((c) => c.name)))], [cfg]);
 
   const key = profile ? `artbot:v1:${profile.id}` : "";
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [drafts, setDrafts] = useState<DraftLine[]>([]);
   const [cust, setCust] = useState<CustomerInput>(EMPTY_CUSTOMER);
+  const [header, setHeader] = useState<DraftHeader | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
   const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
@@ -75,6 +87,7 @@ function ArtBotPage() {
       setMsgs(s?.msgs ?? []);
       setDrafts(s?.drafts ?? []);
       setCust(s?.cust ?? EMPTY_CUSTOMER);
+      setHeader(s?.header ?? null);
     } catch {
       /* start empty */
     }
@@ -82,13 +95,13 @@ function ArtBotPage() {
   }, [key, loadedKey]);
   useEffect(() => {
     if (!key || loadedKey !== key) return;
-    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust };
+    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust, header };
     try {
       localStorage.setItem(key, JSON.stringify(saved));
     } catch {
       /* storage full: keep going */
     }
-  }, [key, loadedKey, msgs, drafts, cust]);
+  }, [key, loadedKey, msgs, drafts, cust, header]);
 
   const scrollDown = () => setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
 
@@ -120,10 +133,15 @@ function ArtBotPage() {
     setMsgs((m) => [...m, ...mine]);
     setText("");
     setImage(null);
-    setBusy(true);
     scrollDown();
+    // No numbers and no photo: nothing to measure, so no AI call (saves tokens).
+    if (!shot && !hasDigits(body)) {
+      setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq("botNoDigits"), error: true }]);
+      return;
+    }
+    setBusy(true);
 
-    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined, types, glassColors });
+    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined, ...aiLists(cfg) });
     setBusy(false);
     const masked = !!body && maskPhones(body) !== latinDigits(body);
     if ("error" in res) {
@@ -131,7 +149,18 @@ function ArtBotPage() {
       scrollDown();
       return;
     }
-    const d = toDrafts(res.lines, types, glassColors);
+    // The first message with sizes sets the draft's profile/colour; a later
+    // message that names another one keeps it on its own lines.
+    const said = toHeader(res.header, cfg);
+    const draftHeader = header ?? said;
+    const own = !!res.header.profile || !!res.header.profileColor;
+    const d = toDrafts(res.lines, cfg, said).map((x) => {
+      const spec = { profile: x.profile || said.profile, profileColor: x.profileColor || said.profileColor };
+      if (!x.profile && !x.profileColor && !own) return x;
+      const same = spec.profile === draftHeader.profile && spec.profileColor === draftHeader.profileColor;
+      return same ? { ...x, profile: "", profileColor: "" } : { ...x, ...spec };
+    });
+    if (!header && d.length) setHeader(draftHeader);
     const parts: string[] = [];
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
     else parts.push(tq("aiNoLines"));
@@ -148,6 +177,7 @@ function ArtBotPage() {
     setMsgs([]);
     setDrafts([]);
     setCust(EMPTY_CUSTOMER);
+    setHeader(null);
     setText("");
     setImage(null);
   };
@@ -155,15 +185,17 @@ function ArtBotPage() {
   const { choice, problem } = customerChoice(cust, customers, true);
   const make = async () => {
     if (!drafts.length) return toast.error(tq("botNeedLines"));
+    if (drafts.some(draftMissing)) return toast.error(tq("aiFillMissing"));
     if (problem || !choice) return toast.error(tq(problem ?? "aiNeedMobile"));
     setMaking(true);
     try {
       const customerId =
         "id" in choice ? choice.id : await addCustomer({ name: choice.name, mobile: choice.mobile, address: choice.address, notes: "" });
-      setHandoff({ customerId, drafts });
+      setHandoff({ customerId, drafts, header: header ?? toHeader(null, cfg) });
       setMsgs([]);
       setDrafts([]);
       setCust(EMPTY_CUSTOMER);
+      setHeader(null);
       if (key) localStorage.removeItem(key);
       void navigate({ to: "/quotations/new" });
     } catch (e) {
@@ -232,7 +264,8 @@ function ArtBotPage() {
             </div>
             <AiCustomerBox cust={cust} onChange={setCust} customers={customers} required />
             {drafts.length > 0 && <p className="text-xs text-muted-foreground">{tq("aiReview")}</p>}
-            <AiLinesEditor drafts={drafts} onChange={setDrafts} types={types} glassColors={glassColors} />
+            {drafts.length > 0 && <AiHeaderBox header={header ?? toHeader(null, cfg)} onChange={setHeader} cfg={cfg} />}
+            <AiLinesEditor drafts={drafts} onChange={setDrafts} cfg={cfg} header={header ?? toHeader(null, cfg)} />
             <div className="flex justify-end">
               <Button onClick={() => void make()} disabled={making || busy || !drafts.length || !!problem}>
                 {making ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <FilePlus2 className="h-4 w-4 me-1" />}

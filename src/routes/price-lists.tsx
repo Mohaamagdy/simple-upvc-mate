@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { updateCompany } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
-import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { profilesOf, quoteConfig } from "@/lib/quote";
-import type { PriceList, PricedOption, QuoteConfig } from "@/lib/types";
+import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import { MESH_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
+import type { MeshType, PriceList, PricedOption, QuoteConfig, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,12 +70,17 @@ function PriceListsPage() {
 
   const [lists, setLists] = useState<PriceList[]>(cfg.priceLists);
   const [g, setG] = useState(() => toForm(cfg));
+  const [typeDefs, setTypeDefs] = useState<Record<string, TypeDefaults>>(cfg.typeDefaults);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     setLists(cfg.priceLists);
     setG(toForm(cfg));
+    setTypeDefs(cfg.typeDefaults);
   }, [cfg]);
+  const patchType = (type: string, patch: TypeDefaults) =>
+    setTypeDefs((d) => ({ ...d, [type]: { ...d[type], ...patch } }));
 
+  const allGlass = [...new Set(lists.flatMap((l) => l.glassColors.map((c) => c.name.trim()).filter(Boolean)))];
   const patchList = (id: string, patch: Partial<PriceList>) =>
     setLists((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   /** One default per profile. */
@@ -119,9 +124,12 @@ function PriceListsPage() {
     });
     const split = [num(g.split0), num(g.split1), num(g.split2)] as [number, number, number];
     if (split.some((p) => p < 0) || Math.abs(split[0] + split[1] + split[2] - 100) > 0.001) return toast.error(t("splitMust100"));
+    const types = textToList(g.types);
+    const typeDefaults = Object.fromEntries(types.filter((x) => typeDefs[x]).map((x) => [x, typeDefs[x]]));
     const next: QuoteConfig = {
       priceLists,
-      types: textToList(g.types),
+      types,
+      typeDefaults,
       maxDiscountPct: num(g.maxDiscountPct),
       validityDays: Math.max(0, Math.round(num(g.validityDays))),
       defaultSplit: split,
@@ -239,6 +247,57 @@ function PriceListsPage() {
           <div className="grid grid-cols-2 gap-2 content-start">
             {field("maxDiscountPct", t("maxDiscountPct"))}
             {field("validityDays", t("validityDays"))}
+          </div>
+        </div>
+        <div data-type-defaults>
+          <Label>{tq("typeDefaults")}</Label>
+          <p className="mb-2 text-xs text-muted-foreground">{tq("typeDefaultsHint")}</p>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[480px] text-sm">
+              <thead className="text-xs text-muted-foreground">
+                <tr>
+                  <th className="p-1 text-start">{t("windowType")}</th>
+                  <th className="p-1 text-start">{t("glass")}</th>
+                  <th className="p-1 text-start">{t("glassColor")}</th>
+                  <th className="p-1 text-start">{t("mesh")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {textToList(g.types).map((type) => {
+                  const d = typeDefs[type] ?? {};
+                  const pick = "h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
+                  const none = <option value="">{tq("asWritten")}</option>;
+                  return (
+                    <tr key={type} className="border-t border-border">
+                      <td className="p-1 font-medium">{type}</td>
+                      <td className="p-1">
+                        <select className={pick} value={d.glass ?? ""} onChange={(e) => patchType(type, { glass: e.target.value as TypeDefaults["glass"] })}>
+                          {none}
+                          <option value="single">{t("glassSingle")}</option>
+                          <option value="double">{t("glassDouble")}</option>
+                        </select>
+                      </td>
+                      <td className="p-1">
+                        <select className={pick} value={d.glassColor ?? ""} onChange={(e) => patchType(type, { glassColor: e.target.value })}>
+                          {none}
+                          {allGlass.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-1">
+                        <select className={pick} value={d.mesh ?? ""} onChange={(e) => patchType(type, { mesh: e.target.value as MeshType | "" })}>
+                          {none}
+                          {MESH_TYPES.map((m) => (
+                            <option key={m} value={m}>{tq(MESH_KEY[m])}</option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
         <div>

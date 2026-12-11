@@ -1,6 +1,6 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES } from "./quote";
-import type { MeshType } from "./types";
+import { MESH_TYPES, defaultListFor, listsFor, profilesOf } from "./quote";
+import type { MeshType, QuoteConfig } from "./types";
 
 /**
  * Quotation lines from a WhatsApp message or a photo of a measurements sheet,
@@ -19,15 +19,23 @@ export interface AiLine {
   height: number;
   unit: AiUnit;
   count: number;
-  glass: "single" | "double" | "";
+  glass: "single" | "double" | "unknown";
   glassColor: string;
-  mesh: MeshType | "";
-  georgian: "yes" | "no" | "";
+  mesh: MeshType | "unknown";
+  georgian: "yes" | "no" | "unknown";
+  /** Only when written next to this window and different from the top of the message. */
+  profile: string;
+  profileColor: string;
+  notes: string;
   unsure: boolean;
   note: string;
 }
 
-/** A line under review. Empty specs ("" / null) take the line above's. */
+/**
+ * A line under review, with the workshop's usual specs already filled in
+ * (QuoteConfig.typeDefaults). Only what the customer must say and did not
+ * is left empty ("") — and the line is then marked for checking.
+ */
 export interface DraftLine {
   location: string;
   type: string;
@@ -36,12 +44,24 @@ export interface DraftLine {
   count: number;
   glass: "single" | "double" | "";
   glassColor: string;
-  mesh: MeshType | "";
-  georgian: boolean | null;
+  mesh: MeshType;
+  georgian: boolean;
+  /** "" = the header's (DraftHeader). */
+  profile: string;
+  profileColor: string;
+  /** Free text kept on the quotation line and printed. */
+  notes: string;
   unsure: boolean;
+  /** The AI's word on what was unclear (shown in the review only). */
   note: string;
   /** The sizes as written, when they were converted to mm. */
   written?: string;
+}
+
+/** Profile and colour for the whole message (written once at its top). */
+export interface DraftHeader {
+  profile: string;
+  profileColor: string;
 }
 
 /**
@@ -68,34 +88,68 @@ const pick = (v: unknown, allowed: string[]) => {
 };
 const fmt = (n: number) => String(Number(n.toFixed(3)));
 
-/** Check what the AI returned against our own lists and convert the sizes. */
-export function toDrafts(lines: unknown[], types: string[], glassColors: string[]): DraftLine[] {
+/** Colours of a profile's lists. */
+export const profileColorsOf = (cfg: QuoteConfig, profile: string) =>
+  [...new Set(listsFor(cfg, profile).flatMap((l) => l.profileColors.map((c) => c.name)))];
+export const allGlassColors = (cfg: QuoteConfig) =>
+  [...new Set(cfg.priceLists.flatMap((l) => l.glassColors.map((c) => c.name)))];
+
+/** The message's profile/colour, matched to ours; else the first profile's default list and its first colour. */
+export function toHeader(raw: unknown, cfg: QuoteConfig): DraftHeader {
+  const r = (raw ?? {}) as Partial<DraftHeader>;
+  const profile = pick(r.profile, profilesOf(cfg)) || profilesOf(cfg)[0] || "";
+  const colors = profileColorsOf(cfg, profile);
+  const fallback = defaultListFor(cfg, profile)?.profileColors[0]?.name ?? colors[0] ?? "";
+  return { profile, profileColor: pick(r.profileColor, colors) || fallback };
+}
+
+/** Check what the AI returned against our own lists, fill the usual specs and convert the sizes. */
+export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader): DraftLine[] {
+  const glassColors = allGlassColors(cfg);
   return lines.map((raw) => {
     const a = (raw ?? {}) as Partial<AiLine>;
     const unit = (["mm", "cm", "m"] as const).find((u) => u === a.unit) ?? "";
     const w = toMm(Number(a.width), unit);
     const h = toMm(Number(a.height), unit);
-    const type = pick(a.type, types);
-    const glassColor = pick(a.glassColor, glassColors);
-    const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? "";
+    const type = pick(a.type, cfg.types);
+    const rule = (type && cfg.typeDefaults[type]) || {};
+    const saidGlass = a.glass === "single" || a.glass === "double" ? a.glass : "";
+    const glass = saidGlass || rule.glass || "";
+    const saidColor = pick(a.glassColor, glassColors);
+    const glassColor = saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
+    const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? (rule.mesh || "none");
+    // A different profile/colour only when written next to this window.
+    const profile = pick(a.profile, profilesOf(cfg)) || "";
+    const lineProfile = profile && profile !== header.profile ? profile : "";
+    const color = pick(a.profileColor, profileColorsOf(cfg, lineProfile || header.profile)) || "";
+    const lineColor = color && (lineProfile || color !== header.profileColor) ? color : "";
     const count = Math.max(1, Math.round(Number(a.count) || 1));
-    const missing = !(w.mm > 0 && h.mm > 0);
+    const missing = !(w.mm > 0 && h.mm > 0) || !type || !glass || !glassColor;
     return {
       location: String(a.location ?? "").trim(),
       type: type ?? "",
       width: w.mm,
       height: h.mm,
       count,
-      glass: a.glass === "single" || a.glass === "double" ? a.glass : "",
-      glassColor: glassColor ?? "",
+      glass,
+      glassColor,
       mesh,
-      georgian: a.georgian === "yes" ? true : a.georgian === "no" ? false : null,
-      unsure: !!a.unsure || missing || w.doubtful || h.doubtful || type === null || glassColor === null,
+      georgian: a.georgian === "yes" && glass !== "single",
+      profile: lineProfile,
+      profileColor: lineColor,
+      notes: String(a.notes ?? "").trim(),
+      unsure: !!a.unsure || missing || w.doubtful || h.doubtful || type === null || saidColor === null,
       note: String(a.note ?? "").trim(),
       written: w.converted || h.converted ? `${fmt(Number(a.width) || 0)}×${fmt(Number(a.height) || 0)}` : undefined,
     };
   });
 }
+
+/** A draft line's own profile/colour, or the header's. */
+export const draftSpec = (d: DraftLine, header: DraftHeader) => ({
+  profile: d.profile || header.profile,
+  profileColor: d.profileColor || header.profileColor,
+});
 
 /** Customer details read from a message. The phone is never sent: the sales person types it. */
 export interface AiCustomer {
@@ -136,7 +190,9 @@ export async function readQuoteLines(input: {
   image?: { data: string; mimeType: string };
   types: string[];
   glassColors: string[];
-}): Promise<{ lines: unknown[]; customer: AiCustomer } | { error: AiError }> {
+  profiles: string[];
+  profileColors: string[];
+}): Promise<{ lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string } } | { error: AiError }> {
   try {
     const body = { ...input, text: maskPhones(input.text) };
     const { data, error } = await supabase.functions.invoke("quote-from-text", { body });
@@ -157,11 +213,23 @@ export async function readQuoteLines(input: {
     return {
       lines: Array.isArray(data?.lines) ? data.lines : [],
       customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim() },
+      header: { profile: String(data?.profile ?? "").trim(), profileColor: String(data?.profileColor ?? "").trim() },
     };
   } catch {
     return { error: "network" };
   }
 }
+
+/** No digits = no sizes: such a message is answered here, without spending AI tokens. */
+export const hasDigits = (text: string) => /\d/.test(latinDigits(text));
+
+/** What the AI is told about our lists. */
+export const aiLists = (cfg: QuoteConfig) => ({
+  types: cfg.types,
+  glassColors: allGlassColors(cfg),
+  profiles: profilesOf(cfg),
+  profileColors: [...new Set(cfg.priceLists.flatMap((l) => l.profileColors.map((c) => c.name)))],
+});
 
 /** A photo → base64 JPEG, at most 2000 px on its long side (smaller upload, still readable). */
 export async function shrinkImage(file: File): Promise<{ data: string; mimeType: string; preview: string }> {
@@ -183,7 +251,7 @@ export const canUseAi = (p: Profile | null | undefined) => !!p && p.role !== "te
  * once through sessionStorage and taken by the new-quotation page.
  */
 const HANDOFF = "artbot:handoff";
-export type Handoff = { customerId: string; drafts: DraftLine[] };
+export type Handoff = { customerId: string; drafts: DraftLine[]; header?: DraftHeader };
 export function setHandoff(h: Handoff) {
   sessionStorage.setItem(HANDOFF, JSON.stringify(h));
 }

@@ -18,6 +18,8 @@ export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse"];
 const DEFAULT_PROFILE_COLORS: PricedOption[] = [
   { name: "أوف وايت", price: 1300 },
   { name: "بيج", price: 1400 },
+  // Price to be set on the price lists page (a 0 price can't be saved on a quotation).
+  { name: "أبيض", price: 0 },
 ];
 const DEFAULT_GLASS_COLORS: PricedOption[] = [
   { name: "شفاف", price: 260 },
@@ -25,6 +27,8 @@ const DEFAULT_GLASS_COLORS: PricedOption[] = [
   { name: "عاكس لايت جولد", price: 370 },
   { name: "عاكس أخضر", price: 370 },
   { name: "عاكس أبيض", price: 470 },
+  // Price (double glass only) to be set on the price lists page.
+  { name: "مصنفر", price: 0 },
 ];
 
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
@@ -41,6 +45,13 @@ export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
     },
   ],
   types: ["جرار", "مفصلي", "قلاب", "ثابت"],
+  // The workshop's usual specs when the customer does not say (0036).
+  typeDefaults: {
+    قلاب: { glass: "single", glassColor: "مصنفر", mesh: "fixed" },
+    جرار: { mesh: "sliding" },
+    مفصلي: { mesh: "none" },
+    ثابت: { mesh: "none" },
+  },
   maxDiscountPct: 10,
   validityDays: 3,
   defaultSplit: [70, 20, 10],
@@ -68,6 +79,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const raw = (company.quoteConfig ?? {}) as any;
   const cfg: QuoteConfig = { ...DEFAULT_QUOTE_CONFIG, ...raw };
+  if (!raw.typeDefaults || typeof raw.typeDefaults !== "object") cfg.typeDefaults = DEFAULT_QUOTE_CONFIG.typeDefaults;
   if (!Array.isArray(raw.priceLists) || raw.priceLists.length === 0) {
     cfg.priceLists = [
       {

@@ -37,7 +37,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { QuoteAiImport, type AiCustomerChoice } from "@/components/QuoteAiImport";
-import { canUseAi, clearHandoff, peekHandoff, type DraftLine } from "@/lib/quote-ai";
+import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -302,7 +302,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     setCustomerId(handoff?.customerId ?? customers[0]?.id ?? "");
     setDate(today);
     setQuote(blank(today));
-    if (handoff?.drafts.length) addDrafts(handoff.drafts, 0);
+    if (handoff?.drafts.length) addDrafts(handoff.drafts, 0, handoff.header ?? toHeader(null, cfg));
     if (handoff) setTimeout(clearHandoff, 0);
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -425,10 +425,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   };
   /**
    * Lines read from a message/photo (already reviewed), added at the end of a
-   * group. Each takes the specs of the line before it, then what was read;
-   * a group holding only one untouched empty line has it replaced.
+   * group, with their own specs (no copying from the line above). A group
+   * holding only one untouched empty line has it replaced. With `header`
+   * (from Art Bot, on a new quotation) the lines bring their profile/colour:
+   * one combination sets the quotation's header, more make a mix with a group
+   * for each.
    */
-  const addDrafts = (drafts: DraftLine[], group: number) => {
+  const addDrafts = (drafts: DraftLine[], group: number, header?: DraftHeader) => {
     setQuote((q) => {
       let lines = q.lines;
       const idx = lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
@@ -440,25 +443,48 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         at = idx[0];
         prev = only;
       }
+      const combos: string[] = [];
       const added = drafts.map((d) => {
-        const base = prev ? copySpecs(prev, 0, group) : reprice(cfg, { ...newLine(cfg, 0), group }, manual);
+        let base: QuoteLine;
+        if (header) {
+          const spec = draftSpec(d, header);
+          const key = `${spec.profile}\u0000${spec.profileColor}`;
+          if (!combos.includes(key)) combos.push(key);
+          base = { ...newLine(cfg, 0), ...fitTo(defaultListFor(cfg, spec.profile), { profileColor: spec.profileColor, glassColor: d.glassColor }), group: combos.indexOf(key) };
+        } else {
+          base = { ...newLine(cfg, 0), group };
+          if (prev) Object.assign(base, { profile: prev.profile, priceListId: prev.priceListId, profileColor: prev.profileColor });
+        }
         const pl = listOf(cfg, base);
-        const patch: Partial<QuoteLine> = {
-          location: d.location,
-          width: d.width,
-          height: d.height,
-          count: d.count,
-          ...(d.type ? { type: d.type } : {}),
-          ...(d.glass ? { glass: d.glass } : {}),
-          ...(d.glassColor && pl?.glassColors.some((c) => c.name === d.glassColor) ? { glassColor: d.glassColor } : {}),
-          ...(d.mesh ? { mesh: d.mesh } : {}),
-          ...(d.georgian !== null ? { georgian: d.georgian } : {}),
-        };
-        const line = withPatch(base, patch);
-        prev = line;
-        return line;
+        return reprice(
+          cfg,
+          {
+            ...base,
+            location: d.location,
+            notes: d.notes || undefined,
+            width: d.width,
+            height: d.height,
+            count: d.count,
+            type: d.type || base.type,
+            glass: d.glass || base.glass,
+            glassColor: pl?.glassColors.some((c) => c.name === d.glassColor) ? d.glassColor : base.glassColor,
+            mesh: d.mesh,
+            georgian: d.georgian,
+          },
+          manual,
+        );
       });
-      return { ...q, lines: renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]) };
+      const all = renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]);
+      if (!header || !added.length) return { ...q, lines: all };
+      const profiles = uniq(added.map((l) => l.profile));
+      const first = added[0];
+      return {
+        ...q,
+        lines: all,
+        profile: profiles.length > 1 ? MIX : first.profile,
+        profileColor: combos.length > 1 ? MIX : first.profileColor,
+        priceListId: first.priceListId,
+      };
     });
   };
   /** "Add" in the read-from-message dialog: the customer first (picked or added), then the lines. */
@@ -477,7 +503,6 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     addDrafts(drafts, group);
     return true;
   };
-  const aiGlassColors = uniq(cfg.priceLists.flatMap((pl) => pl.glassColors.map((c) => c.name)));
   const aiGroups: Opt[] = grouped
     ? groups.map((g) => {
         const f = quote.lines[g.idx[0]];
@@ -507,6 +532,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     if (quote.lines.length === 0) return toast.error(t("quoteNeedsLines"));
     const bad = quote.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
     if (bad) return toast.error(`${t("quoteLineDims")} (${t("poz")} ${bad.poz})`);
+    // A line priced from a list at zero: that price is still missing from the list.
+    const zero = !manual && quote.lines.find((l) => !(l.price > 0));
+    if (zero) return toast.error(`${tq("zeroPrice")} ${zero.poz} — ${tq("zeroPriceHint")}`);
     if (manual) {
       const noPrice = quote.lines.find((l) => !(l.price > 0));
       if (noPrice) return toast.error(`${tq("priceRequired")} (${t("poz")} ${noPrice.poz})`);
@@ -582,7 +610,17 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     return (
       <tr key={i} className="border-t border-border">
         <td className="p-1 font-medium">{l.poz}</td>
-        <td className="p-1"><input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} /></td>
+        <td className="p-1 align-top">
+          <input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} />
+          <input
+            data-qnotes={i}
+            className={`${cell} mt-1 h-7 text-xs`}
+            placeholder={tq("lineNotes")}
+            value={l.notes ?? ""}
+            onKeyDown={k}
+            onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
+          />
+        </td>
         <td className="p-1"><NSelect value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
         <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
         <td className="p-1"><NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} /></td>
@@ -665,6 +703,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <Trash2 className="h-4 w-4 text-destructive" />
           </Button>
         </div>
+        <input
+          data-qnotes={i}
+          className={`${cell} h-9`}
+          placeholder={tq("lineNotes")}
+          value={l.notes ?? ""}
+          onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
+        />
         <div className="grid grid-cols-2 gap-2">
           <label className="min-w-0">
             <span className={fieldLabel}>{t("windowType")}</span>
@@ -907,8 +952,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       <QuoteAiImport
         open={aiOpen}
         onOpenChange={setAiOpen}
-        types={cfg.types}
-        glassColors={aiGlassColors}
+        cfg={cfg}
         groups={aiGroups}
         defaultGroup={quote.lines[quote.lines.length - 1]?.group ?? 0}
         customers={orderId ? undefined : customers}
