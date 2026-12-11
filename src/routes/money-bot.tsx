@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, Landmark, Loader2, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
+import { Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
@@ -9,29 +9,60 @@ import { MONEY_T, type MoneyTKey } from "@/lib/i18n-money";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO } from "@/lib/format";
-import { addAdvance, addExpense, addPayment, addSupplierPayment, advanceOrder } from "@/lib/db";
-import { canUseAi, latinDigits } from "@/lib/quote-ai";
+import {
+  addAdvance,
+  addExpense,
+  addInventoryItemReturning,
+  addObligation,
+  addPayment,
+  addPayrollEntry,
+  addPurchase,
+  addPurchaseAttachment,
+  addSupplierPayment,
+  addTransfer,
+  advanceOrder,
+  custodyAccountFor,
+  issueReserved,
+  refreshAll,
+  reserveMaterial,
+  updatePayrollEntry,
+} from "@/lib/db";
+import { canUseAi, latinDigits, shrinkImage } from "@/lib/quote-ai";
 import {
   advanceInstallment,
   allocate,
   blankDraft,
+  custodyAccountOf,
+  custodyBalance,
+  custodyMoves,
+  custodyPeople,
   draftProblems,
   fromAi,
+  materialOrders,
+  materialsPlan,
   openPurchases,
   orderLabel,
   owingOrders,
   parseMoney,
   position,
+  purchaseTotal,
   readMoney,
+  salaryRows,
   stageOrders,
+  type Line,
   type MoneyDraft,
   type MoneyKind,
   type Parsed,
   type Position,
+  type Query,
   type Section,
 } from "@/lib/money-bot";
+import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
+import { orderText, shortages, waitingWithStock } from "@/lib/materials";
+import { productionReport, type ProductionReport } from "@/lib/production";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
+import { LiquidityCard } from "@/components/LiquidityCard";
 import { Button } from "@/components/ui/button";
 import { fmtSeconds, type Voice } from "@/lib/voice";
 import type { AppState } from "@/lib/types";
@@ -40,27 +71,58 @@ import type { AppState } from "@/lib/types";
  * The money assistant: a chat where a partner or the accountant writes what
  * happened ("صرفنا 300 نقل", "حصلنا 5000 من أحمد") and gets a card to check
  * and confirm. Confirming records it through the same functions (and database
- * rules) as the expenses, payments, advances and production pages.
+ * rules) as the app's pages.
  *
  * Messages are understood here, without AI; only one the local reader could
- * not understand (or a voice note) goes to the money-from-text function, and
- * that sends no customer/supplier names. "وضعنا المالي" is computed here.
- * The chat stays on this device (localStorage, per user).
+ * not understand (or a voice note, or an invoice photo) goes to the
+ * money-from-text function, and that sends no customer/supplier names.
+ * Questions (position, custody, production, shortages) are computed here.
+ * The chat stays on this device (localStorage, per user); photos are not kept.
  */
 export const Route = createFileRoute("/money-bot")({
   component: MoneyBotPage,
 });
 
 type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean };
-type Msg = { id: string; from: "me" | "bot"; text: string; error?: boolean; card?: Card; pos?: Position };
+type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
+type Msg = {
+  id: string;
+  from: "me" | "bot";
+  text: string;
+  error?: boolean;
+  card?: Card;
+  pos?: Position;
+  custody?: CustodySnap;
+  prod?: { cur: ProductionReport; prev: ProductionReport };
+  /** Live cards (act on the current data). */
+  live?: "shortages" | "waiting";
+  preview?: string;
+};
 
-const KINDS: MoneyKind[] = ["expense", "supplier", "collect", "advance", "stage"];
+const KINDS: MoneyKind[] = [
+  "expense",
+  "supplier",
+  "collect",
+  "advance",
+  "custodyOut",
+  "custodySpend",
+  "custodyBack",
+  "obligationPay",
+  "obligationAdd",
+  "salary",
+  "payrollAdj",
+  "purchase",
+  "materials",
+  "issue",
+  "stage",
+];
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
 const nextMonth = () => {
   const d = new Date();
   return monthISO(new Date(d.getFullYear(), d.getMonth() + 1, 1));
 };
+const NO_ACCOUNT_KINDS: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "obligationAdd", "custodySpend"];
 
 function MoneyBotPage() {
   const lang = useLang();
@@ -73,8 +135,11 @@ function MoneyBotPage() {
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const photos = useRef(new Map<string, { data: string; mimeType: string }>());
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const allowed = profile?.role === "partner" || profile?.role === "accountant";
   const ai = canUseAi(profile);
 
@@ -90,7 +155,7 @@ function MoneyBotPage() {
   useEffect(() => {
     if (!key || loadedKey !== key) return;
     try {
-      localStorage.setItem(key, JSON.stringify(msgs.slice(-80)));
+      localStorage.setItem(key, JSON.stringify(msgs.slice(-80).map(({ preview: _p, ...m }) => m)));
     } catch {
       /* storage full: keep going */
     }
@@ -109,37 +174,66 @@ function MoneyBotPage() {
 
   /** The account last used on this device, when the message named none. */
   const withAccount = (d: MoneyDraft): MoneyDraft => {
-    if (d.accountId || d.kind === "stage") return d;
-    const active = s.accounts.filter((a) => a.active);
+    if (d.accountId || NO_ACCOUNT_KINDS.includes(d.kind)) return d;
+    const active = s.accounts.filter((a) => a.active && a.kind !== "custody");
     const last = acctKey ? localStorage.getItem(acctKey) : null;
     const id = active.find((a) => a.id === last)?.id ?? (active.length === 1 ? active[0].id : null);
     return { ...d, accountId: id };
   };
 
+  const queryMsg = (q: Query): Msg => {
+    const id = newId();
+    if (q.q === "custody") {
+      const people = q.person ? [q.person] : s.accounts.filter((a) => a.kind === "custody" && a.active).map((a) => a.holder);
+      const snap: CustodySnap = people
+        .map((p) => {
+          const acct = custodyAccountOf(s, p);
+          return acct ? { person: p, balance: custodyBalance(s, acct.id), moves: custodyMoves(s, acct.id).slice(0, 6) } : { person: p, balance: 0, moves: [] };
+        })
+        .filter((x) => q.person || x.balance !== 0 || x.moves.length);
+      return { id, from: "bot", text: "", custody: snap };
+    }
+    if (q.q === "production") return { id, from: "bot", text: "", prod: { cur: productionReport(s, q.month), prev: productionReport(s, addMonths(q.month, -1)) } };
+    return { id, from: "bot", text: "", live: q.q };
+  };
+
   const answer = (p: Parsed, viaAi = false): Msg => {
     if (p.type === "position") return { id: newId(), from: "bot", text: "", pos: position(s, p.sections) };
+    if (p.type === "query") return queryMsg(p.query);
     if (p.type === "draft") return { id: newId(), from: "bot", text: `${tm("readyCard")}${viaAi ? ` ${tm("aiUsed")}` : ""}`, card: { draft: withAccount(p.draft), status: "open", ai: viaAi } };
     return { id: newId(), from: "bot", text: ai ? tm("notUnderstood") : `${tm("notUnderstood")}\n${tm("aiOffNote")}`, error: true };
   };
 
+  const pickFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      setImage(await shrinkImage(file));
+    } catch {
+      toast.error(QUOTE_T[lang].aiErrFailed);
+    }
+  };
+
   const send = async (recorded?: Voice, typed?: string) => {
     const body = (typed ?? text).trim();
-    if ((!body && !recorded) || busy) return;
+    const shot = typed === undefined ? image : null;
+    if ((!body && !recorded && !shot) || busy) return;
     const voiceId = newId();
     const voiceLabel = recorded ? `${QUOTE_T[lang].voiceMsg} (${fmtSeconds(recorded.seconds)})` : "";
     setMsgs((m) => [
       ...m,
       ...(recorded ? [{ id: voiceId, from: "me" as const, text: voiceLabel }] : []),
+      ...(shot ? [{ id: newId(), from: "me" as const, text: QUOTE_T[lang].botPhotoMsg, preview: shot.preview }] : []),
       ...(body ? [{ id: newId(), from: "me" as const, text: body }] : []),
     ]);
     if (typed === undefined) {
       setText("");
+      setImage(null);
       if (inputRef.current) inputRef.current.style.height = "";
     }
     scrollDown();
 
     // Typed: understood here first, free. Only what is not understood goes to the AI.
-    if (!recorded) {
+    if (!recorded && !shot) {
       const local = parseMoney(body, s);
       // No amount at all (a greeting, a question we don't know): not worth an AI call.
       if (local.type !== "unknown" || !ai || !(local.amount > 0)) {
@@ -148,15 +242,20 @@ function MoneyBotPage() {
         return;
       }
     }
+    if (!ai) return;
     setBusy(true);
     const res = await readMoney({
       text: body,
       audio: recorded ? { data: recorded.data, mimeType: recorded.mimeType } : undefined,
+      image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
       categories: s.expenseCategories,
     });
     setBusy(false);
     if ("error" in res) {
-      if (res.error === "network" && !recorded && typed === undefined) setText((cur) => cur || body);
+      if (res.error === "network" && !recorded && typed === undefined) {
+        setText((cur) => cur || body);
+        setImage((cur) => cur ?? shot);
+      }
       setMsgs((m) => [...m, { id: newId(), from: "bot", text: QUOTE_T[lang][AI_ERR[res.error] ?? "aiErrFailed"], error: true }]);
       scrollDown();
       return;
@@ -165,17 +264,19 @@ function MoneyBotPage() {
     // A voice note is read like typed text first (the names and amounts as heard).
     const said = [body, res.heard].filter(Boolean).join(" ");
     const local = recorded ? parseMoney(said, s) : ({ type: "unknown", amount: 0 } as Parsed);
-    setMsgs((m) => [...m, answer(local.type !== "unknown" ? local : fromAi(res, said, s), true)]);
+    const ans = answer(local.type !== "unknown" ? local : fromAi(shot ? { ...res, intent: res.intent || "purchase" } : res, said, s), true);
+    if (shot && ans.card) photos.current.set(ans.id, { data: shot.data, mimeType: shot.mimeType });
+    setMsgs((m) => [...m, ans]);
     scrollDown();
   };
 
-  const setCard = (id: string, f: (c: Card) => Card) =>
-    setMsgs((m) => m.map((x) => (x.id === id && x.card ? { ...x, card: f(x.card) } : x)));
+  const setCard = (id: string, f: (c: Card) => Card) => setMsgs((m) => m.map((x) => (x.id === id && x.card ? { ...x, card: f(x.card) } : x)));
 
   const commit = async (id: string, d: MoneyDraft) => {
     const st = getState();
     const name = (list: { id: string; name: string }[], x: string | null) => list.find((y) => y.id === x)?.name ?? "";
     let result = "";
+    let after: Msg | null = null;
     switch (d.kind) {
       case "expense":
         await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId });
@@ -213,12 +314,145 @@ function MoneyBotPage() {
         const o = st.orders.find((x) => x.id === d.orderId);
         await advanceOrder(d.orderId!, d.stage);
         result = fill(tm("r_stage"), { order: o ? orderLabel(st, o) : "", stage: tm(`st_${d.stage}`) });
+        if (d.stage === "in_production" && d.issueNow && st.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) {
+          const n = await issueReserved(d.orderId!, d.date);
+          result += ` ${fill(tm("r_issued"), { n })}`;
+        }
+        break;
+      }
+      case "issue": {
+        const n = await issueReserved(d.orderId!, d.date);
+        const o = st.orders.find((x) => x.id === d.orderId);
+        result = fill(tm("r_issue"), { n, order: o ? orderLabel(st, o) : "" });
+        break;
+      }
+      case "obligationPay": {
+        const o = st.fixedObligations.find((x) => x.id === d.obligationId)!;
+        await addExpense({
+          date: d.date,
+          category: obligationCategory(o, st.expenseCategories),
+          amount: d.amount,
+          description: `${o.name} — ${d.month}`,
+          accountId: d.accountId,
+          orderId: null,
+          obligationId: o.id,
+          obligationMonth: d.month,
+        });
+        result = fill(tm("r_obligationPay"), { amount: fmtMoney(d.amount), name: o.name, month: d.month });
+        break;
+      }
+      case "obligationAdd":
+        await addObligation({
+          name: d.oblName.trim(),
+          kind: d.oblKind,
+          amount: d.amount,
+          dueDay: d.dueDay,
+          startMonth: d.month,
+          endMonth: d.endMonth,
+          category: "",
+          accountId: d.accountId,
+          active: true,
+          notes: "",
+        });
+        result = fill(tm("r_obligationAdd"), { name: d.oblName.trim(), amount: fmtMoney(d.amount), day: d.dueDay });
+        break;
+      case "custodyOut": {
+        const to = await custodyAccountFor(d.person);
+        await addTransfer({ fromAccountId: d.accountId!, toAccountId: to, amount: d.amount, fee: 0, date: d.date, note: d.note });
+        result = fill(tm("r_custodyOut"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), to)) });
+        break;
+      }
+      case "custodySpend": {
+        const acct = custodyAccountOf(st, d.person)!;
+        await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: acct.id, orderId: d.orderId });
+        result = fill(tm("r_custodySpend"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), acct.id)) });
+        break;
+      }
+      case "custodyBack": {
+        const acct = custodyAccountOf(st, d.person)!;
+        await addTransfer({ fromAccountId: acct.id, toAccountId: d.accountId!, amount: d.amount, fee: 0, date: d.date, note: d.note });
+        result = fill(tm("r_custodyBack"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), acct.id)) });
+        break;
+      }
+      case "salary": {
+        const rows = salaryRows(st, d);
+        const paidAt = new Date().toISOString();
+        for (const r of rows) {
+          if (r.entryId) await updatePayrollEntry(r.entryId, { paidAt, accountId: d.accountId });
+          else {
+            const e = st.employees.find((x) => x.id === r.employeeId)!;
+            await addPayrollEntry({ employeeId: e.id, month: d.month, salary: e.baseSalary, bonus: 0, deduction: 0, advanceDeduction: r.advanceDeduction, paidAt, accountId: d.accountId });
+          }
+        }
+        result = fill(tm("r_salary"), { n: rows.length, month: d.month, total: fmtMoney(rows.reduce((a, r) => a + r.net, 0)) });
+        break;
+      }
+      case "payrollAdj": {
+        const e = st.employees.find((x) => x.id === d.employeeId)!;
+        const row = st.payroll.find((r) => r.employeeId === e.id && r.month === d.month);
+        if (row) {
+          await updatePayrollEntry(row.id, d.adj === "bonus" ? { bonus: row.bonus + d.amount } : { deduction: row.deduction + d.amount });
+        } else {
+          await addPayrollEntry({
+            employeeId: e.id,
+            month: d.month,
+            salary: e.baseSalary,
+            bonus: d.adj === "bonus" ? d.amount : 0,
+            deduction: d.adj === "deduction" ? d.amount : 0,
+            advanceDeduction: 0,
+          });
+        }
+        result = fill(tm(d.adj === "bonus" ? "r_bonus" : "r_deduction"), { amount: fmtMoney(d.amount), name: e.name, month: d.month });
+        break;
+      }
+      case "purchase": {
+        const items: { itemId: string | null; quantity: number; price: number }[] = [];
+        const extra: string[] = [];
+        const cat = st.inventoryCategories[0] ?? "";
+        for (const l of d.lines) {
+          if (l.mode === "none") {
+            extra.push(`${l.text} (${l.qty} × ${l.price})`);
+            continue;
+          }
+          const itemId = l.mode === "new" ? await addInventoryItemReturning({ name: l.text, category: cat, quantity: 0, purchasePrice: l.price, minStock: 0 }) : l.itemId!;
+          items.push({ itemId, quantity: l.qty, price: l.price });
+        }
+        const total = purchaseTotal(d);
+        const pid = await addPurchase({ supplierId: d.supplierId!, date: d.date, total, notes: [d.note, ...extra].filter(Boolean).join("\n"), items });
+        const photo = photos.current.get(id);
+        if (photo) {
+          try {
+            const bytes = Uint8Array.from(atob(photo.data), (c) => c.charCodeAt(0));
+            await addPurchaseAttachment(pid, new File([bytes], `invoice-${d.date}.jpg`, { type: photo.mimeType }));
+          } catch {
+            toast.error(tm("photoNotSaved"));
+          }
+        }
+        if (d.paidNow > 0) await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId });
+        result = fill(tm("r_purchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), n: items.length });
+        const got = new Set(items.map((x) => x.itemId));
+        if (waitingWithStock(getState()).some((w) => got.has(w.reservation.itemId))) after = { id: newId(), from: "bot", text: tm("waitingAfterPurchase"), live: "waiting" };
+        break;
+      }
+      case "materials": {
+        let reserved = 0;
+        let short = 0;
+        for (const l of d.lines) {
+          const got = await reserveMaterial(d.orderId!, l.itemId!, l.qty, d.note.slice(0, 120));
+          reserved += got > 0 ? 1 : 0;
+          if (got < l.qty) short++;
+        }
+        await refreshAll();
+        const o = getState().orders.find((x) => x.id === d.orderId);
+        result = fill(tm(short ? "r_materialsShort" : "r_materials"), { order: o ? orderLabel(getState(), o) : "", n: reserved, short });
+        if (short) after = { id: newId(), from: "bot", text: tm("shortAfterReserve"), live: "shortages" };
         break;
       }
     }
-    if (d.accountId && acctKey) localStorage.setItem(acctKey, d.accountId);
+    if (d.accountId && acctKey && !NO_ACCOUNT_KINDS.includes(d.kind)) localStorage.setItem(acctKey, d.accountId);
+    photos.current.delete(id);
     setCard(id, (c) => ({ ...c, status: "done", draft: d }));
-    setMsgs((m) => [...m, { id: newId(), from: "bot", text: `✓ ${result}` }]);
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: `✓ ${result}` }, ...(after ? [after] : [])]);
     scrollDown();
   };
 
@@ -226,6 +460,7 @@ function MoneyBotPage() {
     if (msgs.length && !(await confirmDialog(tm("confirmNew")))) return;
     setMsgs([]);
     setText("");
+    setImage(null);
   };
 
   const botRow = (k: string, kind: string, content: ReactNode, error = false, wide = false) => (
@@ -250,11 +485,25 @@ function MoneyBotPage() {
       return (
         <div key={m.id} className="flex justify-end">
           <div data-bot-msg="me" dir="auto" className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-ee-sm bg-primary px-3 py-2 text-sm text-primary-foreground shadow-sm">
+            {m.preview && <img src={m.preview} alt="" className="mb-1 max-h-48 rounded-lg" />}
             {m.text}
           </div>
         </div>
       );
     if (m.pos) return botRow(m.id, "position", <PositionCard p={m.pos} tm={tm} />, false, true);
+    if (m.custody) return botRow(m.id, "custody", <CustodyCard snap={m.custody} tm={tm} />, false, true);
+    if (m.prod) return botRow(m.id, "production", <ProductionCard r={m.prod.cur} prev={m.prod.prev} tm={tm} />, false, true);
+    if (m.live)
+      return botRow(
+        m.id,
+        m.live,
+        <>
+          {m.text && <p className="mb-2 text-muted-foreground">{m.text}</p>}
+          {m.live === "shortages" ? <ShortagesCard s={s} tm={tm} /> : <WaitingCard s={s} tm={tm} />}
+        </>,
+        false,
+        true,
+      );
     if (m.card)
       return botRow(
         m.id,
@@ -265,6 +514,7 @@ function MoneyBotPage() {
             card={m.card}
             s={s}
             tm={tm}
+            hasPhoto={photos.current.has(m.id)}
             onChange={(d) => setCard(m.id, (c) => ({ ...c, draft: d }))}
             onCancel={() => setCard(m.id, (c) => ({ ...c, status: "cancelled" }))}
             onConfirm={(d) => commit(m.id, d)}
@@ -275,6 +525,13 @@ function MoneyBotPage() {
       );
     return botRow(m.id, "bot", m.text, m.error);
   };
+
+  const quick: { k: string; label: MoneyTKey; icon: ReactNode; text: MoneyTKey }[] = [
+    { k: "position", label: "position", icon: <Landmark className="h-4 w-4 me-1" />, text: "position" },
+    { k: "production", label: "q_production", icon: <Factory className="h-4 w-4 me-1" />, text: "q_productionText" },
+    { k: "shortages", label: "q_shortages", icon: <PackageSearch className="h-4 w-4 me-1" />, text: "q_shortagesText" },
+    { k: "custody", label: "q_custody", icon: <ClipboardList className="h-4 w-4 me-1" />, text: "q_custodyText" },
+  ];
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-104px)] max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm lg:h-[calc(100dvh-128px)]">
@@ -308,21 +565,41 @@ function MoneyBotPage() {
       </div>
 
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
-        <div className="mb-2 flex gap-2 overflow-x-auto">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0 rounded-full"
-            data-quick="position"
-            disabled={busy}
-            onClick={() => void send(undefined, tm("position"))}
-          >
-            <Landmark className="h-4 w-4 me-1" /> {tm("position")}
-          </Button>
+        <div className="mb-2 flex gap-2 overflow-x-auto [scrollbar-width:none]">
+          {quick.map((q) => (
+            <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} disabled={busy} onClick={() => void send(undefined, tm(q.text))}>
+              {q.icon} {tm(q.label)}
+            </Button>
+          ))}
         </div>
+        {image && (
+          <div className="relative mb-2 inline-block">
+            <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
+            <button type="button" aria-label={QUOTE_T[lang].aiRemovePhoto} className="absolute end-1 top-1 rounded-full bg-background/90 p-0.5 shadow" onClick={() => setImage(null)}>
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         <div className="flex items-end gap-2">
-          {ai && <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />}
+          {ai && (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                data-invoice-file
+                onChange={(e) => {
+                  void pickFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("invoicePhoto")} onClick={() => fileRef.current?.click()} disabled={busy}>
+                <Camera className="h-5 w-5" />
+              </Button>
+              <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
+            </>
+          )}
           <textarea
             data-bot-input
             ref={inputRef}
@@ -343,14 +620,7 @@ function MoneyBotPage() {
             }}
             className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
           />
-          <Button
-            type="button"
-            size="icon"
-            className="h-11 w-11 shrink-0 rounded-full"
-            aria-label={tm("send")}
-            onClick={() => void send()}
-            disabled={busy || !text.trim()}
-          >
+          <Button type="button" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("send")} onClick={() => void send()} disabled={busy || (!text.trim() && !image)}>
             {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />}
           </Button>
         </div>
@@ -362,6 +632,7 @@ function MoneyBotPage() {
 // ---------- the confirmation card ----------
 
 const fieldCls = "h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
+const warnCls = "text-xs text-amber-700 dark:text-amber-400";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -372,10 +643,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const numIn = (v: string) => Number(latinDigits(v).replace(/[^\d.]/g, "")) || 0;
+
 function DraftCard({
   card,
   s,
   tm,
+  hasPhoto,
   onChange,
   onCancel,
   onConfirm,
@@ -383,6 +657,7 @@ function DraftCard({
   card: Card;
   s: AppState;
   tm: (k: MoneyTKey) => string;
+  hasPhoto: boolean;
   onChange: (d: MoneyDraft) => void;
   onCancel: () => void;
   onConfirm: (d: MoneyDraft) => Promise<void>;
@@ -396,13 +671,30 @@ function DraftCard({
 
   if (card.status !== "open") {
     const who =
-      d.kind === "supplier" ? name(s.suppliers, d.supplierId) : d.kind === "advance" ? name(s.employees, d.employeeId) : d.kind === "expense" ? d.category : name(s.customers, d.customerId);
+      d.kind === "supplier" || d.kind === "purchase"
+        ? name(s.suppliers, d.supplierId)
+        : d.kind === "advance" || d.kind === "payrollAdj"
+          ? name(s.employees, d.employeeId)
+          : d.kind === "salary"
+            ? d.allEmployees
+              ? tm("allEmployees")
+              : name(s.employees, d.employeeId)
+            : d.kind === "expense"
+              ? d.category
+              : d.kind.startsWith("custody")
+                ? d.person
+                : d.kind === "obligationPay"
+                  ? name(s.fixedObligations, d.obligationId)
+                  : d.kind === "obligationAdd"
+                    ? d.oblName
+                    : name(s.customers, d.customerId);
+    const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
     return (
       <div data-money-card={card.status} className="flex items-center gap-2">
         {card.status === "done" ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-muted-foreground" />}
         <span className={card.status === "cancelled" ? "text-muted-foreground line-through" : ""}>
           {tm(`k_${d.kind}`)} — {who}
-          {d.kind !== "stage" && ` — ${fmtMoney(d.amount)}`}
+          {money > 0 && ` — ${fmtMoney(money)}`}
         </span>
         <span className="ms-auto text-xs text-muted-foreground">{tm(card.status === "done" ? "done" : "cancelled")}</span>
       </div>
@@ -411,26 +703,30 @@ function DraftCard({
 
   const changeKind = (kind: MoneyKind) => {
     const b = blankDraft(kind, s);
-    onChange({ ...b, amount: d.amount, date: d.date, accountId: d.accountId, note: d.note, customerId: d.customerId });
+    onChange({ ...b, amount: d.amount, date: d.date, accountId: d.accountId, note: d.note, customerId: d.customerId, employeeId: d.employeeId, person: d.person, supplierId: d.supplierId });
   };
-  const pickCustomer = (customerId: string) => {
-    const list = d.kind === "collect" ? owingOrders(s, customerId) : d.kind === "stage" ? stageOrders(s, customerId, d.stage) : [];
-    set({ customerId, orderId: list[0]?.id ?? null, ambiguous: undefined });
-  };
-  const ordersFor =
-    d.kind === "collect" && d.customerId
-      ? owingOrders(s, d.customerId)
+  const ordersFor = (customerId: string | null) =>
+    d.kind === "collect" && customerId
+      ? owingOrders(s, customerId)
       : d.kind === "stage"
-        ? stageOrders(s, d.customerId, d.stage)
-        : d.kind === "expense"
-          ? s.orders.filter((o) => ["approved", "in_production", "ready_for_installation", "installing"].includes(o.status))
+        ? stageOrders(s, customerId, d.stage)
+        : d.kind === "materials" || d.kind === "issue"
+          ? materialOrders(s, customerId)
           : [];
+  const pickCustomer = (customerId: string) => set({ customerId, orderId: ordersFor(customerId)[0]?.id ?? null, ambiguous: undefined });
+  const jobs = s.orders.filter((o) => ["approved", "in_production", "ready_for_installation", "installing"].includes(o.status));
   const amb = d.ambiguous ?? [];
   const ambList = <T extends { id: string; name: string }>(list: T[]) => (amb.length ? list.filter((x) => amb.includes(x.id)) : list);
-  const activeAccounts = s.accounts.filter((a) => a.active);
+  const accounts = s.accounts.filter((a) => a.active && a.kind !== "custody");
   const alloc = d.kind === "supplier" && d.supplierId ? allocate(s, d.supplierId, d.amount) : null;
   const owed = d.kind === "supplier" && d.supplierId ? openPurchases(s, d.supplierId).reduce((a, p) => a + p.total - p.paid, 0) : 0;
   const order = s.orders.find((o) => o.id === d.orderId);
+  const needsCustomer = d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue";
+  const showAmount = !["stage", "materials", "issue", "salary", "purchase"].includes(d.kind);
+  const showAccount = !NO_ACCOUNT_KINDS.includes(d.kind) || d.kind === "obligationAdd";
+  const custodyAcct = d.person ? custodyAccountOf(s, d.person) : null;
+  const people = custodyPeople(s);
+  const setLine = (i: number, patch: Partial<Line>) => set({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
 
   const confirm = async () => {
     if (problems.length) return;
@@ -456,9 +752,9 @@ function DraftCard({
         </select>
       </Field>
 
-      {amb.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{tm("ambiguous")}</p>}
+      {amb.length > 0 && <p className={warnCls}>{tm("ambiguous")}</p>}
 
-      {(d.kind === "collect" || d.kind === "stage") && (
+      {needsCustomer && (
         <Field label={tm("customer")}>
           <CustomerPicker
             customers={amb.length ? s.customers.filter((c) => amb.includes(c.id)) : s.customers}
@@ -490,12 +786,13 @@ function DraftCard({
         </Field>
       )}
 
-      {(d.kind === "collect" || d.kind === "stage") && d.customerId && (
-        ordersFor.length ? (
+      {needsCustomer &&
+        d.customerId &&
+        (ordersFor(d.customerId).length ? (
           <Field label={tm("order")}>
             <select data-f="order" className={fieldCls} value={d.orderId ?? ""} disabled={locked} onChange={(e) => set({ orderId: e.target.value || null })}>
               {!d.orderId && <option value="">{tm("choose")}</option>}
-              {ordersFor.map((o) => (
+              {ordersFor(d.customerId).map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.number}
                   {d.kind === "collect" ? ` — ${tm("outstanding")} ${fmtMoney(o.total - o.paid)}` : ` — ${fmtDate(o.date)}`}
@@ -504,11 +801,33 @@ function DraftCard({
             </select>
           </Field>
         ) : (
-          <p className="text-xs text-amber-700 dark:text-amber-400">{tm(d.kind === "collect" ? "noOwing" : "noStageOrders")}</p>
-        )
+          <p className={warnCls}>{tm(d.kind === "collect" ? "noOwing" : d.kind === "stage" ? "noStageOrders" : "noMaterialOrders")}</p>
+        ))}
+
+      {d.kind === "stage" && d.stage === "in_production" && d.orderId && s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0) && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" data-f="issueNow" checked={d.issueNow} disabled={locked} onChange={(e) => set({ issueNow: e.target.checked })} />
+          {tm("issueNow")}
+        </label>
       )}
 
-      {d.kind === "supplier" && (
+      {d.kind === "issue" && d.orderId && (
+        <div className="rounded-md bg-muted/60 p-2 text-xs" data-issue-list>
+          {s.materialReservations
+            .filter((r) => r.orderId === d.orderId)
+            .map((r) => (
+              <div key={r.id} className="flex justify-between gap-2">
+                <span>{s.inventory.find((i) => i.id === r.itemId)?.name ?? "—"}</span>
+                <span dir="ltr">
+                  {r.reserved}
+                  {r.requested > r.reserved ? ` (${tm("short")} ${Math.round((r.requested - r.reserved) * 1000) / 1000})` : ""}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {(d.kind === "supplier" || d.kind === "purchase") && (
         <Field label={tm("supplier")}>
           <select data-f="supplier" className={fieldCls} value={d.supplierId ?? ""} disabled={locked} onChange={(e) => set({ supplierId: e.target.value || null, ambiguous: undefined })}>
             {!d.supplierId && <option value="">{tm("choose")}</option>}
@@ -521,10 +840,17 @@ function DraftCard({
         </Field>
       )}
 
-      {d.kind === "advance" && (
+      {(d.kind === "advance" || d.kind === "payrollAdj" || d.kind === "salary") && (
         <Field label={tm("employee")}>
-          <select data-f="employee" className={fieldCls} value={d.employeeId ?? ""} disabled={locked} onChange={(e) => set({ employeeId: e.target.value || null, ambiguous: undefined })}>
-            {!d.employeeId && <option value="">{tm("choose")}</option>}
+          <select
+            data-f="employee"
+            className={fieldCls}
+            value={d.kind === "salary" && d.allEmployees ? "__all__" : (d.employeeId ?? "")}
+            disabled={locked}
+            onChange={(e) => (e.target.value === "__all__" ? set({ allEmployees: true, employeeId: null, ambiguous: undefined }) : set({ employeeId: e.target.value || null, allEmployees: false, ambiguous: undefined }))}
+          >
+            {!d.employeeId && !(d.kind === "salary" && d.allEmployees) && <option value="">{tm("choose")}</option>}
+            {d.kind === "salary" && <option value="__all__">{tm("allEmployees")}</option>}
             {ambList(s.employees.filter((x) => x.active)).map((x) => (
               <option key={x.id} value={x.id}>
                 {x.name}
@@ -534,7 +860,92 @@ function DraftCard({
         </Field>
       )}
 
-      {d.kind === "expense" && (
+      {d.kind === "payrollAdj" && (
+        <Field label={tm("adj")}>
+          <select data-f="adj" className={fieldCls} value={d.adj} disabled={locked} onChange={(e) => set({ adj: e.target.value as MoneyDraft["adj"] })}>
+            <option value="bonus">{tm("adj_bonus")}</option>
+            <option value="deduction">{tm("adj_deduction")}</option>
+          </select>
+        </Field>
+      )}
+
+      {(d.kind === "salary" || d.kind === "payrollAdj" || d.kind === "obligationPay") && (
+        <Field label={tm("month")}>
+          <input data-f="month" type="month" className={fieldCls} value={d.month} disabled={locked} onChange={(e) => set({ month: e.target.value || d.month })} />
+        </Field>
+      )}
+
+      {d.kind === "salary" && (d.allEmployees || d.employeeId) && <SalaryList s={s} d={d} tm={tm} />}
+
+      {d.kind === "obligationPay" && (
+        <Field label={tm("obligation")}>
+          <select
+            data-f="obligation"
+            className={fieldCls}
+            value={d.obligationId ?? ""}
+            disabled={locked}
+            onChange={(e) => {
+              const o = s.fixedObligations.find((x) => x.id === e.target.value);
+              const left = o ? (dueRows(s, d.month).find((r) => r.obligation.id === o.id)?.left ?? o.amount) : 0;
+              set({ obligationId: o?.id ?? null, amount: left, accountId: d.accountId ?? o?.accountId ?? null, ambiguous: undefined });
+            }}
+          >
+            {!d.obligationId && <option value="">{tm("choose")}</option>}
+            {ambList(s.fixedObligations.filter((o) => o.active)).map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name} — {fmtMoney(o.amount)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+
+      {d.kind === "obligationAdd" && (
+        <>
+          <Field label={tm("o_name")}>
+            <input data-f="oblName" className={fieldCls} dir="auto" value={d.oblName} disabled={locked} onChange={(e) => set({ oblName: e.target.value })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label={tm("o_kind")}>
+              <select data-f="oblKind" className={fieldCls} value={d.oblKind} disabled={locked} onChange={(e) => set({ oblKind: e.target.value as MoneyDraft["oblKind"] })}>
+                {(["rent", "installment", "subscription", "other"] as const).map((k) => (
+                  <option key={k} value={k}>
+                    {tm(`ok_${k}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={tm("o_dueDay")}>
+              <input data-f="dueDay" type="number" min={1} max={31} className={fieldCls} value={d.dueDay} disabled={locked} onChange={(e) => set({ dueDay: Math.min(31, Math.max(1, Number(e.target.value) || 1)) })} />
+            </Field>
+            <Field label={tm("o_start")}>
+              <input data-f="start" type="month" className={fieldCls} value={d.month} disabled={locked} onChange={(e) => set({ month: e.target.value || d.month })} />
+            </Field>
+            <Field label={tm("o_end")}>
+              <input data-f="end" type="month" className={fieldCls} value={d.endMonth ?? ""} disabled={locked} onChange={(e) => set({ endMonth: e.target.value || null })} />
+            </Field>
+          </div>
+        </>
+      )}
+
+      {d.kind.startsWith("custody") && (
+        <Field label={tm("person")}>
+          <input data-f="person" className={fieldCls} dir="auto" list="custody-people" value={d.person} disabled={locked} onChange={(e) => set({ person: e.target.value, ambiguous: undefined })} />
+          <datalist id="custody-people">
+            {people.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+          {d.person && d.kind !== "custodyOut" && custodyAcct && (
+            <span className="text-xs text-muted-foreground">
+              {tm("custodyHas")} {fmtMoney(custodyBalance(s, custodyAcct.id))}
+            </span>
+          )}
+          {d.person && d.kind === "custodyOut" && !custodyAcct && <span className="text-xs text-muted-foreground">{tm("custodyNew")}</span>}
+        </Field>
+      )}
+
+      {(d.kind === "expense" || d.kind === "custodySpend") && (
         <div className="grid grid-cols-2 gap-2">
           <Field label={tm("category")}>
             <select data-f="category" className={fieldCls} value={d.category} disabled={locked} onChange={(e) => set({ category: e.target.value })}>
@@ -548,7 +959,7 @@ function DraftCard({
           <Field label={tm("job")}>
             <select data-f="job" className={fieldCls} value={d.orderId ?? ""} disabled={locked} onChange={(e) => set({ orderId: e.target.value || null })}>
               <option value="">{tm("noJob")}</option>
-              {ordersFor.map((o) => (
+              {jobs.map((o) => (
                 <option key={o.id} value={o.id}>
                   {orderLabel(s, o)}
                 </option>
@@ -558,38 +969,36 @@ function DraftCard({
         </div>
       )}
 
-      {d.kind !== "stage" && (
+      {(d.kind === "purchase" || d.kind === "materials") && <LinesEditor s={s} d={d} tm={tm} locked={locked} setLine={setLine} set={set} />}
+
+      {d.kind === "purchase" && hasPhoto && <p className="text-xs text-muted-foreground">📷 {tm("photoAttached")}</p>}
+
+      {(showAmount || d.kind === "purchase") && (
         <div className="grid grid-cols-2 gap-2">
-          <Field label={tm("amount")}>
-            <input
-              data-f="amount"
-              type="text"
-              inputMode="decimal"
-              dir="ltr"
-              className={fieldCls}
-              value={d.amount ? String(d.amount) : ""}
-              disabled={locked}
-              onChange={(e) => set({ amount: Number(latinDigits(e.target.value).replace(/[^\d.]/g, "")) || 0 })}
-            />
-          </Field>
+          {showAmount ? (
+            <Field label={tm("amount")}>
+              <input data-f="amount" type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={d.amount ? String(d.amount) : ""} disabled={locked} onChange={(e) => set({ amount: numIn(e.target.value) })} />
+            </Field>
+          ) : (
+            <Field label={tm("paidNow")}>
+              <input data-f="paidNow" type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={d.paidNow ? String(d.paidNow) : ""} disabled={locked} onChange={(e) => set({ paidNow: numIn(e.target.value) })} />
+            </Field>
+          )}
           <Field label={tm("date")}>
             <input data-f="date" type="date" className={fieldCls} value={d.date} disabled={locked} onChange={(e) => set({ date: e.target.value })} />
           </Field>
         </div>
       )}
+      {(d.kind === "salary" || d.kind === "issue") && (
+        <Field label={tm("date")}>
+          <input data-f="date" type="date" className={fieldCls} value={d.date} disabled={locked} onChange={(e) => set({ date: e.target.value })} />
+        </Field>
+      )}
 
       {d.kind === "advance" && (
         <div className="grid grid-cols-2 gap-2">
           <Field label={tm("months")}>
-            <input
-              data-f="months"
-              type="number"
-              min={1}
-              className={fieldCls}
-              value={d.months || ""}
-              disabled={locked}
-              onChange={(e) => set({ months: Math.max(0, Math.round(Number(e.target.value) || 0)) })}
-            />
+            <input data-f="months" type="number" min={1} className={fieldCls} value={d.months || ""} disabled={locked} onChange={(e) => set({ months: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
           </Field>
           <Field label={tm("installment")}>
             <div className="flex h-9 items-center text-sm font-semibold">
@@ -619,11 +1028,11 @@ function DraftCard({
         </div>
       )}
 
-      {d.kind !== "stage" && (
-        <Field label={tm("account")}>
+      {showAccount && (d.kind !== "purchase" || d.paidNow > 0) && (
+        <Field label={tm(d.kind === "custodyOut" ? "fromAccount" : d.kind === "custodyBack" ? "toAccount" : d.kind === "obligationAdd" ? "o_account" : "account")}>
           <select data-f="account" className={fieldCls} value={d.accountId ?? ""} disabled={locked} onChange={(e) => set({ accountId: e.target.value || null })}>
-            {!d.accountId && <option value="">{tm("choose")}</option>}
-            {activeAccounts.map((a) => (
+            {(!d.accountId || d.kind === "obligationAdd") && <option value="">{d.kind === "obligationAdd" ? "—" : tm("choose")}</option>}
+            {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
               </option>
@@ -632,14 +1041,14 @@ function DraftCard({
         </Field>
       )}
 
-      {d.kind !== "stage" && (
+      {!["stage", "issue", "salary"].includes(d.kind) && (
         <Field label={tm("note")}>
           <input data-f="note" className={fieldCls} dir="auto" value={d.note} disabled={locked} onChange={(e) => set({ note: e.target.value })} />
         </Field>
       )}
 
       {problems.length > 0 && (
-        <ul data-problems className="space-y-0.5 text-xs text-amber-700 dark:text-amber-400">
+        <ul data-problems className={`space-y-0.5 ${warnCls}`}>
           {problems.map((p) => (
             <li key={p}>• {tm(`p_${p}`)}</li>
           ))}
@@ -659,11 +1068,129 @@ function DraftCard({
   );
 }
 
-// ---------- the financial position ----------
+function SalaryList({ s, d, tm }: { s: AppState; d: MoneyDraft; tm: (k: MoneyTKey) => string }) {
+  const rows = salaryRows(s, d);
+  if (!rows.length) return null;
+  return (
+    <div className="rounded-md bg-muted/60 p-2 text-xs" data-salary-list>
+      {rows.map((r) => (
+        <div key={r.employeeId} className="flex justify-between gap-2">
+          <span>
+            {r.name}
+            {r.fromBase && <span className="text-muted-foreground"> ({tm("fromBase")})</span>}
+            {r.advanceDeduction > 0 && (
+              <span className="text-muted-foreground">
+                {" "}
+                − {tm("advShort")} {fmtMoney(r.advanceDeduction)}
+              </span>
+            )}
+          </span>
+          <span dir="ltr">{fmtMoney(r.net)}</span>
+        </div>
+      ))}
+      <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold">
+        <span>{tm("total")}</span>
+        <span dir="ltr">{fmtMoney(rows.reduce((a, r) => a + r.net, 0))}</span>
+      </div>
+    </div>
+  );
+}
+
+function LinesEditor({
+  s,
+  d,
+  tm,
+  locked,
+  setLine,
+  set,
+}: {
+  s: AppState;
+  d: MoneyDraft;
+  tm: (k: MoneyTKey) => string;
+  locked: boolean;
+  setLine: (i: number, patch: Partial<Line>) => void;
+  set: (patch: Partial<MoneyDraft>) => void;
+}) {
+  const purchase = d.kind === "purchase";
+  const plan = purchase ? [] : materialsPlan(s, d);
+  const items = [...s.inventory].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <div className="space-y-2" data-lines>
+      <div className="text-xs text-muted-foreground">{tm(purchase ? "invoiceLines" : "materialLines")}</div>
+      {d.lines.map((l, i) => (
+        <div key={i} className="space-y-1 rounded-md border border-border p-2" data-line={i}>
+          {l.text && (
+            <div className="text-xs text-muted-foreground" dir="auto">
+              {l.text}
+            </div>
+          )}
+          <select
+            data-f="lineItem"
+            className={fieldCls}
+            value={l.mode === "item" ? (l.itemId ?? "") : `__${l.mode}__`}
+            disabled={locked}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "__new__" || v === "__none__") setLine(i, { mode: v === "__new__" ? "new" : "none", itemId: null });
+              else setLine(i, { mode: "item", itemId: v || null });
+            }}
+          >
+            <option value="">{tm("chooseItem")}</option>
+            {purchase && <option value="__new__">{tm("newItem")}</option>}
+            {purchase && <option value="__none__">{tm("notStock")}</option>}
+            {items.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.name}
+              </option>
+            ))}
+          </select>
+          {purchase && l.mode !== "item" && (
+            <input data-f="lineText" className={fieldCls} dir="auto" placeholder={tm("itemName")} value={l.text} disabled={locked} onChange={(e) => setLine(i, { text: e.target.value })} />
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            <input data-f="qty" aria-label={tm("qty")} placeholder={tm("qty")} type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={l.qty || ""} disabled={locked} onChange={(e) => setLine(i, { qty: numIn(e.target.value) })} />
+            {purchase ? (
+              <input data-f="price" aria-label={tm("price")} placeholder={tm("price")} type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={l.price || ""} disabled={locked} onChange={(e) => setLine(i, { price: numIn(e.target.value) })} />
+            ) : (
+              <div className="flex items-center text-xs" data-plan={i}>
+                {plan[i]?.line.itemId ? (
+                  <span className={plan[i].short > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}>
+                    {fill(tm(plan[i].short > 0 ? "planShort" : "planOk"), { free: plan[i].free, reserve: plan[i].reserve, short: plan[i].short })}
+                  </span>
+                ) : (
+                  "—"
+                )}
+              </div>
+            )}
+            <button type="button" className="text-xs text-muted-foreground underline" disabled={locked} onClick={() => set({ lines: d.lines.filter((_, j) => j !== i) })}>
+              {tm("removeLine")}
+            </button>
+          </div>
+        </div>
+      ))}
+      <button type="button" className="text-xs text-primary underline" disabled={locked} onClick={() => set({ lines: [...d.lines, { mode: "item", itemId: null, text: "", qty: 1, price: 0 }] })}>
+        + {tm("addLine")}
+      </button>
+      {purchase && d.lines.length > 0 && (
+        <div className="flex justify-between text-sm font-semibold" data-total>
+          <span>{tm("total")}</span>
+          <span dir="ltr">{fmtMoney(purchaseTotal(d))}</span>
+        </div>
+      )}
+      {purchase && !d.lines.length && (
+        <Field label={tm("invoiceTotal")}>
+          <input data-f="amount" type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={d.amount ? String(d.amount) : ""} disabled={locked} onChange={(e) => set({ amount: numIn(e.target.value) })} />
+        </Field>
+      )}
+    </div>
+  );
+}
+
+// ---------- answers ----------
 
 function PositionCard({ p, tm }: { p: Position; tm: (k: MoneyTKey) => string }) {
   const show = (x: Section) => p.sections.includes(x);
-  const all = p.sections.length === 4;
+  const all = p.sections.length >= 4;
   const row = (label: string, value: number, strong = false, key?: string) => (
     <div data-pos={key} className={`flex items-baseline justify-between gap-3 ${strong ? "font-bold" : ""}`}>
       <span>{label}</span>
@@ -682,13 +1209,14 @@ function PositionCard({ p, tm }: { p: Position; tm: (k: MoneyTKey) => string }) 
       ))}
     </div>
   );
+  const onlyLiq = p.sections.length === 1 && p.sections[0] === "liq";
   return (
     <div className="space-y-3 whitespace-normal">
-      <div className="font-semibold">{tm("posTitle")}</div>
+      {!onlyLiq && <div className="font-semibold">{tm("posTitle")}</div>}
       {show("cash") && (
         <div>
           {row(tm("cash"), p.cash, true, "cash")}
-          {list(p.accounts.map((a) => ({ name: a.name, amount: a.balance })))}
+          {list(p.accounts.map((a) => ({ name: a.custody ? `${a.name} (${tm("custodyTag")})` : a.name, amount: a.balance })))}
         </div>
       )}
       {show("recv") && (
@@ -706,10 +1234,175 @@ function PositionCard({ p, tm }: { p: Position; tm: (k: MoneyTKey) => string }) 
       {show("adv") && row(tm("adv"), p.advances, false, "adv")}
       {all && row(tm("unpaidSalaries"), p.unpaidSalaries, false, "sal")}
       {all && <div className="border-t border-border pt-2">{row(tm("net"), p.cash + p.recv - p.pay - p.unpaidSalaries, true, "net")}</div>}
-      {p.pendingRequests > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{fill(tm("pendingReq"), { n: p.pendingRequests })}</p>}
+      {p.liq && (
+        <div className={onlyLiq ? "" : "border-t border-border pt-2"}>
+          <LiquidityCard liq={p.liq} tm={tm} compact />
+        </div>
+      )}
+      {p.pendingRequests > 0 && <p className={warnCls}>{fill(tm("pendingReq"), { n: p.pendingRequests })}</p>}
       <p className="text-[11px] text-muted-foreground">
         {tm("localNote")} {fmtDate(p.at.slice(0, 10))}
       </p>
+    </div>
+  );
+}
+
+function CustodyCard({ snap, tm }: { snap: CustodySnap; tm: (k: MoneyTKey) => string }) {
+  if (!snap.length) return <p>{tm("noCustodyYet")}</p>;
+  return (
+    <div className="space-y-3 whitespace-normal" data-custody-card>
+      {snap.map((c) => (
+        <div key={c.person}>
+          <div className="flex justify-between font-semibold">
+            <span>{fill(tm("custodyOf"), { name: c.person })}</span>
+            <span dir="ltr">{fmtMoney(c.balance)}</span>
+          </div>
+          <div className="mt-1 space-y-0.5 ps-3 text-xs text-muted-foreground">
+            {c.moves.map((m, i) => (
+              <div key={i} className="flex justify-between gap-3">
+                <span className="truncate">
+                  {fmtDate(m.date)} · {m.label === "in" ? tm("custodyIn") : m.label === "back" ? tm("custodyReturned") : m.label}
+                </span>
+                <span dir="ltr" className={m.amount < 0 ? "" : "text-emerald-700 dark:text-emerald-400"}>
+                  {m.amount > 0 ? "+" : ""}
+                  {fmtMoney(m.amount)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProductionCard({ r, prev, tm }: { r: ProductionReport; prev: ProductionReport; tm: (k: MoneyTKey) => string }) {
+  const diff = (a: number, b: number) => (b > 0 ? ` (${a >= b ? "+" : ""}${Math.round(((a - b) / b) * 100)}%)` : "");
+  const row = (label: string, v: string, key: string) => (
+    <div data-prod={key} className="flex justify-between gap-3">
+      <span>{label}</span>
+      <span dir="ltr">{v}</span>
+    </div>
+  );
+  return (
+    <div className="space-y-1.5 whitespace-normal" data-production-card>
+      <div className="font-semibold">{fill(tm("prodTitle"), { month: r.month })}</div>
+      {row(tm("prodArea"), `${r.area} m²${diff(r.area, prev.area)}`, "area")}
+      {row(tm("prodWindows"), `${r.windows}${diff(r.windows, prev.windows)}`, "windows")}
+      {row(tm("prodJobs"), String(r.jobs), "jobs")}
+      {r.byType.length > 0 && (
+        <div className="space-y-0.5 ps-3 text-xs text-muted-foreground">
+          {r.byType.map((t) => (
+            <div key={t.type} className="flex justify-between gap-3">
+              <span>{t.type}</span>
+              <span dir="ltr">
+                {t.windows} · {t.area} m²
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {row(tm("prodPerDay"), `${r.areaPerDay} m² / ${fill(tm("daysN"), { n: r.days })}`, "perDay")}
+      {r.staff > 0 && row(tm("prodPerStaff"), `${r.areaPerStaffDay} m²`, "perStaff")}
+      <p className="pt-1 text-[11px] text-muted-foreground">
+        {fill(tm("prodPrev"), { month: prev.month, area: prev.area, windows: prev.windows })}
+        {r.untyped > 0 && ` ${fill(tm("prodUntyped"), { n: r.untyped })}`} {tm("prodNote")}
+      </p>
+    </div>
+  );
+}
+
+function ShortagesCard({ s, tm }: { s: AppState; tm: (k: MoneyTKey) => string }) {
+  const rows = shortages(s);
+  const toBuy = rows.filter((r) => r.toBuy > 0);
+  if (!toBuy.length) return <p data-shortages-empty>{tm("noShortages")}</p>;
+  const groups = new Map<string, typeof toBuy>();
+  for (const r of toBuy) {
+    const k = r.supplierId ?? "";
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const custName = (orderId: string) => {
+    const o = s.orders.find((x) => x.id === orderId);
+    return o ? (s.customers.find((c) => c.id === o.customerId)?.name ?? o.number) : "—";
+  };
+  return (
+    <div className="space-y-3 whitespace-normal" data-shortages>
+      <div className="font-semibold">{tm("shortTitle")}</div>
+      {[...groups.entries()].map(([sup, list]) => {
+        const supName = s.suppliers.find((x) => x.id === sup)?.name ?? "";
+        const txt = orderText(s, list, supName);
+        return (
+          <div key={sup} className="rounded-md border border-border p-2">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="font-medium">{supName || tm("noSupplier")}</span>
+              <span className="flex gap-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(txt).then(() => toast.success(tm("copied")));
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5 me-1" /> {tm("copy")}
+                </Button>
+                <a className="inline-flex h-7 items-center rounded-md border border-border px-2 text-xs" href={`https://wa.me/?text=${encodeURIComponent(txt)}`} target="_blank" rel="noreferrer">
+                  WhatsApp
+                </a>
+              </span>
+            </div>
+            {list.map((r) => (
+              <div key={r.item.id} className="text-xs" data-short-item={r.item.name}>
+                <div className="flex justify-between gap-2 font-semibold">
+                  <span>{r.item.name}</span>
+                  <span dir="ltr">{r.toBuy}</span>
+                </div>
+                <div className="ps-3 text-muted-foreground">
+                  {r.waiting.map((w) => `${custName(w.orderId)} (${w.short})`).join("، ")}
+                  {r.belowMin > 0 && ` ${fill(tm("belowMin"), { n: r.belowMin })}`}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function WaitingCard({ s, tm }: { s: AppState; tm: (k: MoneyTKey) => string }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const list = waitingWithStock(s);
+  if (!list.length) return <p data-waiting-empty>{tm("noWaiting")}</p>;
+  const reserve = async (orderId: string, itemId: string, requested: number, id: string) => {
+    setBusy(id);
+    try {
+      await reserveMaterial(orderId, itemId, requested);
+      await refreshAll();
+      toast.success(tm("done"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="space-y-2 whitespace-normal" data-waiting>
+      <div className="font-semibold">{tm("waitTitle")}</div>
+      {list.map(({ reservation: r, free }) => {
+        const o = s.orders.find((x) => x.id === r.orderId);
+        const item = s.inventory.find((i) => i.id === r.itemId);
+        return (
+          <div key={r.id} className="flex items-center justify-between gap-2 text-xs" data-wait={item?.name}>
+            <span>
+              {o ? orderLabel(s, o) : "—"} · {item?.name}: {tm("short")} {Math.round((r.requested - r.reserved) * 1000) / 1000}، {tm("freeNow")} {free}
+            </span>
+            <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy === r.id} onClick={() => void reserve(r.orderId, r.itemId, r.requested, r.id)}>
+              {tm("reserveNow")}
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
 }

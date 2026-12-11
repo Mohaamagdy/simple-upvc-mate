@@ -4,7 +4,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 /**
  * The money assistant's fallback reader. The app understands most messages by
  * itself ("صرفنا 300 نقل", "حصلنا 5000 من أحمد"); only a message it could not
- * read, or a voice note, comes here. The answer is the kind of entry, the
+ * read, a voice note or a supplier invoice photo comes here. For a photo the
+ * answer also lists the invoice lines (name, quantity, unit price). The answer is the kind of entry, the
  * amount and the name AS SAID: the app matches the name against its own
  * customers/suppliers/employees, so no list of names is ever sent to the AI.
  * Nothing is saved from here; the user confirms every entry in the app.
@@ -29,7 +30,25 @@ const json = (body: unknown, status = 200) =>
 const MAX_TEXT = 1500;
 const AUDIO_TYPES = ["audio/wav"];
 const MAX_AUDIO_B64 = 6_000_000;
-const INTENTS = ["expense", "supplier", "collect", "advance", "start_production", "end_production", "position", "other"];
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_IMAGE_B64 = 4_000_000;
+const INTENTS = [
+  "expense",
+  "supplier",
+  "collect",
+  "advance",
+  "start_production",
+  "end_production",
+  "position",
+  "purchase",
+  "custody_out",
+  "custody_spend",
+  "custody_back",
+  "salary",
+  "overtime",
+  "obligation_pay",
+  "other",
+];
 
 const SCHEMA = {
   type: "OBJECT",
@@ -40,13 +59,26 @@ const SCHEMA = {
     category: { type: "STRING", description: "Expense only: one of the given categories exactly, else empty" },
     months: { type: "INTEGER", description: "Advance only: months to repay if said, else 0" },
     heard: { type: "STRING", description: "Voice note only: what was said, in Arabic as spoken; else empty" },
+    items: {
+      type: "ARRAY",
+      description: "Purchase only: the invoice/message lines; else empty",
+      items: {
+        type: "OBJECT",
+        properties: {
+          name: { type: "STRING", description: "Item as written" },
+          qty: { type: "NUMBER" },
+          price: { type: "NUMBER", description: "Unit price, 0 if unknown" },
+        },
+        required: ["name", "qty", "price"],
+      },
+    },
   },
-  required: ["intent", "amount", "party", "category", "months", "heard"],
+  required: ["intent", "amount", "party", "category", "months", "heard", "items"],
 };
 
 const prompt = (cats: string[]) => `You read one short message (Egyptian Arabic) from the accountant of a uPVC windows workshop and say which entry it is.
-intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), other.
-amount: the money amount as a number. party: the person's or company's name exactly as said (no title like "العميل"/"المورد"). category (expense only) exactly from ${JSON.stringify(cats)} or "". months (advance only). Never invent a name or an amount.`;
+intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier against what we owe), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), purchase (we bought materials/goods from a supplier, or a supplier invoice photo), custody_out (cash handed to an employee as عهدة), custody_spend (an employee spent from his عهدة), custody_back (an employee returned عهدة money), salary (salaries paid), overtime (overtime/bonus/deduction on an employee's salary), obligation_pay (paid a fixed monthly obligation such as rent or an installment), other.
+amount: the money amount as a number (for a purchase: the invoice total). party: the person's or company's name exactly as said or printed (for a purchase: the supplier; no title like "العميل"/"المورد"). category (expense/custody_spend only) exactly from ${JSON.stringify(cats)} or "". months (advance only). items (purchase only): each line with its name as written, quantity and unit price. Never invent a name, a line or an amount.`;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -65,7 +97,9 @@ Deno.serve(async (req: Request) => {
     const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);
     const audio = body.audio as { data?: string; mimeType?: string } | undefined;
     const hasAudio = !!audio?.data && AUDIO_TYPES.includes(String(audio.mimeType)) && audio.data.length <= MAX_AUDIO_B64;
-    if (!text && !hasAudio) return json({ error: "bad_input" }, 400);
+    const image = body.image as { data?: string; mimeType?: string } | undefined;
+    const hasImage = !!image?.data && IMAGE_TYPES.includes(String(image.mimeType)) && image.data.length <= MAX_IMAGE_B64;
+    if (!text && !hasAudio && !hasImage) return json({ error: "bad_input" }, 400);
     const cats = Array.isArray(body.categories)
       ? body.categories.map((x: unknown) => String(x ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 30)
       : [];
@@ -77,6 +111,7 @@ Deno.serve(async (req: Request) => {
     const parts: unknown[] = [{ text: prompt(cats) }];
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasAudio) parts.push({ text: "Voice note:" }, { inline_data: { mime_type: audio!.mimeType, data: audio!.data } });
+    if (hasImage) parts.push({ text: "Photo of a supplier invoice (intent is purchase unless clearly not):" }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
     const started = Date.now();
     const thinking: (Record<string, unknown> | null)[] = [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
@@ -90,7 +125,7 @@ Deno.serve(async (req: Request) => {
           contents: [{ role: "user", parts }],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 1024,
+            maxOutputTokens: hasImage ? 4096 : 1024,
             responseMimeType: "application/json",
             responseSchema: SCHEMA,
             ...(t ? { thinkingConfig: t } : {}),
@@ -117,7 +152,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "ai_error" }, 502);
     }
     const intent = INTENTS.includes(String(p.intent)) ? String(p.intent) : "other";
-    console.log("money", JSON.stringify({ model, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
+    console.log("money", JSON.stringify({ model, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
     const amount = Number(p.amount);
     return json({
       intent,
@@ -126,6 +161,16 @@ Deno.serve(async (req: Request) => {
       category: String(p.category ?? "").slice(0, 40),
       months: Math.max(0, Math.min(60, Math.round(Number(p.months) || 0))),
       heard: hasAudio ? String(p.heard ?? "").slice(0, 2000) : "",
+      items: intent === "purchase" && Array.isArray(p.items)
+        ? (p.items as Record<string, unknown>[])
+            .slice(0, 60)
+            .map((x) => ({
+              name: String(x?.name ?? "").trim().slice(0, 120),
+              qty: Math.max(0, Math.round((Number(x?.qty) || 0) * 1000) / 1000),
+              price: Math.max(0, Math.round((Number(x?.price) || 0) * 100) / 100),
+            }))
+            .filter((x) => x.name && x.qty > 0)
+        : [],
     });
   } catch (e) {
     console.error(e);

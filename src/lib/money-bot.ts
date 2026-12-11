@@ -1,21 +1,48 @@
-import type { AppState, Order } from "./types";
+import type { AppState, ObligationKind, Order } from "./types";
 import { isOpen, isSold } from "./finance";
 import { accountBalances } from "./treasury";
-import { outstandingAdvances, payrollNet, installmentFor } from "./advances";
+import { outstandingAdvances, payrollNet, installmentFor, suggestedAdvanceDeduction } from "./advances";
 import { findSerial, latinDigits, maskPhones, type AiError } from "./quote-ai";
 import { supabase } from "./supabase";
-import { todayISO } from "./format";
+import { monthISO, todayISO } from "./format";
+import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } from "./obligations";
+import { linePlan } from "./materials";
 
 /**
  * The money assistant's brain, all of it local: a message such as
  * "صرفنا 300 نقل" or "حصلنا 5000 من أحمد" becomes a draft the user confirms,
  * and "وضعنا المالي" is answered from the data already in the app. No AI is
  * used here; the page calls the money-from-text function only when nothing
- * below understood the message (or for a voice note).
+ * below understood the message (or for a voice note / invoice photo).
  */
 
-export type MoneyKind = "expense" | "supplier" | "collect" | "advance" | "stage";
+export type MoneyKind =
+  | "expense"
+  | "supplier"
+  | "collect"
+  | "advance"
+  | "stage"
+  | "obligationPay"
+  | "obligationAdd"
+  | "custodyOut"
+  | "custodySpend"
+  | "custodyBack"
+  | "salary"
+  | "payrollAdj"
+  | "purchase"
+  | "materials"
+  | "issue";
 export type Stage = "in_production" | "ready_for_installation";
+
+/** One line of an invoice (purchase) or of a job's materials list. */
+export interface Line {
+  /** item = an inventory item; new = add it to the inventory; none = not stock (purchase only). */
+  mode: "item" | "new" | "none";
+  itemId: string | null;
+  text: string;
+  qty: number;
+  price: number;
+}
 
 export interface MoneyDraft {
   kind: MoneyKind;
@@ -25,7 +52,7 @@ export interface MoneyDraft {
   note: string;
   /** expense */
   category: string;
-  /** expense (optional job), collect, stage */
+  /** expense (optional job), collect, stage, materials, issue */
   orderId: string | null;
   customerId: string | null;
   supplierId: string | null;
@@ -33,16 +60,33 @@ export interface MoneyDraft {
   /** advance: months to repay from salary */
   months: number;
   stage: Stage;
+  /** stage start: also issue the job's reserved materials */
+  issueNow: boolean;
+  /** obligations, salary, payroll adjustments: YYYY-MM */
+  month: string;
+  obligationId: string | null;
+  oblName: string;
+  oblKind: ObligationKind;
+  dueDay: number;
+  endMonth: string | null;
+  /** custody holder (a person's name) */
+  person: string;
+  adj: "bonus" | "deduction";
+  /** salary: pay every employee still unpaid this month */
+  allEmployees: boolean;
+  lines: Line[];
+  /** purchase: paid to the supplier now */
+  paidNow: number;
   /** Names that matched more than one record: the card asks which. */
   ambiguous?: string[];
 }
 
-export type Section = "cash" | "recv" | "pay" | "adv";
+export type Section = "cash" | "recv" | "pay" | "adv" | "liq";
 
 export interface Position {
   at: string;
   cash: number;
-  accounts: { name: string; balance: number }[];
+  accounts: { name: string; balance: number; custody: boolean }[];
   recv: number;
   recvTop: { name: string; amount: number }[];
   recvCount: number;
@@ -52,13 +96,71 @@ export interface Position {
   advances: number;
   unpaidSalaries: number;
   pendingRequests: number;
+  liq: Liquidity | null;
   sections: Section[];
 }
+
+export type Query =
+  | { q: "custody"; person: string }
+  | { q: "production"; month: string }
+  | { q: "shortages" }
+  | { q: "waiting" };
 
 export type Parsed =
   | { type: "draft"; draft: MoneyDraft }
   | { type: "position"; sections: Section[] }
+  | { type: "query"; query: Query }
   | { type: "unknown"; amount: number };
+
+// ---------- months ----------
+
+const MONTH_NAMES = [
+  ["يناير"],
+  ["فبراير"],
+  ["مارس"],
+  ["ابريل"],
+  ["مايو"],
+  ["يونيو", "يونيه"],
+  ["يوليو", "يوليه"],
+  ["اغسطس"],
+  ["سبتمبر"],
+  ["اكتوبر"],
+  ["نوفمبر"],
+  ["ديسمبر"],
+];
+const MONTH_WORD = MONTH_NAMES.flat().join("|");
+const MONTH_YEAR_RE = new RegExp(`(${MONTH_WORD})\\s*(?:سنه\\s*)?\\d{4}`, "g");
+
+/**
+ * A month named in the text, as YYYY-MM: "نوفمبر", "يونيو 2028", "شهر 11",
+ * "11/2026", "الشهر اللي فات", "الشهر الجاي". Without a year, `dir` decides
+ * which one: the latest one not after this month (past) or the next one
+ * from this month on (future). Null when no month is named.
+ */
+export function findMonth(text: string, dir: "past" | "future" = "past"): string | null {
+  const t = norm(text);
+  const now = new Date();
+  const cur = monthISO(now);
+  if (/الشهر\s+(اللي\s+)?(فات|الماضي|السابق|اللي فات)/.test(t)) return addMonths(cur, -1);
+  if (/الشهر\s+(الجاي|القادم|اللي جاي|الجديد)/.test(t)) return addMonths(cur, 1);
+  if (/(الشهر\s+(ده|دا|الحالي)|هذا الشهر)/.test(t)) return cur;
+  const pick = (m: number, y?: number) => {
+    if (y) return `${y}-${String(m).padStart(2, "0")}`;
+    const yy = now.getFullYear();
+    const cm = now.getMonth() + 1;
+    if (dir === "past") return `${m > cm ? yy - 1 : yy}-${String(m).padStart(2, "0")}`;
+    return `${m < cm ? yy + 1 : yy}-${String(m).padStart(2, "0")}`;
+  };
+  for (let i = 0; i < MONTH_NAMES.length; i++) {
+    for (const n of MONTH_NAMES[i]) {
+      const m = t.match(new RegExp(`(^|\\s|[وبل])${n}(?:\\s*(?:سنه\\s*)?(\\d{4}))?`));
+      if (m) return pick(i + 1, m[2] ? Number(m[2]) : undefined);
+    }
+  }
+  const num = t.match(/شهر\s*(\d{1,2})(?:\s*(?:سنه\s*)?(\d{4}))?(?!\d)/) ?? t.match(/(?:^|\s)(\d{1,2})\s*\/\s*(\d{4})/);
+  if (num && Number(num[1]) >= 1 && Number(num[1]) <= 12) return pick(Number(num[1]), num[2] ? Number(num[2]) : undefined);
+  return null;
+}
 
 // ---------- text helpers ----------
 
@@ -139,7 +241,10 @@ export function findAmount(text: string): number {
     .replace(/(?:#|(?:العميل|عميل|كود)\s*(?:رقم|نمره)?\s*#?)\s*\d{1,7}/g, " ")
     .replace(/\d+\s*(?:شهر|شهور|اشهر|اقساط|قسط)/g, " ")
     .replace(/(?:شهر|سنه)\s*\d+/g, " ")
-    .replace(/\d{4}-\d{2}(?:-\d{2})?/g, " ");
+    .replace(/\d{4}-\d{2}(?:-\d{2})?/g, " ")
+    .replace(MONTH_YEAR_RE, " ")
+    .replace(/يوم\s*\d{1,2}(?!\d)/g, " ")
+    .replace(/\d{1,2}\s*\/\s*\d{4}/g, " ");
   const w = t.split(" ");
   let best = 0;
   for (let i = 0; i < w.length; i++) {
@@ -176,7 +281,20 @@ const RE_ADVANCE = /(^|\s)[وفب]?(سلفه|سلف|سلفيه|السلفه)(\s|
 const RE_COLLECT = /(حصلنا|حصلت|تحصيل|حصلنا|استلمنا|استلمت|قبضنا|قبضت|اتحصل|عربون|دفعلنا|دفع لنا|دفعولنا|ادانا|ادالنا|جالنا|وصلنا من|دفعه من|قسط من|حول لنا|حولنا من)/;
 const RE_THEY_PAID = /(^|\s)(دفع|دفعوا|حول|حولوا|سدد|سددوا)(\s|$)/;
 const RE_PAY = /(دفعنا|دفعت|سددنا|سددت|سداد|ادينا|اديت|صرفنا|صرفت|حولنا|حولت|اتصرف|اتدفع|مصروف|مصاريف|دفع)/;
-const RE_QUERY = /(وضع\S*\s+المالي|الوضع|المركز المالي|ملخص|رصيد|ارصده|الخزن|معانا كام|فلوسنا|لينا كام|لينا فلوس|علينا|متحصلش|لم تحصل|مش متحصل|لم تسدد|متسددش|مستحق|مديونيه|ديون|سلف مفتوحه|السلف)/;
+const RE_QUERY = /(وضع\S*\s+المالي|الوضع|المركز المالي|ملخص|رصيد|ارصده|الخزن|معانا كام|فلوسنا|لينا كام|لينا فلوس|علينا|متحصلش|لم تحصل|مش متحصل|لم تسدد|متسددش|مستحق|مديونيه|ديون|سلف مفتوحه|السلف|التزامات|الالتزامات|السيوله|يغطي|هنغطي|نغطي)/;
+const RE_CUSTODY = /(^|\s)[وبل]?(ال)?عهد(ه|ته|تي|تك|تهم|ات)?(\s|$)/;
+const RE_CUSTODY_BACK = /(رجع|رجعت|رجعو|رد|ردت|رجعلنا|رجعنا|سلم الباقي|قفل)/;
+const RE_CUSTODY_SPEND = /(صرف|اشتري|اشترى|دفع|جاب)/;
+const RE_MONTHLY = /(كل شهر|شهري|شهريا|كل اول شهر|في الشهر)/;
+const RE_SALARY = /(مرتب|مرتبات|رواتب|راتب|الماهيه|ماهيه|القبض)/;
+const RE_BONUS = /(اوفر ?تايم|اوفرتايم|اوفر|ساعات اضافي|اضافي|حافز|حوافز|مكافاه|بونص)/;
+const RE_DEDUCT = /(^|\s)(خصم|جزاء|خصمنا)(\s|$)/;
+const RE_PURCHASE = /(استلمنا|استلمت|وصل|وصلت|وصلنا|جالنا|جات|اشترينا|اشترنا|توريد|اذن استلام|فاتوره|بضاعه|طلبيه)/;
+const RE_MATERIALS = /(خامات|الخامات|احجز|حجز|نحجز|هنحتاج|محتاجين)/;
+const RE_ISSUE = /(اصرف|صرف|نصرف|طلع|طلعنا|سلم|سلمنا)\s+(ال)?(خامات|الخامات|المحجوز)/;
+const RE_PRODUCTION_Q = /(انتاج\S*|انتجنا|صنعنا|اتصنع|متر اتعمل)/;
+const RE_SHORT_Q = /(النواقص|ناقص ايه|ايه الناقص|الناقص|نطلب ايه|اقتراح طلبيه|طلبيه المورد|نشتري ايه|محتاجين نشتري)/;
+const RE_WAIT_Q = /(مين مستني|مستنيين|منتظرين|مستني بضاعه)/;
 
 const CATEGORY_WORDS: [RegExp, RegExp][] = [
   [/(نقل|نقله|نقلات|مواصلات|توصيل|شحن|عربيه|تروسيكل|ونش|اوبر|تاكسي|كاوتش)/, /(مواصلات|نقل)/],
@@ -188,7 +306,7 @@ const CATEGORY_WORDS: [RegExp, RegExp][] = [
   [/(اكل|غدا|فطار|عشا|شاي|بوفيه|ضيافه)/, /(ضيافه|بوفيه|اكل)/],
 ];
 
-function guessCategory(t: string, cats: string[]): string {
+export function guessCategory(t: string, cats: string[]): string {
   // A category written by its own name ("مصروف صيانة") wins.
   for (const c of cats) {
     const n = norm(c).replace(/^ال/, "");
@@ -212,6 +330,12 @@ export const owingOrders = (s: AppState, customerId: string) =>
 export const stageOrders = (s: AppState, customerId: string | null, stage: Stage) =>
   s.orders
     .filter((o) => (!customerId || o.customerId === customerId) && o.status === (stage === "in_production" ? "approved" : "in_production"))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+
+/** Jobs materials are reserved/issued for: approved or in production. */
+export const materialOrders = (s: AppState, customerId: string | null) =>
+  s.orders
+    .filter((o) => (!customerId || o.customerId === customerId) && (o.status === "approved" || o.status === "in_production"))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
 /** Open jobs of a customer an expense may be charged to. */
@@ -267,14 +391,98 @@ export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
     employeeId: null,
     months: 1,
     stage: "in_production",
+    issueNow: true,
+    month: thisMonth(),
+    obligationId: null,
+    oblName: "",
+    oblKind: "other",
+    dueDay: 1,
+    endMonth: null,
+    person: "",
+    adj: "bonus",
+    allEmployees: false,
+    lines: [],
+    paidNow: 0,
   };
 }
 
-/** The account named in the text ("من البنك", "كاش أحمد"), if exactly one. */
+/** The account named in the text ("من البنك", "كاش أحمد"), if exactly one. Custody accounts are matched by their holder elsewhere. */
 function pickAccount(s: AppState, text: string): string | null {
-  const active = s.accounts.filter((a) => a.active);
+  const active = s.accounts.filter((a) => a.active && a.kind !== "custody");
   const m = matchNames(text, active, (a) => a.name);
   return m.length === 1 ? m[0].id : null;
+}
+
+/** People who can hold custody: active employees and anyone already holding a custody account. */
+export function custodyPeople(s: AppState): string[] {
+  const names = new Set<string>();
+  for (const e of s.employees) if (e.active) names.add(e.name);
+  for (const a of s.accounts) if (a.kind === "custody" && a.holder.trim()) names.add(a.holder.trim());
+  return [...names];
+}
+
+export const custodyAccountOf = (s: AppState, person: string) =>
+  s.accounts.find((a) => a.kind === "custody" && norm(a.holder) === norm(person)) ?? null;
+
+function pickPerson(s: AppState, text: string): { person: string; ambiguous: string[] } {
+  const list = custodyPeople(s).map((n) => ({ id: n, name: n }));
+  const m = matchNames(text, list, (x) => x.name);
+  return m.length === 1 ? { person: m[0].name, ambiguous: [] } : { person: "", ambiguous: m.map((x) => x.name) };
+}
+
+// ---------- lines (invoice items / a job's materials) ----------
+
+const UNIT_WORDS = "عود|اعواد|لوح|الواح|قطعه|قطع|علبه|علب|كرتونه|كراتين|حبه|حبات|طقم|اطقم|رول|لفه|لفات|شيكاره|كيس|اكياس|عدد|متر طولي|كيلو|جالون|بستله|سيت";
+
+/** Splits a list ("20 عود بروفايل بـ 350\n5 لوح زجاج") into lines, matching items in the inventory. */
+export function parseLines(text: string, s: AppState, withPrice: boolean): Line[] {
+  const out: Line[] = [];
+  const segs = latinDigits(text)
+    .split(/\n|،|؛|;|:|(?:\s+و\s*)(?=\d)|,(?!\d{3})/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  for (const seg of segs) {
+    const t = norm(seg);
+    if (!/\d/.test(t)) continue;
+    let price = 0;
+    let rest = t;
+    if (withPrice) {
+      const pm = t.match(/(?:^|\s)(?:بسعر|سعر|ب|بـ|ب\s|الواحد ب|للواحد)\s*(\d+(?:\.\d+)?)/) ?? t.match(/(\d+(?:\.\d+)?)\s*(?:ج|جنيه|للواحد|الواحد)(?:\s|$)/);
+      if (pm) {
+        price = Number(pm[1]);
+        rest = t.replace(pm[0], " ");
+      }
+    }
+    const qm = rest.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:${UNIT_WORDS})(?:\\s|$)`)) ?? rest.match(/^\s*(\d+(?:\.\d+)?)(?:\s|$)/) ?? rest.match(/(?:عدد|كميه)\s*(\d+(?:\.\d+)?)/) ?? rest.match(/(\d+(?:\.\d+)?)\s*$/) ?? (rest.match(/\d+(?:\.\d+)?/g)?.length === 1 ? rest.match(/(\d+(?:\.\d+)?)/) : null);
+    if (!qm) continue;
+    const qty = Number(qm[1]);
+    if (!(qty > 0)) continue;
+    const label = seg
+      .replace(/^[\s\-•*]+/, "")
+      .trim();
+    const m = matchNames(rest, s.inventory, (i) => i.name);
+    out.push({
+      mode: m.length === 1 ? "item" : withPrice ? "new" : "item",
+      itemId: m.length === 1 ? m[0].id : null,
+      text: label.slice(0, 120),
+      qty,
+      price,
+    });
+  }
+  return out;
+}
+
+/** "إنتاجنا الشهر ده"/"إنتاج نوفمبر" and the like: what is being asked, with no amount. */
+function findQuery(t: string, text: string, s: AppState): Query | null {
+  if (RE_CUSTODY.test(t) && /(كام|فيها|فيه|رصيد|باقي|معاه|معاها|حساب|كشف)/.test(t)) {
+    return { q: "custody", person: pickPerson(s, text).person };
+  }
+  if (RE_WAIT_Q.test(t)) return { q: "waiting" };
+  if (RE_SHORT_Q.test(t)) return { q: "shortages" };
+  if (RE_PRODUCTION_Q.test(t) && !RE_START.test(t) && !RE_END.test(t)) {
+    return { q: "production", month: findMonth(text, "past") ?? thisMonth() };
+  }
+  return null;
 }
 
 /** What the money message is, and its draft. `hint` forces a kind (from the AI). */
@@ -286,13 +494,29 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   let stage: Stage = "in_production";
   const supplier = pickOne(text, s.suppliers, (x) => x.name);
   const employee = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
+  const activeObl = s.fixedObligations.filter((o) => o.active);
+  const obligation = pickOne(text, activeObl, (x) => x.name);
+  const hasLines = parseLines(text, s, false).length > 0;
 
   if (hint === "position") return { type: "position", sections: querySections(t) };
+  if (!hint && amount <= 0) {
+    const q = findQuery(t, text, s);
+    if (q) return { type: "query", query: q };
+  }
   if (hint) kind = hint;
   else if (has(t, RE_END)) {
     kind = "stage";
     stage = "ready_for_installation";
   } else if (has(t, RE_START)) kind = "stage";
+  else if (has(t, RE_ISSUE)) kind = "issue";
+  else if (has(t, RE_MATERIALS) && (hasLines || /\n/.test(text)) && !supplier.id) kind = "materials";
+  else if (amount > 0 && has(t, RE_CUSTODY)) {
+    kind = has(t, RE_CUSTODY_BACK) ? "custodyBack" : has(t, /(من|في)\s+(ال)?عهد/) && has(t, RE_CUSTODY_SPEND) ? "custodySpend" : "custodyOut";
+  } else if (amount > 0 && has(t, RE_MONTHLY) && !has(t, RE_ADVANCE) && !has(t, RE_SALARY)) kind = "obligationAdd";
+  else if ((obligation.id || obligation.ambiguous.length) && (has(t, RE_PAY) || amount <= 0)) kind = "obligationPay";
+  else if (has(t, RE_SALARY) && (has(t, RE_PAY) || /(قبضنا|قبض)/.test(t)) && !has(t, RE_BONUS)) kind = "salary";
+  else if (amount > 0 && (has(t, RE_BONUS) || (has(t, RE_DEDUCT) && employee.id))) kind = "payrollAdj";
+  else if ((supplier.id || supplier.ambiguous.length || /المورد/.test(t)) && has(t, RE_PURCHASE) && !/(دفعنا|سددنا|حولنا)\s+\d/.test(t)) kind = "purchase";
   else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
   else if (amount > 0 && has(t, RE_COLLECT)) kind = "collect";
   // "العميل أحمد دفع 3000": a customer named, paying us.
@@ -305,7 +529,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   if (!kind) return { type: "unknown", amount };
 
   const d = blankDraft(kind, s);
-  d.amount = kind === "stage" ? 0 : amount;
+  d.amount = kind === "stage" || kind === "materials" || kind === "issue" || kind === "salary" ? 0 : amount;
   d.accountId = pickAccount(s, text);
   if (/(^|\s)(امبارح|امس|البارح)(\s|$)/.test(t)) {
     const y = new Date();
@@ -314,30 +538,114 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   }
   d.stage = hint === "stage" ? (has(t, RE_END) ? "ready_for_installation" : "in_production") : stage;
   const ambiguous: string[] = [];
+  const named = findMonth(text, "past");
 
-  if (kind === "supplier") {
-    d.supplierId = supplier.id;
-    ambiguous.push(...supplier.ambiguous);
-  } else if (kind === "advance") {
-    d.employeeId = employee.id;
-    ambiguous.push(...employee.ambiguous);
-    d.months = findMonths(text) || 1;
-  } else if (kind === "collect" || kind === "stage" || kind === "expense") {
-    const c = pickCustomer(s, text);
-    // An expense names a customer only when it is charged to their job.
-    d.customerId = c.id;
-    if (kind !== "expense") ambiguous.push(...c.ambiguous);
-    if (c.id) {
-      const list =
-        kind === "collect" ? owingOrders(s, c.id) : kind === "stage" ? stageOrders(s, c.id, d.stage) : openJobs(s, c.id);
-      if (list.length === 1 || (kind === "collect" && list.length)) d.orderId = list[0].id;
-      if (kind === "expense" && list.length !== 1) d.orderId = null;
+  switch (kind) {
+    case "supplier":
+      d.supplierId = supplier.id;
+      ambiguous.push(...supplier.ambiguous);
+      break;
+    case "advance":
+      d.employeeId = employee.id;
+      ambiguous.push(...employee.ambiguous);
+      d.months = findMonths(text) || 1;
+      break;
+    case "collect":
+    case "stage":
+    case "expense":
+    case "materials":
+    case "issue": {
+      const c = pickCustomer(s, text);
+      // An expense names a customer only when it is charged to their job.
+      d.customerId = c.id;
+      if (kind !== "expense") ambiguous.push(...c.ambiguous);
+      if (c.id) {
+        const list =
+          kind === "collect"
+            ? owingOrders(s, c.id)
+            : kind === "stage"
+              ? stageOrders(s, c.id, d.stage)
+              : kind === "expense"
+                ? openJobs(s, c.id)
+                : materialOrders(s, c.id);
+        if (list.length === 1 || (kind === "collect" && list.length)) d.orderId = list[0].id;
+      }
+      if (kind === "expense") d.category = guessCategory(t, s.expenseCategories);
+      if (kind === "materials") d.lines = parseLines(text, s, false);
+      break;
     }
-    if (kind === "expense") d.category = guessCategory(t, s.expenseCategories);
+    case "obligationPay": {
+      d.obligationId = obligation.id;
+      ambiguous.push(...obligation.ambiguous);
+      d.month = named ?? thisMonth();
+      const o = activeObl.find((x) => x.id === obligation.id);
+      if (o) {
+        if (!(amount > 0)) d.amount = Math.max(0, o.amount - paidFor(s, o.id, d.month));
+        d.accountId = d.accountId ?? o.accountId;
+        d.category = o.category || d.category;
+      }
+      break;
+    }
+    case "obligationAdd": {
+      d.oblKind = /قسط|اقساط/.test(t) ? "installment" : /ايجار/.test(t) ? "rent" : /اشتراك/.test(t) ? "subscription" : "other";
+      const day = t.match(/يوم\s*(\d{1,2})(?!\d)/);
+      d.dueDay = day ? Math.min(31, Math.max(1, Number(day[1]))) : 1;
+      const until = t.match(new RegExp(`(?:لحد|لغايه|حتي|الي|ل)\\s*(?:شهر\\s*)?((?:${MONTH_WORD})(?:\\s*\\d{4})?|\\d{1,2}\\s*\\/\\s*\\d{4})`));
+      d.endMonth = until ? findMonth(until[1], "future") : null;
+      const count = t.match(/(\d+)\s*(?:قسط|اقساط|شهر|شهور)/);
+      if (!d.endMonth && count && d.oblKind === "installment") d.endMonth = addMonths(thisMonth(), Number(count[1]) - 1);
+      d.month = thisMonth();
+      d.oblName = obligationName(text);
+      d.category = guessCategory(t, s.expenseCategories);
+      break;
+    }
+    case "custodyOut":
+    case "custodySpend":
+    case "custodyBack": {
+      const p = pickPerson(s, text);
+      d.person = p.person;
+      ambiguous.push(...p.ambiguous);
+      if (kind === "custodySpend") d.category = guessCategory(t, s.expenseCategories);
+      break;
+    }
+    case "salary":
+      d.month = named ?? thisMonth();
+      d.employeeId = employee.id;
+      d.allEmployees = !employee.id && !employee.ambiguous.length;
+      ambiguous.push(...employee.ambiguous);
+      break;
+    case "payrollAdj":
+      d.adj = has(t, RE_DEDUCT) && !has(t, RE_BONUS) ? "deduction" : "bonus";
+      d.month = named ?? thisMonth();
+      d.employeeId = employee.id;
+      ambiguous.push(...employee.ambiguous);
+      break;
+    case "purchase": {
+      d.supplierId = supplier.id;
+      ambiguous.push(...supplier.ambiguous);
+      d.lines = parseLines(text, s, true).filter((l) => l.price > 0 || l.mode === "item");
+      const paid = t.match(/(?:دفعنا|ودفعنا|مدفوع|اتدفع|دفعت)\s*(?:منها|منهم)?\s*(\d+(?:\.\d+)?)\s*(الف|الاف)?/);
+      d.paidNow = paid ? Number(paid[1]) * (paid[2] ? 1000 : 1) : 0;
+      // A total with no item lines (e.g. "فاتورة الأهرام 12 ألف") is kept as one line.
+      d.amount = d.lines.length ? 0 : amount;
+      break;
+    }
   }
   d.ambiguous = ambiguous.length ? ambiguous : undefined;
   d.note = text.trim().slice(0, 200);
   return { type: "draft", draft: d };
+}
+
+/** The obligation's name: the message without the amount, the schedule and filler words. */
+function obligationName(text: string): string {
+  const name = latinDigits(text)
+    .replace(/\d[\d,.]*\s*(?:ألف|الف|آلاف|الاف|ج|جنيه)?/g, " ")
+    .replace(new RegExp(`(?:لحد|لغاية|لغايه|حتى|حتي)\\s*(?:شهر\\s*)?(?:${MONTH_NAMES.flat().join("|")}|يونيه|أبريل|أغسطس|أكتوبر)?`, "g"), " ")
+    .replace(/(?:يونيو|يونيه|يوليو|يوليه|يناير|فبراير|مارس|أبريل|ابريل|مايو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)/g, " ")
+    .replace(/(?:عندنا|عندينا|ضيف|ضيفي|سجل|سجّل|التزام|جديد|ثابت|كل\s+أول\s+شهر|كل\s+اول\s+شهر|كل\s+شهر|شهرياً|شهريا|شهري|في\s+الشهر|يوم|أقساط|اقساط|شهور|شهر|بنده?فع|بيندفع|ندفع|بندفع|بيتدفع)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return name.slice(0, 80);
 }
 
 function querySections(t: string): Section[] {
@@ -346,38 +654,122 @@ function querySections(t: string): Section[] {
   if (/(لينا|متحصلش|لم تحصل|مش متحصل|العملاء|تعاقدات)/.test(t)) out.push("recv");
   if (/(علينا|الموردين|للموردين|لم تسدد|متسددش)/.test(t)) out.push("pay");
   if (/(سلف)/.test(t)) out.push("adv");
-  return out.length ? out : ["cash", "recv", "pay", "adv"];
+  if (/(التزام|السيوله|يغطي|نغطي|هنغطي)/.test(t)) out.push("liq");
+  return out.length ? out : ["cash", "recv", "pay", "adv", "liq"];
+}
+
+// ---------- salaries ----------
+
+export interface SalaryRow {
+  employeeId: string;
+  name: string;
+  /** Existing payroll row, or null: one is created from the base salary. */
+  entryId: string | null;
+  net: number;
+  advanceDeduction: number;
+  fromBase: boolean;
+}
+
+/** Who gets paid by a salary draft: one employee, or everyone still unpaid that month. */
+export function salaryRows(s: AppState, d: MoneyDraft): SalaryRow[] {
+  const emps = s.employees.filter((e) => e.active && (d.allEmployees || e.id === d.employeeId));
+  const rows: SalaryRow[] = [];
+  for (const e of emps) {
+    const row = s.payroll.find((r) => r.employeeId === e.id && r.month === d.month);
+    if (row?.paidAt) continue;
+    if (row) {
+      rows.push({ employeeId: e.id, name: e.name, entryId: row.id, net: Math.max(0, payrollNet(row)), advanceDeduction: row.advanceDeduction, fromBase: false });
+    } else {
+      const adv = Math.max(0, Math.min(suggestedAdvanceDeduction(s, e.id, d.month), e.baseSalary));
+      rows.push({ employeeId: e.id, name: e.name, entryId: null, net: e.baseSalary - adv, advanceDeduction: adv, fromBase: true });
+    }
+  }
+  return rows;
 }
 
 // ---------- what a draft still needs ----------
 
-export type Missing = "amount" | "account" | "customer" | "order" | "supplier" | "employee" | "category" | "noPurchase" | "over" | "months";
+export type Missing =
+  | "amount"
+  | "account"
+  | "customer"
+  | "order"
+  | "supplier"
+  | "employee"
+  | "category"
+  | "noPurchase"
+  | "over"
+  | "months"
+  | "obligation"
+  | "oblName"
+  | "person"
+  | "noCustody"
+  | "custodyOver"
+  | "nobodyToPay"
+  | "lines"
+  | "lineItem"
+  | "nothingReserved"
+  | "sameAccount";
+
+const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd"];
 
 export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   const out: Missing[] = [];
-  const needsMoney = d.kind !== "stage";
-  if (needsMoney && !(d.amount > 0)) out.push("amount");
-  if (needsMoney && !d.accountId && s.accounts.some((a) => a.active)) out.push("account");
-  if (d.kind === "expense" && !d.category) out.push("category");
-  if (d.kind === "collect" || d.kind === "stage") {
+  const needsMoney = !NO_MONEY.includes(d.kind) && d.kind !== "purchase";
+  if ((needsMoney || d.kind === "payrollAdj" || d.kind === "obligationAdd") && !(d.amount > 0)) out.push("amount");
+  const anyAccount = s.accounts.some((a) => a.active && a.kind !== "custody");
+  const needsAccount = (needsMoney && d.kind !== "custodySpend") || d.kind === "salary" || (d.kind === "purchase" && d.paidNow > 0);
+  if (needsAccount && !d.accountId && anyAccount) out.push("account");
+  if ((d.kind === "expense" || d.kind === "custodySpend") && !d.category) out.push("category");
+  if (d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue") {
     if (!d.customerId) out.push("customer");
     else if (!d.orderId) out.push("order");
     if (d.kind === "collect" && d.orderId) {
       const o = s.orders.find((x) => x.id === d.orderId);
       if (o && d.amount > o.total - o.paid + 0.005) out.push("over");
     }
+    if (d.kind === "issue" && d.orderId && !s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) out.push("nothingReserved");
   }
   if (d.kind === "supplier") {
     if (!d.supplierId) out.push("supplier");
     else if (!openPurchases(s, d.supplierId).length) out.push("noPurchase");
     else if (allocate(s, d.supplierId, d.amount).over > 0) out.push("over");
   }
-  if (d.kind === "advance") {
+  if (d.kind === "purchase") {
+    if (!d.supplierId) out.push("supplier");
+    if (!d.lines.length && !(d.amount > 0)) out.push("lines");
+    if (d.lines.some((l) => l.mode === "item" && !l.itemId)) out.push("lineItem");
+    if (d.paidNow > purchaseTotal(d) + 0.005) out.push("over");
+  }
+  if (d.kind === "materials") {
+    if (!d.lines.length) out.push("lines");
+    if (d.lines.some((l) => !l.itemId)) out.push("lineItem");
+  }
+  if (d.kind === "advance" || d.kind === "payrollAdj") {
     if (!d.employeeId) out.push("employee");
-    if (!(d.months >= 1)) out.push("months");
+    if (d.kind === "advance" && !(d.months >= 1)) out.push("months");
+  }
+  if (d.kind === "salary") {
+    if (!d.allEmployees && !d.employeeId) out.push("employee");
+    else if (!salaryRows(s, d).length) out.push("nobodyToPay");
+  }
+  if (d.kind === "obligationPay" && !d.obligationId) out.push("obligation");
+  if (d.kind === "obligationAdd" && !d.oblName.trim()) out.push("oblName");
+  if (d.kind === "custodyOut" || d.kind === "custodySpend" || d.kind === "custodyBack") {
+    if (!d.person.trim()) out.push("person");
+    else if (d.kind !== "custodyOut") {
+      const acct = custodyAccountOf(s, d.person);
+      if (!acct) out.push("noCustody");
+      else if (d.amount > custodyBalance(s, acct.id) + 0.005) out.push("custodyOver");
+    }
   }
   return out;
 }
+
+export const purchaseTotal = (d: MoneyDraft) =>
+  d.lines.length ? Math.round(d.lines.reduce((a, l) => a + l.qty * l.price, 0) * 100) / 100 : d.amount;
+
+export const custodyBalance = (s: AppState, accountId: string) => accountBalances(s).get(accountId)?.balance ?? 0;
 
 export const advanceInstallment = (d: MoneyDraft) => installmentFor(d.amount, Math.max(1, d.months));
 
@@ -386,13 +778,17 @@ export const orderLabel = (s: AppState, o: Order) => {
   return `${o.number}${c ? ` — ${c.name}` : ""}`;
 };
 
+/** Plan of a materials draft: per line what is free now, what will be reserved and what is short. */
+export const materialsPlan = (s: AppState, d: MoneyDraft) =>
+  d.lines.map((l) => (l.itemId ? { line: l, ...linePlan(s, d.orderId, l.itemId, l.qty) } : { line: l, onHand: 0, heldOthers: 0, free: 0, reserve: 0, short: l.qty }));
+
 // ---------- financial position ----------
 
 export function position(s: AppState, sections: Section[]): Position {
   const bal = accountBalances(s);
   const accounts = s.accounts
     .filter((a) => a.active)
-    .map((a) => ({ name: a.name, balance: bal.get(a.id)?.balance ?? 0 }));
+    .map((a) => ({ name: a.name, balance: bal.get(a.id)?.balance ?? 0, custody: a.kind === "custody" }));
   const cash = accounts.reduce((a, x) => a + x.balance, 0);
 
   const byCustomer = new Map<string, number>();
@@ -424,9 +820,23 @@ export function position(s: AppState, sections: Section[]): Position {
     advances: outstandingAdvances(s),
     unpaidSalaries: s.payroll.filter((r) => !r.paidAt).reduce((a, r) => a + Math.max(0, payrollNet(r)), 0),
     pendingRequests: s.paymentRequests.filter((p) => p.status === "pending").length,
+    liq: sections.includes("liq") ? liquidity(s) : null,
     sections,
   };
 }
+
+/** A custody account's movements, newest first: given, spent, returned. */
+export function custodyMoves(s: AppState, accountId: string) {
+  const moves: { date: string; label: string; amount: number }[] = [];
+  for (const t of s.transfers) {
+    if (t.toAccountId === accountId) moves.push({ date: t.date, label: "in", amount: t.amount });
+    if (t.fromAccountId === accountId) moves.push({ date: t.date, label: "back", amount: -t.amount });
+  }
+  for (const e of s.expenses) if (e.accountId === accountId) moves.push({ date: e.date, label: `${e.category}${e.description ? ` — ${e.description}` : ""}`, amount: -e.amount });
+  return moves.sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+export { dueRows };
 
 // ---------- the AI fallback ----------
 
@@ -437,6 +847,7 @@ export interface AiMoney {
   category: string;
   months: number;
   heard: string;
+  items: { name: string; qty: number; price: number }[];
 }
 
 const AI_INTENT: Record<string, AiMoney["intent"]> = {
@@ -447,12 +858,20 @@ const AI_INTENT: Record<string, AiMoney["intent"]> = {
   start_production: "stage",
   end_production: "stage",
   position: "position",
+  purchase: "purchase",
+  custody_out: "custodyOut",
+  custody_spend: "custodySpend",
+  custody_back: "custodyBack",
+  salary: "salary",
+  overtime: "payrollAdj",
+  obligation_pay: "obligationPay",
 };
 
-/** Only for a message the local reader could not understand, or a voice note. */
+/** Only for a message the local reader could not understand, a voice note or an invoice photo. */
 export async function readMoney(input: {
   text: string;
   audio?: { data: string; mimeType: string };
+  image?: { data: string; mimeType: string };
   categories: string[];
 }): Promise<(AiMoney & { end: boolean }) | { error: AiError }> {
   try {
@@ -470,6 +889,7 @@ export async function readMoney(input: {
       }
       return { error: code ?? "network" };
     }
+    const items = Array.isArray(data?.items) ? data.items : [];
     return {
       intent: AI_INTENT[String(data?.intent)] ?? "",
       end: data?.intent === "end_production",
@@ -478,6 +898,9 @@ export async function readMoney(input: {
       category: String(data?.category ?? "").trim(),
       months: Math.max(0, Math.round(Number(data?.months) || 0)),
       heard: maskPhones(String(data?.heard ?? "").trim()),
+      items: items
+        .map((x: { name?: unknown; qty?: unknown; price?: unknown }) => ({ name: String(x?.name ?? "").trim(), qty: Number(x?.qty) || 0, price: Number(x?.price) || 0 }))
+        .filter((x: { name: string; qty: number }) => x.name && x.qty > 0),
     };
   } catch {
     return { error: "network" };
@@ -502,8 +925,20 @@ export function fromAi(ai: AiMoney & { end: boolean }, text: string, s: AppState
       d.orderId = list.length === 1 ? list[0].id : null;
     }
   }
-  if (!(d.amount > 0) && ai.amount > 0 && d.kind !== "stage") d.amount = ai.amount;
-  if (d.kind === "expense" && ai.category && s.expenseCategories.includes(ai.category)) d.category = ai.category;
+  const noAmount: MoneyKind[] = ["stage", "materials", "issue", "salary"];
+  if (!(d.amount > 0) && ai.amount > 0 && !noAmount.includes(d.kind)) d.amount = ai.amount;
+  if ((d.kind === "expense" || d.kind === "custodySpend") && ai.category && s.expenseCategories.includes(ai.category)) d.category = ai.category;
   if (d.kind === "advance" && ai.months > 0 && d.months <= 1) d.months = ai.months;
+  if (d.kind === "purchase" && ai.items.length) {
+    d.lines = ai.items.map((x) => {
+      const m = matchNames(x.name, s.inventory, (i) => i.name);
+      return { mode: m.length === 1 ? "item" : "new", itemId: m.length === 1 ? m[0].id : null, text: x.name, qty: x.qty, price: x.price };
+    });
+    d.amount = 0;
+  }
+  if (d.kind === "purchase" && !d.supplierId && ai.party) {
+    const m = matchNames(ai.party, s.suppliers, (x) => x.name);
+    if (m.length === 1) d.supplierId = m[0].id;
+  }
   return p;
 }

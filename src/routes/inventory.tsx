@@ -15,7 +15,9 @@ import {
   addStocktake,
   updateInventoryItem,
   deleteInventoryItem,
+  releaseReservation,
 } from "@/lib/db";
+import { reservedOf } from "@/lib/materials";
 import { useT, useLang } from "@/lib/i18n";
 import * as XLSX from "xlsx";
 import { confirmDialog } from "@/lib/confirm";
@@ -51,6 +53,9 @@ function Inventory() {
   const items = useStore((s) => s.inventory);
   const cats = useStore((s) => s.inventoryCategories);
   const stocktakes = useStore((s) => s.stocktakes);
+  const reservations = useStore((s) => s.materialReservations);
+  const lang = useLang();
+  const rt = RES_T[lang];
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
   const [open, setOpen] = useState(false);
@@ -160,6 +165,8 @@ function Inventory() {
                 <th className="text-start p-3">{t("brand")}</th>
                 <th className="text-start p-3">{t("category")}</th>
                 <th className="text-start p-3">{t("quantity")}</th>
+                <th className="text-start p-3">{rt.reserved}</th>
+                <th className="text-start p-3">{rt.free}</th>
                 <th className="text-start p-3">{t("purchasePrice")}</th>
                 <th className="text-start p-3">{t("minStock")}</th>
                 <th className="text-start p-3">{t("actions")}</th>
@@ -168,8 +175,9 @@ function Inventory() {
             <tbody>
               {filtered.map((i) => {
                 const low = i.quantity <= i.minStock;
+                const held = reservedOf({ materialReservations: reservations }, i.id);
                 return (
-                  <tr key={i.id} className="border-t border-border">
+                  <tr key={i.id} className="border-t border-border" data-item={i.name}>
                     <td className="p-3 font-medium">{i.name}</td>
                     <td className="p-3 text-muted-foreground">
                       {i.itemCode || "—"}
@@ -186,6 +194,12 @@ function Inventory() {
                       >
                         {i.quantity}
                       </span>
+                    </td>
+                    <td className="p-3 text-muted-foreground" data-reserved>
+                      {held ? Math.round(held * 1000) / 1000 : "—"}
+                    </td>
+                    <td className="p-3 font-medium" data-free>
+                      {Math.round((i.quantity - held) * 1000) / 1000}
                     </td>
                     <td className="p-3">{fmtMoney(i.purchasePrice)}</td>
                     <td className="p-3 text-muted-foreground">{i.minStock}</td>
@@ -221,6 +235,8 @@ function Inventory() {
       <ItemDialog open={open} setOpen={setOpen} editing={editing} />
       <StocktakeDialog open={countOpen} setOpen={setCountOpen} />
       <ImportDialog open={importOpen} setOpen={setImportOpen} />
+
+      {reservations.length > 0 && <ReservationsList />}
 
       {history.length > 0 && (
         <div className="mt-6">
@@ -836,5 +852,99 @@ function ImportDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const RES_T = {
+  ar: {
+    reserved: "محجوز",
+    free: "متاح",
+    title: "الخامات المحجوزة للشغلانات",
+    hint: "بتتحجز من المساعد المالي، وبتتصرف لما التصنيع يبدأ، وبتتفك لوحدها لما الطلب يخلص أو يتلغي.",
+    job: "الشغلانة",
+    item: "الصنف",
+    requested: "المطلوب",
+    short: "ناقص",
+    release: "فك الحجز",
+    confirmRelease: "تفك حجز الصنف ده من الشغلانة؟",
+  },
+  en: {
+    reserved: "Reserved",
+    free: "Available",
+    title: "Materials reserved for jobs",
+    hint: "Reserved from the money assistant, issued when production starts, and released when the order closes or is cancelled.",
+    job: "Job",
+    item: "Item",
+    requested: "Requested",
+    short: "Short",
+    release: "Release",
+    confirmRelease: "Release this item's reservation for the job?",
+  },
+} as const;
+
+function ReservationsList() {
+  const lang = useLang();
+  const rt = RES_T[lang];
+  const reservations = useStore((s) => s.materialReservations);
+  const items = useStore((s) => s.inventory);
+  const orders = useStore((s) => s.orders);
+  const customers = useStore((s) => s.customers);
+  const [busy, setBusy] = useState<string | null>(null);
+  const release = async (id: string) => {
+    if (!(await confirmDialog(rt.confirmRelease))) return;
+    setBusy(id);
+    try {
+      await releaseReservation(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  return (
+    <div className="mt-6" data-reservations>
+      <h2 className="font-semibold">{rt.title}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{rt.hint}</p>
+      <div className="card-surface overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground bg-muted/50">
+            <tr>
+              <th className="text-start p-3">{rt.job}</th>
+              <th className="text-start p-3">{rt.item}</th>
+              <th className="text-start p-3">{rt.requested}</th>
+              <th className="text-start p-3">{rt.reserved}</th>
+              <th className="text-start p-3">{rt.short}</th>
+              <th className="p-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {reservations.map((r) => {
+              const o = orders.find((x) => x.id === r.orderId);
+              const c = o ? customers.find((x) => x.id === o.customerId) : undefined;
+              const short = r3(r.requested - r.reserved);
+              return (
+                <tr key={r.id} className="border-t border-border" data-reservation={r.id}>
+                  <td className="p-3">
+                    {o ? `${o.number}${c ? ` — ${c.name}` : ""}` : "—"}
+                  </td>
+                  <td className="p-3 font-medium">{items.find((i) => i.id === r.itemId)?.name ?? "—"}</td>
+                  <td className="p-3">{r3(r.requested)}</td>
+                  <td className="p-3">{r3(r.reserved)}</td>
+                  <td className={`p-3 ${short > 0 ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
+                    {short > 0 ? short : "—"}
+                  </td>
+                  <td className="p-3 text-end">
+                    <Button variant="ghost" size="sm" disabled={busy === r.id} onClick={() => void release(r.id)}>
+                      {rt.release}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

@@ -139,3 +139,75 @@ export function summariseStocktake(st: Stocktake): StocktakeSummary {
     itemsWrong: v.itemsWrong,
   };
 }
+
+// ---------- monthly productivity ----------
+
+/** Windows in a job: the quotation's line counts, else the count typed on the order. */
+export const windowsOf = (o: Order) =>
+  o.quote?.lines?.length ? o.quote.lines.reduce((a, l) => a + (l.count || 0), 0) : (o.itemCount ?? 0);
+
+/** Working days (Saturday–Thursday) of a month, up to today for the current month. */
+export function workingDays(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(y, m, 0).getDate();
+  const today = new Date();
+  let n = 0;
+  for (let d = 1; d <= last; d++) {
+    const day = new Date(y, m - 1, d);
+    if (day > today) break;
+    if (day.getDay() !== 5) n++;
+  }
+  return n;
+}
+
+export interface ProductionReport {
+  month: string;
+  jobs: number;
+  area: number;
+  windows: number;
+  byType: { type: string; windows: number; area: number }[];
+  days: number;
+  areaPerDay: number;
+  /** Active employees (the app has no per-day attendance yet). */
+  staff: number;
+  areaPerStaffDay: number;
+  /** Jobs whose windows come from the typed count (no quotation built in the app). */
+  untyped: number;
+}
+
+/** What came off the floor finished in a month (production END stamped in it). */
+export function productionReport(s: AppState, month: string): ProductionReport {
+  const [y, m] = month.split("-").map(Number);
+  const p = { start: new Date(y, m - 1, 1), end: new Date(y, m, 0, 23, 59, 59, 999) };
+  const done = s.orders.filter((o) => o.productionEndedAt && inPeriod(o.productionEndedAt, p));
+  const types = new Map<string, { windows: number; area: number }>();
+  let untyped = 0;
+  for (const o of done) {
+    if (!o.quote?.lines?.length) {
+      untyped++;
+      continue;
+    }
+    for (const l of o.quote.lines) {
+      const k = l.type || "—";
+      const t = types.get(k) ?? { windows: 0, area: 0 };
+      t.windows += l.count || 0;
+      t.area += Math.round((l.width * l.height * (l.count || 0)) / 1000) / 1000;
+      types.set(k, t);
+    }
+  }
+  const area = Math.round(done.reduce((a, o) => a + (o.totalArea ?? 0), 0) * 100) / 100;
+  const days = workingDays(month);
+  const staff = s.employees.filter((e) => e.active).length;
+  return {
+    month,
+    jobs: done.length,
+    area,
+    windows: done.reduce((a, o) => a + windowsOf(o), 0),
+    byType: [...types.entries()].map(([type, v]) => ({ type, windows: v.windows, area: Math.round(v.area * 100) / 100 })).sort((a, b) => b.area - a.area),
+    days,
+    areaPerDay: days ? Math.round((area / days) * 100) / 100 : 0,
+    staff,
+    areaPerStaffDay: days && staff ? Math.round((area / days / staff) * 1000) / 1000 : 0,
+    untyped,
+  };
+}

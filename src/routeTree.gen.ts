@@ -17,6 +17,7 @@ import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as InstallationRouteImport } from './routes/installation'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as MoneyBotRouteImport } from './routes/money-bot'
+import { Route as ObligationsRouteImport } from './routes/obligations'
 import { Route as OrdersRouteImport } from './routes/orders'
 import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as PayrollRouteImport } from './routes/payroll'
@@ -69,6 +70,11 @@ const InventoryRoute = InventoryRouteImport.update({
 const MoneyBotRoute = MoneyBotRouteImport.update({
   id: '/money-bot',
   path: '/money-bot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ObligationsRoute = ObligationsRouteImport.update({
+  id: '/obligations',
+  path: '/obligations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OrdersRoute = OrdersRouteImport.update({
@@ -146,6 +152,7 @@ export interface FileRoutesByFullPath {
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/money-bot': typeof MoneyBotRoute
+  '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/money-bot': typeof MoneyBotRoute
+  '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
@@ -193,6 +201,7 @@ export interface FileRoutesById {
   '/installation': typeof InstallationRoute
   '/inventory': typeof InventoryRoute
   '/money-bot': typeof MoneyBotRoute
+  '/obligations': typeof ObligationsRoute
   '/orders': typeof OrdersRoute
   '/payments': typeof PaymentsRoute
   '/payroll': typeof PayrollRoute
@@ -218,6 +227,7 @@ export interface FileRouteTypes {
     | '/installation'
     | '/inventory'
     | '/money-bot'
+    | '/obligations'
     | '/orders'
     | '/payments'
     | '/payroll'
@@ -241,6 +251,7 @@ export interface FileRouteTypes {
     | '/installation'
     | '/inventory'
     | '/money-bot'
+    | '/obligations'
     | '/orders'
     | '/payments'
     | '/payroll'
@@ -264,6 +275,7 @@ export interface FileRouteTypes {
     | '/installation'
     | '/inventory'
     | '/money-bot'
+    | '/obligations'
     | '/orders'
     | '/payments'
     | '/payroll'
@@ -288,6 +300,7 @@ export interface RootRouteChildren {
   InstallationRoute: typeof InstallationRoute
   InventoryRoute: typeof InventoryRoute
   MoneyBotRoute: typeof MoneyBotRoute
+  ObligationsRoute: typeof ObligationsRoute
   OrdersRoute: typeof OrdersRoute
   PaymentsRoute: typeof PaymentsRoute
   PayrollRoute: typeof PayrollRoute
@@ -359,6 +372,13 @@ declare module '@tanstack/react-router' {
       path: '/money-bot'
       fullPath: '/money-bot'
       preLoaderRoute: typeof MoneyBotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/obligations': {
+      id: '/obligations'
+      path: '/obligations'
+      fullPath: '/obligations'
+      preLoaderRoute: typeof ObligationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/orders': {
@@ -464,6 +484,7 @@ const rootRouteChildren: RootRouteChildren = {
   InstallationRoute: InstallationRoute,
   InventoryRoute: InventoryRoute,
   MoneyBotRoute: MoneyBotRoute,
+  ObligationsRoute: ObligationsRoute,
   OrdersRoute: OrdersRoute,
   PaymentsRoute: PaymentsRoute,
   PayrollRoute: PayrollRoute,
