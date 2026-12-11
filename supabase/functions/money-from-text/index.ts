@@ -114,32 +114,55 @@ Deno.serve(async (req: Request) => {
     if (hasImage) parts.push({ text: "Photo of a supplier invoice (intent is purchase unless clearly not):" }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
     const started = Date.now();
-    const thinking: (Record<string, unknown> | null)[] = [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
+    // Google sometimes answers 503 "high demand" (or 500/429) for a while:
+    // wait a moment and try again, then try a lighter model, before giving up.
+    const fallback = Deno.env.get("GEMINI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
+    const tries: { model: string; wait: number }[] = [
+      { model, wait: 0 },
+      { model, wait: 1500 },
+      ...(fallback && fallback !== model ? [{ model: fallback, wait: 0 }] : []),
+    ];
+    const RETRY = [429, 500, 502, 503, 504];
     let res: Response | null = null;
     let used = "";
-    for (const t of thinking) {
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: hasImage ? 4096 : 1024,
-            responseMimeType: "application/json",
-            responseSchema: SCHEMA,
-            ...(t ? { thinkingConfig: t } : {}),
-          },
-        }),
-      });
-      used = t ? JSON.stringify(t) : "default";
-      if (res.status !== 400 || !t) break;
-      console.warn("gemini: thinking setting refused", used, (await res.text()).slice(0, 200));
+    let usedModel = model;
+    for (const attempt of tries) {
+      if (attempt.wait) await new Promise((r) => setTimeout(r, attempt.wait));
+      usedModel = attempt.model;
+      // Reading needs no "thinking": the least the model takes is much faster.
+      // Models differ in what they accept, so a refused setting (400) is dropped for the next.
+      const thinking: (Record<string, unknown> | null)[] = [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null];
+      for (const t of thinking) {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: hasImage ? 4096 : 1024,
+              responseMimeType: "application/json",
+              responseSchema: SCHEMA,
+              ...(t ? { thinkingConfig: t } : {}),
+            },
+          }),
+        });
+        used = t ? JSON.stringify(t) : "default";
+        if (res.status !== 400 || !t) break;
+        console.warn("gemini: thinking setting refused", attempt.model, used, (await res.text()).slice(0, 200));
+      }
+      if (!res || !RETRY.includes(res.status)) break;
+      console.warn("gemini busy", attempt.model, res.status, (await res.text()).slice(0, 200));
     }
     if (!res) return json({ error: "ai_error" }, 502);
     if (res.status === 429) return json({ error: "rate_limit" }, 429);
+    // The main model was busy and the fallback name is unknown here: still "busy".
+    if (RETRY.includes(res.status) || (usedModel !== model && res.status === 404)) {
+      if (res.status === 404) console.error("gemini: fallback model not found", usedModel);
+      return json({ error: "busy" }, 503);
+    }
     if (!res.ok) {
-      console.error("gemini", res.status, (await res.text()).slice(0, 500));
+      console.error("gemini", usedModel, res.status, (await res.text()).slice(0, 500));
       return json({ error: "ai_error" }, 502);
     }
     const out = await res.json();
@@ -152,7 +175,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "ai_error" }, 502);
     }
     const intent = INTENTS.includes(String(p.intent)) ? String(p.intent) : "other";
-    console.log("money", JSON.stringify({ model, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
+    console.log("money", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
     const amount = Number(p.amount);
     return json({
       intent,

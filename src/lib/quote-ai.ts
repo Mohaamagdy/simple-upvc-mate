@@ -195,7 +195,7 @@ const MOBILE_RE = /(?<![\d+])(?:(?:\+|00)20[ \-]?0?|0)1[0-25](?:[ \-]?\d){8}(?!\
 /** Remove phone numbers from a message before it leaves the device. */
 export const maskPhones = (text: string) => latinDigits(text).replace(MOBILE_RE, "[رقم]");
 
-export type AiError = "not_signed_in" | "not_allowed" | "bad_input" | "no_key" | "rate_limit" | "ai_error" | "network";
+export type AiError = "not_signed_in" | "not_allowed" | "bad_input" | "no_key" | "rate_limit" | "busy" | "ai_error" | "network";
 
 /** Ask the edge function to read a message and/or a picture. */
 export async function readQuoteLines(input: {

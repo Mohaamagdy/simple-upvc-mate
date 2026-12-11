@@ -16,6 +16,7 @@ import { monthClose } from "@/lib/month-close";
 import { exportReportXlsx, printReport } from "@/lib/report-export";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { MonthSelect } from "@/components/MonthSelect";
 
 type TM = (k: MoneyTKey) => string;
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
@@ -207,7 +208,7 @@ export function CloseCard({ s, tm, month: initial }: { s: AppState; tm: TM; mont
     <div className="space-y-2 whitespace-normal" data-close={month}>
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold">{t("monthClose")}</span>
-        <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2 text-sm" data-close-month />
+        <MonthSelect value={month} onChange={setMonth} lang={lang} className="h-8" />
       </div>
       {line(t("totalIn"), mc.totalIn)}
       {line(t("totalOut"), mc.totalOut)}

@@ -46,6 +46,7 @@ export const EMPTY_CUSTOMER: CustomerInput = { name: "", mobile: "", address: ""
 export const AI_ERR: Record<AiError, QuoteTKey> = {
   no_key: "aiErrNoKey",
   rate_limit: "aiErrLimit",
+  busy: "aiErrBusy",
   not_allowed: "aiErrAllowed",
   not_signed_in: "aiErrAllowed",
   bad_input: "aiNeedInput",

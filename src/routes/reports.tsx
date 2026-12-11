@@ -10,6 +10,7 @@ import { fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
 import { payrollMonths, payrollRowsIn, payrollTotals, topHours } from "@/lib/payroll-report";
 import { hoursText } from "@/lib/payroll-split";
 import { monthClose } from "@/lib/month-close";
+import { MonthSelect } from "@/components/MonthSelect";
 import { addMonths } from "@/lib/obligations";
 import {
   cashForecast,
@@ -308,7 +309,7 @@ function Reports() {
           <div className="font-semibold">{t("monthClose")}</div>
           <p className="text-xs text-muted-foreground">{t("monthCloseHint")}</p>
         </div>
-        <Input type="month" className="w-40" value={closeOf} onChange={(e) => e.target.value && setCloseOf(e.target.value)} />
+        <MonthSelect value={closeOf} onChange={setCloseOf} lang={lang} />
         <Button size="sm" onClick={() => closeReport("print")} data-month-close-print>
           <Printer className="h-4 w-4 me-1" /> {t("print")}
         </Button>
