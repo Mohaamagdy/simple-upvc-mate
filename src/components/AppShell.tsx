@@ -17,6 +17,7 @@ import {
   BarChart3,
   Settings,
   Tags,
+  Bot,
   ShoppingBag,
   Languages,
   LogOut,
@@ -31,6 +32,7 @@ import { useAuth } from "@/lib/auth";
 import { crmAttentionCount } from "@/lib/crm";
 import { BRAND } from "@/lib/brand";
 import { isSupabaseConfigured } from "@/lib/supabase";
+import { canUseAi } from "@/lib/quote-ai";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ChangePasswordDialog } from "@/components/ChangePassword";
@@ -52,6 +54,7 @@ type NavKey =
   | "advances"
   | "reports"
   | "priceLists"
+  | "artBot"
   | "settings";
 
 type NavItem = {
@@ -76,6 +79,7 @@ const navGroups: NavGroup[] = [
       // The order work flows in: customer → quotation → order.
       { to: "/customers", key: "customers", icon: Users },
       { to: "/quotations", key: "quotations", icon: FileText },
+      { to: "/art-bot", key: "artBot", icon: Bot },
       { to: "/orders", key: "orders", icon: ShoppingCart },
     ],
   },
@@ -118,7 +122,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production", "/installation"];
-const SALES_PATHS = ["/", "/quotations", "/orders", "/customers"];
+const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/art-bot"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
@@ -139,7 +143,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
   // Settings and price lists are the partners' only.
-  const hiddenPaths = profile?.role === "accountant" ? ["/settings", "/price-lists"] : [];
+  const hiddenPaths = [
+    ...(profile?.role === "accountant" ? ["/settings", "/price-lists"] : []),
+    // Art Bot: switched off per user by a partner (0036).
+    ...(canUseAi(profile) ? [] : ["/art-bot"]),
+  ];
   const filteredGroups = navGroups
     .map((g) => ({
       ...g,

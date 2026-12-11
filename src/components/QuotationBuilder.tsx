@@ -37,7 +37,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { QuoteAiImport, type AiCustomerChoice } from "@/components/QuoteAiImport";
-import type { DraftLine } from "@/lib/quote-ai";
+import { canUseAi, clearHandoff, peekHandoff, type DraftLine } from "@/lib/quote-ai";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -296,9 +296,14 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       return;
     }
     const today = todayISO();
-    setCustomerId(customers[0]?.id ?? "");
+    // Coming from Art Bot: its customer and reviewed lines. Read, applied, then
+    // cleared — reading twice (React may run this twice) gives the same result.
+    const handoff = peekHandoff();
+    setCustomerId(handoff?.customerId ?? customers[0]?.id ?? "");
     setDate(today);
     setQuote(blank(today));
+    if (handoff?.drafts.length) addDrafts(handoff.drafts, 0);
+    if (handoff) setTimeout(clearHandoff, 0);
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, loaded, orderId, order, cfg, customers]);
@@ -892,11 +897,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </div>
       </div>
 
-      <div className="mb-2 flex justify-end">
-        <Button type="button" variant="outline" size="sm" onClick={() => setAiOpen(true)} disabled={!ready}>
-          <Sparkles className="h-4 w-4 me-1 text-primary" /> {tq("aiButton")}
-        </Button>
-      </div>
+      {canUseAi(profile) && (
+        <div className="mb-2 flex justify-end">
+          <Button type="button" variant="outline" size="sm" onClick={() => setAiOpen(true)} disabled={!ready}>
+            <Sparkles className="h-4 w-4 me-1 text-primary" /> {tq("aiButton")}
+          </Button>
+        </div>
+      )}
       <QuoteAiImport
         open={aiOpen}
         onOpenChange={setAiOpen}

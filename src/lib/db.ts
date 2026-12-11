@@ -378,6 +378,7 @@ async function refreshForTechnician(): Promise<void> {
       role: r.role,
       createdAt: r.created_at,
       active: r.active !== false,
+      aiEnabled: r.ai_enabled !== false,
     })),
     ...(compRow
       ? {
@@ -596,6 +597,7 @@ export async function refreshAll(): Promise<void> {
       role: r.role,
       createdAt: r.created_at,
       active: r.active !== false,
+      aiEnabled: r.ai_enabled !== false,
     })),
     ...(company ? { company } : {}),
   });
@@ -1419,6 +1421,13 @@ async function adminUsers(body: Record<string, unknown>) {
  *  guard_profile_update trigger (0016); anyone else's update raises. */
 export async function updateUserRole(id: string, role: UserRole) {
   const { error } = await supabase.from("profiles").update({ role }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Partner only: switch Art Bot on/off for a user (guard_profile_update, 0036). */
+export async function setUserAi(id: string, on: boolean) {
+  const { error } = await supabase.from("profiles").update({ ai_enabled: on }).eq("id", id);
   fail(error);
   await refreshAll();
 }

@@ -445,6 +445,8 @@ export interface AppUser {
   createdAt: string;
   /** False = deactivated: cannot sign in or read anything (0031). */
   active: boolean;
+  /** May use Art Bot (0036). */
+  aiEnabled: boolean;
 }
 
 export interface AppState {

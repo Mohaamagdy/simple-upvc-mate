@@ -11,6 +11,7 @@ import {
   deleteUser,
   resetUserPassword,
   setUserActive,
+  setUserAi,
 } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
@@ -21,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -150,6 +152,15 @@ function UsersCard() {
     }
   };
 
+  const toggleAi = async (id: string, on: boolean) => {
+    try {
+      await setUserAi(id, on);
+      toast.success(t(on ? "artBotOn" : "artBotOff"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const remove = async (id: string) => {
     if (!(await confirmDialog(t("areYouSure")))) return;
     try {
@@ -184,6 +195,7 @@ function UsersCard() {
               <th className="text-start p-3">{t("username")}</th>
               <th className="text-start p-3">{t("role")}</th>
               <th className="text-start p-3">{t("status")}</th>
+              <th className="text-start p-3">{t("artBotAccess")}</th>
               <th className="text-start p-3"></th>
             </tr>
           </thead>
@@ -239,6 +251,19 @@ function UsersCard() {
                   >
                     {t(u.active ? "userActive" : "userInactive")}
                   </span>
+                </td>
+                <td className="p-3">
+                  {u.role === "technician" ? (
+                    <span className="text-muted-foreground">—</span>
+                  ) : (
+                    <Switch
+                      data-ai-switch={u.id}
+                      checked={u.aiEnabled}
+                      disabled={!isPartner}
+                      aria-label={t("artBotAccess")}
+                      onCheckedChange={(v) => void toggleAi(u.id, v)}
+                    />
+                  )}
                 </td>
                 <td className="p-3">
                   {isPartner && (

@@ -35,4 +35,6 @@ export interface Profile {
   role: UserRole;
   created_at: string;
   active?: boolean;
+  /** May use Art Bot (0036). */
+  ai_enabled?: boolean;
 }

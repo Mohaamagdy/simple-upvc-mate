@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdvancesRouteImport } from './routes/advances'
+import { Route as ArtBotRouteImport } from './routes/art-bot'
 import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as InstallationRouteImport } from './routes/installation'
@@ -37,6 +38,11 @@ const IndexRoute = IndexRouteImport.update({
 const AdvancesRoute = AdvancesRouteImport.update({
   id: '/advances',
   path: '/advances',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtBotRoute = ArtBotRouteImport.update({
+  id: '/art-bot',
+  path: '/art-bot',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CustomersRoute = CustomersRouteImport.update({
@@ -128,6 +134,7 @@ const QuotationsNewRoute = QuotationsNewRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
+  '/art-bot': typeof ArtBotRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
+  '/art-bot': typeof ArtBotRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
+  '/art-bot': typeof ArtBotRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/advances'
+    | '/art-bot'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/advances'
+    | '/art-bot'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/advances'
+    | '/art-bot'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -258,6 +270,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdvancesRoute: typeof AdvancesRoute
+  ArtBotRoute: typeof ArtBotRoute
   CustomersRoute: typeof CustomersRoute
   ExpensesRoute: typeof ExpensesRoute
   InstallationRoute: typeof InstallationRoute
@@ -291,6 +304,13 @@ declare module '@tanstack/react-router' {
       path: '/advances'
       fullPath: '/advances'
       preLoaderRoute: typeof AdvancesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/art-bot': {
+      id: '/art-bot'
+      path: '/art-bot'
+      fullPath: '/art-bot'
+      preLoaderRoute: typeof ArtBotRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/customers': {
@@ -418,6 +438,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdvancesRoute: AdvancesRoute,
+  ArtBotRoute: ArtBotRoute,
   CustomersRoute: CustomersRoute,
   ExpensesRoute: ExpensesRoute,
   InstallationRoute: InstallationRoute,

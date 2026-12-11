@@ -1,0 +1,319 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Bot, Camera, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/lib/auth";
+import { useStore } from "@/lib/store";
+import { useLang } from "@/lib/i18n";
+import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import { quoteConfig } from "@/lib/quote";
+import { addCustomer } from "@/lib/db";
+import { confirmDialog } from "@/lib/confirm";
+import {
+  canUseAi,
+  latinDigits,
+  maskPhones,
+  readQuoteLines,
+  setHandoff,
+  shrinkImage,
+  toDrafts,
+  type DraftLine,
+} from "@/lib/quote-ai";
+import { AI_ERR, AiCustomerBox, AiLinesEditor, EMPTY_CUSTOMER, customerChoice, type CustomerInput } from "@/components/QuoteAiImport";
+import { Button } from "@/components/ui/button";
+
+/**
+ * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
+ * pastes the customer's message(s) or photographs the measurements sheet; each
+ * one is read by the quote-from-text edge function and its lines are added to
+ * one draft, reviewed under the chat. "Make quotation" adds the customer if
+ * new and opens the quotation editor with the lines in it (priced from the
+ * price lists there; nothing is saved until "Save").
+ *
+ * The chat and the draft stay on this device only (localStorage, per user):
+ * nothing of it is stored in the database. Photos are not kept.
+ */
+export const Route = createFileRoute("/art-bot")({
+  component: ArtBotPage,
+});
+
+type Msg = { id: string; from: "me" | "bot"; text: string; error?: boolean; preview?: string };
+type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput };
+
+const newId = () => Math.random().toString(36).slice(2);
+const fill = (s: string, vars: Record<string, string | number>) =>
+  s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
+
+function ArtBotPage() {
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const navigate = useNavigate();
+  const { profile } = useAuth();
+  const company = useStore((s) => s.company);
+  const customers = useStore((s) => s.customers);
+  const cfg = useMemo(() => quoteConfig(company), [company]);
+  const types = cfg.types;
+  const glassColors = useMemo(() => [...new Set(cfg.priceLists.flatMap((pl) => pl.glassColors.map((c) => c.name)))], [cfg]);
+
+  const key = profile ? `artbot:v1:${profile.id}` : "";
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [drafts, setDrafts] = useState<DraftLine[]>([]);
+  const [cust, setCust] = useState<CustomerInput>(EMPTY_CUSTOMER);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [text, setText] = useState("");
+  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [making, setMaking] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // This device's saved chat + draft for this user.
+  useEffect(() => {
+    if (!key || loadedKey === key) return;
+    try {
+      const s = JSON.parse(localStorage.getItem(key) ?? "null") as Saved | null;
+      setMsgs(s?.msgs ?? []);
+      setDrafts(s?.drafts ?? []);
+      setCust(s?.cust ?? EMPTY_CUSTOMER);
+    } catch {
+      /* start empty */
+    }
+    setLoadedKey(key);
+  }, [key, loadedKey]);
+  useEffect(() => {
+    if (!key || loadedKey !== key) return;
+    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust };
+    try {
+      localStorage.setItem(key, JSON.stringify(saved));
+    } catch {
+      /* storage full: keep going */
+    }
+  }, [key, loadedKey, msgs, drafts, cust]);
+
+  const scrollDown = () => setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
+
+  if (!canUseAi(profile)) {
+    return (
+      <div className="card-surface mx-auto mt-10 max-w-md p-6 text-center text-muted-foreground">
+        <Bot className="mx-auto mb-2 h-8 w-8" />
+        {tq("botOff")}
+      </div>
+    );
+  }
+
+  const pickFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      setImage(await shrinkImage(file));
+    } catch {
+      toast.error(tq("aiErrFailed"));
+    }
+  };
+
+  const send = async () => {
+    const body = text.trim();
+    if ((!body && !image) || busy) return;
+    const shot = image;
+    const mine: Msg[] = [];
+    if (shot) mine.push({ id: newId(), from: "me", text: tq("botPhotoMsg"), preview: shot.preview });
+    if (body) mine.push({ id: newId(), from: "me", text: body });
+    setMsgs((m) => [...m, ...mine]);
+    setText("");
+    setImage(null);
+    setBusy(true);
+    scrollDown();
+
+    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined, types, glassColors });
+    setBusy(false);
+    const masked = !!body && maskPhones(body) !== latinDigits(body);
+    if ("error" in res) {
+      setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
+      scrollDown();
+      return;
+    }
+    const d = toDrafts(res.lines, types, glassColors);
+    const parts: string[] = [];
+    if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
+    else parts.push(tq("aiNoLines"));
+    if (res.customer.name) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
+    if (masked) parts.push(tq("botMasked"));
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: parts.join(" "), error: !d.length && !res.customer.name }]);
+    if (d.length) setDrafts((x) => [...x, ...d]);
+    setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
+    scrollDown();
+  };
+
+  const reset = async () => {
+    if ((msgs.length || drafts.length) && !(await confirmDialog(tq("botConfirmNew")))) return;
+    setMsgs([]);
+    setDrafts([]);
+    setCust(EMPTY_CUSTOMER);
+    setText("");
+    setImage(null);
+  };
+
+  const { choice, problem } = customerChoice(cust, customers, true);
+  const make = async () => {
+    if (!drafts.length) return toast.error(tq("botNeedLines"));
+    if (problem || !choice) return toast.error(tq(problem ?? "aiNeedMobile"));
+    setMaking(true);
+    try {
+      const customerId =
+        "id" in choice ? choice.id : await addCustomer({ name: choice.name, mobile: choice.mobile, address: choice.address, notes: "" });
+      setHandoff({ customerId, drafts });
+      setMsgs([]);
+      setDrafts([]);
+      setCust(EMPTY_CUSTOMER);
+      if (key) localStorage.removeItem(key);
+      void navigate({ to: "/quotations/new" });
+    } catch (e) {
+      toast.error((e as Error).message);
+      setMaking(false);
+    }
+  };
+
+  const bubble = (m: Msg) => (
+    <div key={m.id} className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}>
+      <div
+        data-bot-msg={m.from}
+        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm shadow-sm ${
+          m.from === "me"
+            ? "rounded-se-sm bg-primary/15"
+            : m.error
+              ? "rounded-ss-sm border border-destructive/30 bg-destructive/10 text-destructive"
+              : "rounded-ss-sm border border-border bg-background"
+        }`}
+        dir="auto"
+      >
+        {m.preview && <img src={m.preview} alt="" className="mb-1 max-h-48 rounded-lg" />}
+        {m.text}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+            <Bot className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold leading-tight">{QUOTE_T[lang].botOpen}</h1>
+            <p className="truncate text-xs text-muted-foreground">{tq("botSubtitle")}</p>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => void reset()} disabled={busy || making}>
+          <RotateCcw className="h-4 w-4 me-1" /> {tq("botNew")}
+        </Button>
+      </div>
+
+      <div className="space-y-2 pb-3">
+        <div className="flex justify-start">
+          <div className="max-w-[85%] rounded-2xl rounded-ss-sm border border-border bg-background px-3 py-2 text-sm shadow-sm" data-bot-msg="welcome">
+            {tq("botWelcome")}
+          </div>
+        </div>
+        {msgs.map(bubble)}
+        {busy && (
+          <div className="flex justify-start">
+            <div className="flex items-center gap-2 rounded-2xl rounded-ss-sm border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> {tq("botReading")}
+            </div>
+          </div>
+        )}
+
+        {(drafts.length > 0 || cust.name || cust.mobile) && (
+          <div data-bot-draft className="card-surface mt-3 space-y-3 p-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">
+                {tq("botDraft")} {drafts.length > 0 && <span className="text-muted-foreground">({drafts.length})</span>}
+              </h2>
+            </div>
+            <AiCustomerBox cust={cust} onChange={setCust} customers={customers} required />
+            {drafts.length > 0 && <p className="text-xs text-muted-foreground">{tq("aiReview")}</p>}
+            <AiLinesEditor drafts={drafts} onChange={setDrafts} types={types} glassColors={glassColors} />
+            <div className="flex justify-end">
+              <Button onClick={() => void make()} disabled={making || busy || !drafts.length || !!problem}>
+                {making ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <FilePlus2 className="h-4 w-4 me-1" />}
+                {tq("botMake")}
+              </Button>
+            </div>
+          </div>
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {/* Composer, stuck to the bottom like a chat app. */}
+      <div className="sticky bottom-0 -mx-3 border-t border-border bg-background/95 px-3 py-2 backdrop-blur sm:mx-0 sm:rounded-t-xl">
+        {image && (
+          <div className="relative mb-2 inline-block">
+            <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
+            <button
+              type="button"
+              aria-label={tq("aiRemovePhoto")}
+              className="absolute end-1 top-1 rounded-full bg-background/90 p-0.5 shadow"
+              onClick={() => setImage(null)}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        <div className="flex items-end gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              void pickFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-11 w-11 shrink-0 rounded-full"
+            aria-label={tq("botPhoto")}
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+          >
+            <Camera className="h-5 w-5" />
+          </Button>
+          <textarea
+            data-bot-input
+            dir="auto"
+            rows={1}
+            value={text}
+            placeholder={tq("botPlaceholder")}
+            onChange={(e) => {
+              setText(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+            }}
+            onKeyDown={(e) => {
+              // Enter sends on a keyboard with Shift for a new line; phones keep Enter for new lines.
+              if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+          />
+          <Button
+            type="button"
+            size="icon"
+            className="h-11 w-11 shrink-0 rounded-full"
+            aria-label={tq("botSend")}
+            onClick={() => void send()}
+            disabled={busy || (!text.trim() && !image)}
+          >
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />}
+          </Button>
+        </div>
+        <p className="mt-1 text-[11px] text-muted-foreground">{tq("aiPrivacy")}</p>
+      </div>
+    </div>
+  );
+}

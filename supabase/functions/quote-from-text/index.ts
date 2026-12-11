@@ -10,8 +10,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  * app before the text is sent; the sales person types the customer's mobile.
  *
  * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
- * - Only signed-in, active users who make quotations may call it
- *   (verify_jwt is off at the gateway, as for admin-users; checked below).
+ * - Only signed-in, active users who make quotations and have Art Bot on
+ *   (profiles.ai_enabled, 0036) may call it (verify_jwt is off at the
+ *   gateway, as for admin-users; checked below).
  * - Sizes come back AS WRITTEN with the unit if one was written; the app
  *   converts them to millimetres with fixed rules, so the AI does no maths.
  * - GEMINI_MODEL (optional secret) picks the model; default gemini-flash-latest.
@@ -102,8 +103,10 @@ Deno.serve(async (req: Request) => {
     const jwt = (req.headers.get("Authorization") ?? "").replace("Bearer ", "");
     const { data: caller } = await admin.auth.getUser(jwt);
     if (!caller?.user) return json({ error: "not_signed_in" }, 401);
-    const { data: profile } = await admin.from("profiles").select("role, active").eq("id", caller.user.id).single();
-    if (!profile || profile.active === false || profile.role === "technician") return json({ error: "not_allowed" }, 403);
+    const { data: profile } = await admin.from("profiles").select("role, active, ai_enabled").eq("id", caller.user.id).single();
+    if (!profile || profile.active === false || profile.role === "technician" || profile.ai_enabled === false) {
+      return json({ error: "not_allowed" }, 403);
+    }
 
     const body = await req.json().catch(() => ({}));
     const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);

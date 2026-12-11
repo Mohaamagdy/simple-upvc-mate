@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { supabase, type Profile } from "./supabase";
 import { MESH_TYPES } from "./quote";
 import type { MeshType } from "./types";
 
@@ -173,4 +173,30 @@ export async function shrinkImage(file: File): Promise<{ data: string; mimeType:
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   const preview = canvas.toDataURL("image/jpeg", 0.85);
   return { data: preview.split(",")[1], mimeType: "image/jpeg", preview };
+}
+
+/** Art Bot is for everyone but technicians, unless a partner switched it off for the user (0036). */
+export const canUseAi = (p: Profile | null | undefined) => !!p && p.role !== "technician" && p.ai_enabled !== false;
+
+/**
+ * Art Bot → quotation editor: the customer and the reviewed lines, handed over
+ * once through sessionStorage and taken by the new-quotation page.
+ */
+const HANDOFF = "artbot:handoff";
+export type Handoff = { customerId: string; drafts: DraftLine[] };
+export function setHandoff(h: Handoff) {
+  sessionStorage.setItem(HANDOFF, JSON.stringify(h));
+}
+/** Read without removing (safe to call twice); clearHandoff() once it is used. */
+export function peekHandoff(): Handoff | null {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF);
+    const h = raw ? (JSON.parse(raw) as Handoff) : null;
+    return h && typeof h.customerId === "string" && Array.isArray(h.drafts) ? h : null;
+  } catch {
+    return null;
+  }
+}
+export function clearHandoff() {
+  sessionStorage.removeItem(HANDOFF);
 }

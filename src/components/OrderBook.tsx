@@ -1,6 +1,6 @@
-import { useRouterState } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
+import { Bot, Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
@@ -32,6 +32,7 @@ import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { LOST_REASONS } from "@/components/CustomerDetail";
 import { useAuth } from "@/lib/auth";
+import { canUseAi } from "@/lib/quote-ai";
 import { StatusBadge } from "@/components/StatusBadge";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -137,6 +138,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const orders = useStore((s) => s.orders);
   const customers = useStore((s) => s.customers);
   const { profile } = useAuth();
+  const lang = useLang();
   const isSales = profile?.role === "sales";
   const quotes = mode === "quotations";
   const statuses = quotes ? QUOTE_STATUSES : JOB_STATUSES;
@@ -188,6 +190,13 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
         action={
           quotes ? (
             <div className="flex flex-wrap gap-2">
+              {canUseAi(profile) && (
+                <Button variant="outline" asChild>
+                  <Link to="/art-bot">
+                    <Bot className="h-4 w-4 me-1" /> {QUOTE_T[lang].botOpen}
+                  </Link>
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setOpen(true)} disabled={customers.length === 0}>
                 <Upload className="h-4 w-4 me-1" /> {t("quoteFromFile")}
               </Button>
