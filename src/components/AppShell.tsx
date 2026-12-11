@@ -18,6 +18,7 @@ import {
   Settings,
   Tags,
   Bot,
+  BotMessageSquare,
   ShoppingBag,
   Languages,
   LogOut,
@@ -55,6 +56,7 @@ type NavKey =
   | "reports"
   | "priceLists"
   | "artBot"
+  | "moneyBot"
   | "settings";
 
 type NavItem = {
@@ -101,6 +103,7 @@ const navGroups: NavGroup[] = [
   {
     label: { ar: "المالية", en: "Finance" },
     items: [
+      { to: "/money-bot", key: "moneyBot", icon: BotMessageSquare },
       { to: "/treasury", key: "treasury", icon: Landmark },
       { to: "/payments", key: "payments", icon: HandCoins },
       { to: "/expenses", key: "expenses", icon: Receipt },
