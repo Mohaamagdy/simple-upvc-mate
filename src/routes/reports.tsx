@@ -6,7 +6,9 @@ import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
 import { FileSpreadsheet, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { fmtMoney, startOfMonth, startOfWeek } from "@/lib/format";
+import { fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
+import { payrollMonths, payrollRowsIn, payrollTotals, topHours } from "@/lib/payroll-report";
+import { hoursText } from "@/lib/payroll-split";
 import {
   cashForecast,
   equitySnapshot,
@@ -55,6 +57,13 @@ function Reports() {
   const eq = useMemo(() => equitySnapshot(s), [s]);
   const fc = useMemo(() => cashForecast(s), [s]);
   const jobs = useMemo(() => orderProfitability(s, period), [s, period]);
+  // Payroll split into base / overtime / lateness / other (0039).
+  const payRows = useMemo(() => payrollRowsIn(s, period), [s, period]);
+  const pay = useMemo(() => payrollTotals(payRows), [payRows]);
+  const payTrend = useMemo(() => payrollMonths(s, monthISO(period.end)), [s, period]);
+  const topOt = useMemo(() => topHours(s, payRows, "ot"), [s, payRows]);
+  const topLate = useMemo(() => topHours(s, payRows, "late"), [s, payRows]);
+  const hrs = (min: number) => hoursText(min, lang);
 
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "—";
@@ -102,6 +111,24 @@ function Reports() {
     if (pl.cashShortage !== 0) pnl.push([t("cashShortage"), pl.cashShortage]);
     pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("pipelineValue"), pl.pipeline]);
     m.sections.push({ title: t("netProfitReport"), kv: pnl });
+    m.sections.push({
+      title: t("payrollAnalysis"),
+      kv: [
+        [t("payrollBase"), pay.base],
+        [t("overtimePay"), pay.overtime],
+        [t("overtimeHours"), hrs(pay.otMin)],
+        [t("otherAdditions"), pay.otherAdd],
+        [t("latenessDeduction"), pay.late],
+        [t("lateHours"), hrs(pay.lateMin)],
+        [t("otherDeductions"), pay.otherDeduction],
+        [t("payrollCost"), pay.cost],
+      ],
+      table: {
+        headers: [t("month"), t("payrollCost"), t("overtimePay"), t("overtimeHours"), t("producedM2"), t("overtimePerM2")],
+        rows: payTrend.map((r) => [r.month, r.cost, r.overtime, hrs(r.otMin), `${r.area}`, r.otPerM2]),
+      },
+      note: t("payrollAnalysisNote"),
+    });
     m.sections.push({
       title: t("equity"),
       kv: [
@@ -283,7 +310,12 @@ function Reports() {
           tone={pl.grossProfit >= 0 ? "success" : "destructive"}
         />
         <StatCard label={t("totalExpenses")} value={fmtMoney(pl.expenses)} tone="warning" />
-        <StatCard label={t("payroll")} value={fmtMoney(pl.payroll)} tone="warning" />
+        <StatCard
+          label={t("payroll")}
+          value={fmtMoney(pl.payroll)}
+          tone="warning"
+          hint={pay.overtime > 0 ? `${t("overtimePay")} ${fmtMoney(pay.overtime)}` : undefined}
+        />
         <StatCard
           label={t("stockLoss")}
           value={fmtMoney(pl.stockLoss)}
@@ -309,6 +341,79 @@ function Reports() {
           value={fmtMoney(pl.pipeline)}
           hint={t("quotation")}
         />
+      </div>
+
+      {/* ---- Payroll split: base, overtime, lateness (from the fingerprint sheet) ---- */}
+      <h2 className="mt-8 mb-1 font-semibold" data-payroll-analysis>{t("payrollAnalysis")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("payrollAnalysisNote")}</p>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <StatCard label={t("payrollBase")} value={fmtMoney(pay.base)} />
+        <StatCard label={t("overtimePay")} value={fmtMoney(pay.overtime)} tone="warning" hint={hrs(pay.otMin)} />
+        <StatCard label={t("otherAdditions")} value={fmtMoney(pay.otherAdd)} />
+        <StatCard label={t("latenessDeduction")} value={fmtMoney(pay.late)} tone="info" hint={hrs(pay.lateMin)} />
+        <StatCard label={t("otherDeductions")} value={fmtMoney(pay.otherDeduction)} tone="info" />
+        <StatCard label={t("payrollCost")} value={fmtMoney(pay.cost)} tone="primary" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3 mt-4">
+        <div className="card-surface p-4 lg:col-span-2 overflow-x-auto">
+          <div className="text-xs text-muted-foreground mb-2">{t("last6Months")}</div>
+          <table className="w-full text-sm" data-payroll-trend>
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="text-start py-2">{t("month")}</th>
+                <th className="text-start py-2">{t("payrollCost")}</th>
+                <th className="text-start py-2">{t("overtimePay")}</th>
+                <th className="text-start py-2">{t("vsPrevMonth")}</th>
+                <th className="text-start py-2">{t("producedM2")}</th>
+                <th className="text-start py-2">{t("overtimePerM2")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payTrend.map((r, i) => {
+                const prev = i > 0 ? payTrend[i - 1] : null;
+                const diff = prev ? r.overtime - prev.overtime : null;
+                return (
+                  <tr key={r.month} className="border-t border-border">
+                    <td className="py-2" dir="ltr">{r.month}</td>
+                    <td className="py-2">{r.rows ? fmtMoney(r.cost) : "—"}</td>
+                    <td className="py-2">
+                      {r.rows ? fmtMoney(r.overtime) : "—"}
+                      {r.otMin > 0 && <div className="text-[11px] text-muted-foreground">{hrs(r.otMin)}</div>}
+                    </td>
+                    <td className={`py-2 ${diff && diff > 0 ? "text-destructive" : diff && diff < 0 ? "text-emerald-600" : "text-muted-foreground"}`}>
+                      {diff === null || !r.rows || !prev?.rows ? "—" : `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${fmtMoney(Math.abs(diff))}`}
+                    </td>
+                    <td className="py-2" dir="ltr">{r.area ? `${r.area} m²` : "—"}</td>
+                    <td className="py-2">{r.otPerM2 ? fmtMoney(r.otPerM2) : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="card-surface p-4 space-y-4">
+          {pay.fromAttendance === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("noAttendanceYet")}</p>
+          ) : (
+            ([["topOvertime", topOt], ["topLate", topLate]] as const).map(([k, list]) => (
+              <div key={k} data-top={k}>
+                <div className="text-xs text-muted-foreground mb-1">{t(k)}</div>
+                {list.length === 0 ? (
+                  <div className="text-sm text-muted-foreground">—</div>
+                ) : (
+                  list.map((e) => (
+                    <div key={e.employeeId} className="flex items-center justify-between py-1 text-sm">
+                      <span>{e.name}</span>
+                      <span className="text-muted-foreground">
+                        {hrs(e.minutes)} · <span className="font-medium text-foreground">{fmtMoney(e.amount)}</span>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            ))
+          )}
+        </div>
       </div>
 
       {/* ---- What the business is actually worth to the three partners ---- */}

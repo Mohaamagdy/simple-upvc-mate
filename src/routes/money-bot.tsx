@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
+import { Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Printer, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
-import { useLang } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { printAdvanceForm, printReceipt } from "@/lib/print-docs";
+import { custodyReceiptHtml, expenseVoucherHtml, printHtml, salaryReceiptsHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { MONEY_T, type MoneyTKey } from "@/lib/i18n-money";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { confirmDialog } from "@/lib/confirm";
@@ -83,7 +85,15 @@ export const Route = createFileRoute("/money-bot")({
   component: MoneyBotPage,
 });
 
-type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean };
+/** What a saved card can print: the record is looked up again at print time (it carries its voucher number by then). */
+type PrintRef =
+  | { doc: "receipt"; id: string }
+  | { doc: "advance"; id: string }
+  | { doc: "expense"; id: string }
+  | { doc: "supplier"; id: string }
+  | { doc: "custody"; id: string }
+  | { doc: "salary"; ids: string[] };
+type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean; print?: PrintRef };
 type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
 type Msg = {
   id: string;
@@ -110,7 +120,6 @@ const KINDS: MoneyKind[] = [
   "obligationPay",
   "obligationAdd",
   "salary",
-  "payrollAdj",
   "purchase",
   "materials",
   "issue",
@@ -126,6 +135,7 @@ const NO_ACCOUNT_KINDS: MoneyKind[] = ["stage", "materials", "issue", "payrollAd
 
 function MoneyBotPage() {
   const lang = useLang();
+  const t = useT();
   const tm = (k: MoneyTKey) => MONEY_T[lang][k];
   const { profile } = useAuth();
   const s = useStore((x) => x);
@@ -200,6 +210,7 @@ function MoneyBotPage() {
   const answer = (p: Parsed, viaAi = false): Msg => {
     if (p.type === "position") return { id: newId(), from: "bot", text: "", pos: position(s, p.sections) };
     if (p.type === "query") return queryMsg(p.query);
+    if (p.type === "payrollMoved") return { id: newId(), from: "bot", text: tm("payrollAdjMoved") };
     if (p.type === "draft") return { id: newId(), from: "bot", text: `${tm("readyCard")}${viaAi ? ` ${tm("aiUsed")}` : ""}`, card: { draft: withAccount(p.draft), status: "open", ai: viaAi } };
     return { id: newId(), from: "bot", text: ai ? tm("notUnderstood") : `${tm("notUnderstood")}\n${tm("aiOffNote")}`, error: true };
   };
@@ -270,6 +281,32 @@ function MoneyBotPage() {
     scrollDown();
   };
 
+  const printDoc = (ref: PrintRef) => {
+    const st = getState();
+    const tt = (k: string) => t(k as TKey);
+    let ok = false;
+    if (ref.doc === "receipt") {
+      const p = st.payments.find((x) => x.id === ref.id);
+      ok = !!p && printReceipt(st, p, tt, lang);
+    } else if (ref.doc === "advance") {
+      const a = st.advances.find((x) => x.id === ref.id);
+      ok = !!a && printAdvanceForm(st, a, tt, lang);
+    } else if (ref.doc === "expense") {
+      const e = st.expenses.find((x) => x.id === ref.id);
+      ok = !!e && printHtml(expenseVoucherHtml(st, e, lang));
+    } else if (ref.doc === "supplier") {
+      const p = st.supplierPayments.find((x) => x.id === ref.id);
+      ok = !!p?.voucherNo && printHtml(supplierVoucherHtml(st, p.voucherNo, lang));
+    } else if (ref.doc === "custody") {
+      const tr = st.transfers.find((x) => x.id === ref.id);
+      ok = !!tr && printHtml(custodyReceiptHtml(st, tr, lang));
+    } else {
+      const rows = st.payroll.filter((x) => ref.ids.includes(x.id));
+      ok = printHtml(salaryReceiptsHtml(st, rows, lang));
+    }
+    if (!ok) toast.error(t("popupBlocked"));
+  };
+
   const setCard = (id: string, f: (c: Card) => Card) => setMsgs((m) => m.map((x) => (x.id === id && x.card ? { ...x, card: f(x.card) } : x)));
 
   const commit = async (id: string, d: MoneyDraft) => {
@@ -277,27 +314,34 @@ function MoneyBotPage() {
     const name = (list: { id: string; name: string }[], x: string | null) => list.find((y) => y.id === x)?.name ?? "";
     let result = "";
     let after: Msg | null = null;
+    let print: PrintRef | undefined;
     switch (d.kind) {
       case "expense":
-        await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId });
+        print = { doc: "expense", id: await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId }) };
         result = fill(tm("r_expense"), { amount: fmtMoney(d.amount), category: d.category });
         break;
       case "supplier": {
+        // One payment spread over several invoices is still one voucher.
+        const batchId = crypto.randomUUID();
+        let first = "";
         for (const part of allocate(st, d.supplierId!, d.amount).parts) {
-          await addSupplierPayment({ purchaseId: part.purchaseId, amount: part.amount, date: d.date, note: d.note, accountId: d.accountId });
+          const pid = await addSupplierPayment({ purchaseId: part.purchaseId, amount: part.amount, date: d.date, note: d.note, accountId: d.accountId, batchId }, { refresh: false });
+          first ||= pid;
         }
+        await refreshAll();
+        if (first) print = { doc: "supplier", id: first };
         const left = openPurchases(getState(), d.supplierId!).reduce((a, p) => a + p.total - p.paid, 0);
         result = fill(tm("r_supplier"), { amount: fmtMoney(d.amount), name: name(st.suppliers, d.supplierId), left: fmtMoney(left) });
         break;
       }
       case "collect": {
-        await addPayment({ orderId: d.orderId!, amount: d.amount, date: d.date, note: d.note, accountId: d.accountId });
+        print = { doc: "receipt", id: await addPayment({ orderId: d.orderId!, amount: d.amount, date: d.date, note: d.note, accountId: d.accountId }) };
         const o = getState().orders.find((x) => x.id === d.orderId);
         result = fill(tm("r_collect"), { amount: fmtMoney(d.amount), name: name(st.customers, d.customerId), left: fmtMoney(o ? o.total - o.paid : 0) });
         break;
       }
       case "advance":
-        await addAdvance({
+        print = { doc: "advance", id: await addAdvance({
           date: d.date,
           employeeId: d.employeeId!,
           amount: d.amount,
@@ -307,7 +351,7 @@ function MoneyBotPage() {
           startMonth: nextMonth(),
           accountId: d.accountId,
           isOpening: false,
-        });
+        }) };
         result = fill(tm("r_advance"), { amount: fmtMoney(d.amount), name: name(st.employees, d.employeeId), installment: fmtMoney(advanceInstallment(d)) });
         break;
       case "stage": {
@@ -328,7 +372,7 @@ function MoneyBotPage() {
       }
       case "obligationPay": {
         const o = st.fixedObligations.find((x) => x.id === d.obligationId)!;
-        await addExpense({
+        print = { doc: "expense", id: await addExpense({
           date: d.date,
           category: obligationCategory(o, st.expenseCategories),
           amount: d.amount,
@@ -337,7 +381,7 @@ function MoneyBotPage() {
           orderId: null,
           obligationId: o.id,
           obligationMonth: d.month,
-        });
+        }) };
         result = fill(tm("r_obligationPay"), { amount: fmtMoney(d.amount), name: o.name, month: d.month });
         break;
       }
@@ -358,51 +402,38 @@ function MoneyBotPage() {
         break;
       case "custodyOut": {
         const to = await custodyAccountFor(d.person);
-        await addTransfer({ fromAccountId: d.accountId!, toAccountId: to, amount: d.amount, fee: 0, date: d.date, note: d.note });
+        print = { doc: "custody", id: await addTransfer({ fromAccountId: d.accountId!, toAccountId: to, amount: d.amount, fee: 0, date: d.date, note: d.note }) };
         result = fill(tm("r_custodyOut"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), to)) });
         break;
       }
       case "custodySpend": {
         const acct = custodyAccountOf(st, d.person)!;
-        await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: acct.id, orderId: d.orderId });
+        print = { doc: "expense", id: await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: acct.id, orderId: d.orderId }) };
         result = fill(tm("r_custodySpend"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), acct.id)) });
         break;
       }
       case "custodyBack": {
         const acct = custodyAccountOf(st, d.person)!;
-        await addTransfer({ fromAccountId: acct.id, toAccountId: d.accountId!, amount: d.amount, fee: 0, date: d.date, note: d.note });
+        print = { doc: "custody", id: await addTransfer({ fromAccountId: acct.id, toAccountId: d.accountId!, amount: d.amount, fee: 0, date: d.date, note: d.note }) };
         result = fill(tm("r_custodyBack"), { amount: fmtMoney(d.amount), name: d.person, balance: fmtMoney(custodyBalance(getState(), acct.id)) });
         break;
       }
       case "salary": {
         const rows = salaryRows(st, d);
         const paidAt = new Date().toISOString();
+        const ids: string[] = [];
         for (const r of rows) {
-          if (r.entryId) await updatePayrollEntry(r.entryId, { paidAt, accountId: d.accountId });
-          else {
+          if (r.entryId) {
+            await updatePayrollEntry(r.entryId, { paidAt, accountId: d.accountId }, { refresh: false });
+            ids.push(r.entryId);
+          } else {
             const e = st.employees.find((x) => x.id === r.employeeId)!;
-            await addPayrollEntry({ employeeId: e.id, month: d.month, salary: e.baseSalary, bonus: 0, deduction: 0, advanceDeduction: r.advanceDeduction, paidAt, accountId: d.accountId });
+            ids.push(await addPayrollEntry({ employeeId: e.id, month: d.month, salary: e.baseSalary, bonus: 0, deduction: 0, advanceDeduction: r.advanceDeduction, paidAt, accountId: d.accountId }, { refresh: false }));
           }
         }
+        await refreshAll();
+        if (ids.length) print = { doc: "salary", ids };
         result = fill(tm("r_salary"), { n: rows.length, month: d.month, total: fmtMoney(rows.reduce((a, r) => a + r.net, 0)) });
-        break;
-      }
-      case "payrollAdj": {
-        const e = st.employees.find((x) => x.id === d.employeeId)!;
-        const row = st.payroll.find((r) => r.employeeId === e.id && r.month === d.month);
-        if (row) {
-          await updatePayrollEntry(row.id, d.adj === "bonus" ? { bonus: row.bonus + d.amount } : { deduction: row.deduction + d.amount });
-        } else {
-          await addPayrollEntry({
-            employeeId: e.id,
-            month: d.month,
-            salary: e.baseSalary,
-            bonus: d.adj === "bonus" ? d.amount : 0,
-            deduction: d.adj === "deduction" ? d.amount : 0,
-            advanceDeduction: 0,
-          });
-        }
-        result = fill(tm(d.adj === "bonus" ? "r_bonus" : "r_deduction"), { amount: fmtMoney(d.amount), name: e.name, month: d.month });
         break;
       }
       case "purchase": {
@@ -428,7 +459,7 @@ function MoneyBotPage() {
             toast.error(tm("photoNotSaved"));
           }
         }
-        if (d.paidNow > 0) await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId });
+        if (d.paidNow > 0) print = { doc: "supplier", id: await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId }) };
         result = fill(tm("r_purchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), n: items.length });
         const got = new Set(items.map((x) => x.itemId));
         if (waitingWithStock(getState()).some((w) => got.has(w.reservation.itemId))) after = { id: newId(), from: "bot", text: tm("waitingAfterPurchase"), live: "waiting" };
@@ -451,7 +482,7 @@ function MoneyBotPage() {
     }
     if (d.accountId && acctKey && !NO_ACCOUNT_KINDS.includes(d.kind)) localStorage.setItem(acctKey, d.accountId);
     photos.current.delete(id);
-    setCard(id, (c) => ({ ...c, status: "done", draft: d }));
+    setCard(id, (c) => ({ ...c, status: "done", draft: d, print }));
     setMsgs((m) => [...m, { id: newId(), from: "bot", text: `✓ ${result}` }, ...(after ? [after] : [])]);
     scrollDown();
   };
@@ -518,6 +549,7 @@ function MoneyBotPage() {
             onChange={(d) => setCard(m.id, (c) => ({ ...c, draft: d }))}
             onCancel={() => setCard(m.id, (c) => ({ ...c, status: "cancelled" }))}
             onConfirm={(d) => commit(m.id, d)}
+            onPrint={printDoc}
           />
         </>,
         false,
@@ -653,6 +685,7 @@ function DraftCard({
   onChange,
   onCancel,
   onConfirm,
+  onPrint,
 }: {
   card: Card;
   s: AppState;
@@ -661,6 +694,7 @@ function DraftCard({
   onChange: (d: MoneyDraft) => void;
   onCancel: () => void;
   onConfirm: (d: MoneyDraft) => Promise<void>;
+  onPrint: (ref: PrintRef) => void;
 }) {
   const [saving, setSaving] = useState(false);
   const d = card.draft;
@@ -697,6 +731,12 @@ function DraftCard({
           {money > 0 && ` — ${fmtMoney(money)}`}
         </span>
         <span className="ms-auto text-xs text-muted-foreground">{tm(card.status === "done" ? "done" : "cancelled")}</span>
+        {card.status === "done" && card.print && (
+          <Button size="sm" variant="outline" className="h-7 px-2" data-money-print={card.print.doc} onClick={() => onPrint(card.print!)}>
+            <Printer className="h-3.5 w-3.5 me-1" />
+            {tm("print")}
+          </Button>
+        )}
       </div>
     );
   }
@@ -1303,7 +1343,7 @@ function ProductionCard({ r, prev, tm }: { r: ProductionReport; prev: Production
         </div>
       )}
       {row(tm("prodPerDay"), `${r.areaPerDay} m² / ${fill(tm("daysN"), { n: r.days })}`, "perDay")}
-      {r.staff > 0 && row(tm("prodPerStaff"), `${r.areaPerStaffDay} m²`, "perStaff")}
+      {r.staffDays > 0 && row(r.fromAttendance ? tm("prodPerStaffAtt") : tm("prodPerStaff"), `${r.areaPerStaffDay} m²`, "perStaff")}
       <p className="pt-1 text-[11px] text-muted-foreground">
         {fill(tm("prodPrev"), { month: prev.month, area: prev.area, windows: prev.windows })}
         {r.untyped > 0 && ` ${fill(tm("prodUntyped"), { n: r.untyped })}`} {tm("prodNote")}

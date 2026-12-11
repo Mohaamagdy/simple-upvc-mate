@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
-import { Download, Eye, FileText, Plus, Trash2, Upload } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
+import { getState, useStore } from "@/lib/store";
 import {
   addPurchase,
   addPurchaseAttachment,
@@ -11,7 +11,8 @@ import {
   deleteSupplierPayment,
   getAttachmentUrl,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -533,6 +534,7 @@ function PurchaseDetail({
   onClose: () => void;
 }) {
   const t = useT();
+  const lang = useLang();
   const purchases = useStore((s) => s.purchases);
   const suppliers = useStore((s) => s.suppliers);
   const accounts = useStore((s) => s.accounts);
@@ -691,13 +693,29 @@ function PurchaseDetail({
                         : t("noAccount")}
                     </div>
                   </div>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    onClick={() => void deleteSupplierPayment(p.id)}
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
+                  <div className="flex shrink-0 items-center">
+                    {p.voucherNo ? (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        data-print-supplier={p.voucherNo}
+                        title={`${t("print")} ${p.voucherNo}`}
+                        aria-label={t("print")}
+                        onClick={() =>
+                          printHtml(supplierVoucherHtml(getState(), p.voucherNo!, lang))
+                        }
+                      >
+                        <Printer className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => void deleteSupplierPayment(p.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>

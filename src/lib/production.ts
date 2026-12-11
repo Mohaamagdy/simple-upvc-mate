@@ -168,8 +168,12 @@ export interface ProductionReport {
   byType: { type: string; windows: number; area: number }[];
   days: number;
   areaPerDay: number;
-  /** Active employees (the app has no per-day attendance yet). */
+  /** Active employees. */
   staff: number;
+  /** Person-days worked: from the saved fingerprint sheet when there is one, else days × staff. */
+  staffDays: number;
+  /** staffDays came from saved attendance (0039), not an estimate. */
+  fromAttendance: boolean;
   areaPerStaffDay: number;
   /** Jobs whose windows come from the typed count (no quotation built in the app). */
   untyped: number;
@@ -198,6 +202,12 @@ export function productionReport(s: AppState, month: string): ProductionReport {
   const area = Math.round(done.reduce((a, o) => a + (o.totalArea ?? 0), 0) * 100) / 100;
   const days = workingDays(month);
   const staff = s.employees.filter((e) => e.active).length;
+  // A worked day = present on a workday, or overtime on a Friday/holiday.
+  const worked = s.attendanceDays.filter(
+    (d) => d.month === month && (d.status === "ok" || (d.dayType !== "work" && d.otMin > 0)),
+  ).length;
+  const fromAttendance = worked > 0;
+  const staffDays = fromAttendance ? worked : days * staff;
   return {
     month,
     jobs: done.length,
@@ -207,7 +217,9 @@ export function productionReport(s: AppState, month: string): ProductionReport {
     days,
     areaPerDay: days ? Math.round((area / days) * 100) / 100 : 0,
     staff,
-    areaPerStaffDay: days && staff ? Math.round((area / days / staff) * 1000) / 1000 : 0,
+    staffDays,
+    fromAttendance,
+    areaPerStaffDay: staffDays ? Math.round((area / staffDays) * 1000) / 1000 : 0,
     untyped,
   };
 }

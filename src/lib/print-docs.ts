@@ -15,21 +15,21 @@ import { PRINT_MARK, brandName } from "./brand";
 
 type T = (k: string) => string;
 
-const esc = (v: unknown) =>
+export const esc = (v: unknown) =>
   String(v ?? "").replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string,
   );
 
-const money = (n: number, lang: "ar" | "en") =>
+export const money = (n: number, lang: "ar" | "en") =>
   `${n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${lang === "ar" ? "ج.م" : "EGP"}`;
 
-const day = (d: string, lang: "ar" | "en") =>
+export const day = (d: string, lang: "ar" | "en") =>
   new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", {
     day: "numeric", month: "long", year: "numeric",
   });
 
-function page(lang: "ar" | "en", title: string, body: string, s: AppState, size: "A4" | "A5" | "A4 landscape" = "A4"): string {
+export function page(lang: "ar" | "en", title: string, body: string, s: AppState, size: "A4" | "A5" | "A4 landscape" = "A4"): string {
   const rtl = lang === "ar";
   const c = s.company;
   return `<!doctype html>
@@ -58,6 +58,11 @@ function page(lang: "ar" | "en", title: string, body: string, s: AppState, size:
   .words { background: #F7F8FA; padding: 6px 10px; border-radius: 4px; }
   .sign { display: flex; justify-content: space-between; margin-top: 26px; }
   .sign div { width: 40%; border-top: 1px solid #111827; text-align: center; padding-top: 4px; color: #374151; }
+  .sign.three div { width: 28%; }
+  .lines td.k { color: #374151; }
+  .lines tr.net td { font-weight: 700; background: #FEF7E6; }
+  .slip { page-break-after: always; }
+  .slip:last-child { page-break-after: auto; }
   .copy { font-size: 10px; color: #6B7280; text-align: center; margin-top: 6px; }
   .cut { border-top: 1px dashed #9CA3AF; margin: 6mm 0; }
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
@@ -84,7 +89,7 @@ ${body.replaceAll("%%HEADER%%", `<header>
 </html>`;
 }
 
-function open(html: string): boolean {
+export function open(html: string): boolean {
   const w = window.open("", "_blank");
   if (!w) return false;
   w.document.open();

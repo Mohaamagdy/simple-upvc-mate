@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ArrowLeftRight, Pencil, Plus, Trash2, Wallet } from "lucide-react";
+import { ArrowLeftRight, Pencil, Plus, Printer, Trash2, Wallet } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addAccount,
@@ -11,7 +11,8 @@ import {
   deleteTransfer,
   updateAccount,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { custodyReceiptHtml, printHtml } from "@/lib/print-vouchers";
 import { confirmDialog } from "@/lib/confirm";
 import type { TKey } from "@/lib/i18n";
 import { fmtDate, fmtMoney, startOfMonth, todayISO } from "@/lib/format";
@@ -67,6 +68,7 @@ const emptyAccount = (): Omit<Account, "id"> => ({
 
 function Treasury() {
   const t = useT();
+  const lang = useLang();
   const s = useStore((x) => x);
   const [counting, setCounting] = useState<Account | null>(null);
   const [statementOf, setStatementOf] = useState<Account | null>(null);
@@ -160,6 +162,15 @@ function Treasury() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  // A custody handover/return carries its own voucher number; both of its
+  // ledger rows (out of one account, into the other) print the same receipt.
+  const custodyTransfer = (entry: LedgerEntry) => {
+    if (entry.kind !== "transfer_in" && entry.kind !== "transfer_out") return null;
+    const rawId = entry.id.replace(/^trf-(in|out|fee)-/, "");
+    const tr = s.transfers.find((x) => x.id === rawId);
+    return tr?.voucherNo ? tr : null;
   };
 
   const canDelete = (k: LedgerKind) =>
@@ -343,7 +354,22 @@ function Treasury() {
                     {e.direction === "in" ? "+" : "−"}
                     {fmtMoney(e.amount)}
                   </td>
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
+                    {(() => {
+                      const tr = custodyTransfer(e);
+                      return tr ? (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          data-print-custody={tr.voucherNo}
+                          title={`${t("print")} ${tr.voucherNo}`}
+                          aria-label={t("print")}
+                          onClick={() => printHtml(custodyReceiptHtml(s, tr, lang))}
+                        >
+                          <Printer className="h-4 w-4" />
+                        </Button>
+                      ) : null;
+                    })()}
                     {canDelete(e.kind) && (
                       <Button
                         size="icon"

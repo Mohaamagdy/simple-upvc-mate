@@ -6,6 +6,7 @@ import { quoteInMm } from "./quote";
 import type {
   Account,
   AccountTransfer,
+  AttendanceDay,
   AppUser,
   CapitalMovement,
   CashCount,
@@ -123,6 +124,7 @@ const mapTransfer = (r: any): AccountTransfer => ({
   fee: Number(r.fee),
   date: r.date,
   note: r.note,
+  voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
 });
 
 const mapCapital = (r: any): CapitalMovement => ({
@@ -193,6 +195,8 @@ const mapSupplierPayment = (r: any): SupplierPayment => ({
   date: r.date,
   note: r.note,
   accountId: r.account_id ?? null,
+  voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
+  batchId: r.batch_id ?? null,
 });
 
 const mapExpense = (r: any): Expense => ({
@@ -205,6 +209,20 @@ const mapExpense = (r: any): Expense => ({
   orderId: r.order_id ?? null,
   obligationId: r.obligation_id ?? null,
   obligationMonth: r.obligation_month ?? null,
+  voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
+});
+
+const mapAttendanceDay = (r: any): AttendanceDay => ({
+  id: r.id,
+  employeeId: r.employee_id,
+  month: r.month,
+  date: r.date,
+  dayType: r.day_type,
+  inMin: r.in_min ?? null,
+  outMin: r.out_min ?? null,
+  lateMin: Number(r.late_min ?? 0),
+  otMin: Number(r.ot_min ?? 0),
+  status: r.status,
 });
 
 const mapObligation = (r: any): FixedObligation => ({
@@ -251,6 +269,14 @@ const mapPayroll = (r: any): PayrollEntry => ({
   paidAt: r.paid_at ?? undefined,
   accountId: r.account_id ?? null,
   advanceDeduction: Number(r.advance_deduction ?? 0),
+  voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
+  fromAttendance: r.from_attendance === true,
+  daysPresent: r.days_present ?? null,
+  otMin: Number(r.ot_min ?? 0),
+  otAmount: Number(r.ot_amount ?? 0),
+  lateMin: Number(r.late_min ?? 0),
+  lateAmount: Number(r.late_amount ?? 0),
+  otherDeduction: Number(r.other_deduction ?? 0),
 });
 
 const mapAdvance = (r: any): EmployeeAdvance => ({
@@ -303,13 +329,22 @@ async function currentUserRole(): Promise<UserRole | null> {
  */
 const PAGE_SIZE = 1000;
 
+/** First month of fingerprint days loaded: the last 13 months. */
+function attendanceSince(): string {
+  const d = new Date();
+  d.setMonth(d.getMonth() - 12);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
 async function selectAll(
   table: string,
   orderBy?: string,
+  sinceMonth?: string,
 ): Promise<{ data: any[] | null; error: { message: string } | null }> {
   const rows: any[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     let q = supabase.from(table).select("*");
+    if (sinceMonth) q = q.gte("month", sinceMonth);
     if (orderBy) q = q.order(orderBy);
     const { data, error } = await q.order("id").range(from, from + PAGE_SIZE - 1);
     if (error) return { data: null, error };
@@ -402,6 +437,7 @@ async function refreshForTechnician(): Promise<void> {
     advanceRepayments: [],
     fixedObligations: [],
     materialReservations: [],
+    attendanceDays: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
       id: r.id,
       name: r.name,
@@ -433,7 +469,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress,
+    advs, advPays, obls, ress, attDays,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -464,9 +500,11 @@ export async function refreshAll(): Promise<void> {
     selectAll("advance_repayments", "date"),
     selectAll("fixed_obligations", "created_at"),
     selectAll("material_reservations", "created_at"),
+    // The fingerprint days of the last 13 months (older months keep their payroll totals).
+    selectAll("attendance_days", "date", attendanceSince()),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -619,6 +657,7 @@ export async function refreshAll(): Promise<void> {
     advanceRepayments: (advPays.data ?? []).map(mapAdvanceRepayment),
     fixedObligations: (obls.data ?? []).map(mapObligation),
     materialReservations: (ress.data ?? []).map(mapReservation),
+    attendanceDays: (attDays.data ?? []).map(mapAttendanceDay),
     expenseCategories:
       expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
     inventoryCategories:
@@ -1073,13 +1112,14 @@ export async function addStocktake(s: {
 export type NewPayment = Pick<Payment, "orderId" | "amount" | "date" | "note" | "accountId">;
 
 /** A partner/accountant records money that really arrived: confirmed. */
-export async function addPayment(p: NewPayment) {
-  const { error } = await supabase.from("payments").insert({
+export async function addPayment(p: NewPayment): Promise<string> {
+  const { data, error } = await supabase.from("payments").insert({
     order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
-  });
+  }).select("id").single();
   fail(error);
   await refreshAll();
+  return data!.id as string;
 }
 
 /**
@@ -1211,13 +1251,15 @@ export async function deletePurchase(id: string) {
   await refreshAll();
 }
 
-export async function addSupplierPayment(p: Omit<SupplierPayment, "id">) {
-  const { error } = await supabase.from("supplier_payments").insert({
+export async function addSupplierPayment(p: Omit<SupplierPayment, "id">, opts: { refresh?: boolean } = {}): Promise<string> {
+  const { data, error } = await supabase.from("supplier_payments").insert({
     purchase_id: p.purchaseId, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
-  });
+    ...(p.batchId ? { batch_id: p.batchId } : {}),
+  }).select("id").single();
   fail(error);
-  await refreshAll();
+  if (opts.refresh !== false) await refreshAll();
+  return data!.id as string;
 }
 
 export async function deleteSupplierPayment(id: string) {
@@ -1228,15 +1270,16 @@ export async function deleteSupplierPayment(id: string) {
 
 // ---------- expenses ----------
 
-export async function addExpense(e: Omit<Expense, "id">) {
-  const { error } = await supabase.from("expenses").insert({
+export async function addExpense(e: Omit<Expense, "id">): Promise<string> {
+  const { data, error } = await supabase.from("expenses").insert({
     date: e.date, category: e.category, amount: e.amount, description: e.description,
     account_id: e.accountId ?? null,
     order_id: e.orderId ?? null,
     ...(e.obligationId ? { obligation_id: e.obligationId, obligation_month: e.obligationMonth ?? null } : {}),
-  });
+  }).select("id").single();
   fail(error);
   await refreshAll();
+  return data!.id as string;
 }
 
 export async function deleteExpense(id: string) {
@@ -1289,18 +1332,33 @@ export async function deleteEmployee(id: string) {
   await refreshAll();
 }
 
-export async function addPayrollEntry(p: Omit<PayrollEntry, "id">) {
-  const { error } = await supabase.from("payroll_entries").insert({
+/** The fingerprint breakdown of a payroll row (0039), when it has one. */
+function breakdownRow(p: Partial<PayrollEntry>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (p.fromAttendance !== undefined) out.from_attendance = p.fromAttendance;
+  if (p.daysPresent !== undefined) out.days_present = p.daysPresent;
+  if (p.otMin !== undefined) out.ot_min = p.otMin;
+  if (p.otAmount !== undefined) out.ot_amount = p.otAmount;
+  if (p.lateMin !== undefined) out.late_min = p.lateMin;
+  if (p.lateAmount !== undefined) out.late_amount = p.lateAmount;
+  if (p.otherDeduction !== undefined) out.other_deduction = p.otherDeduction;
+  return out;
+}
+
+export async function addPayrollEntry(p: Omit<PayrollEntry, "id">, opts: { refresh?: boolean } = {}): Promise<string> {
+  const { data, error } = await supabase.from("payroll_entries").insert({
     employee_id: p.employeeId, month: p.month, salary: p.salary,
     bonus: p.bonus, deduction: p.deduction, paid_at: p.paidAt ?? null,
     account_id: p.accountId ?? null, advance_deduction: p.advanceDeduction ?? 0,
-  });
+    ...breakdownRow(p),
+  }).select("id").single();
   fail(error);
-  await refreshAll();
+  if (opts.refresh !== false) await refreshAll();
+  return data!.id as string;
 }
 
-export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
-  const patch: Record<string, unknown> = {};
+export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>, opts: { refresh?: boolean } = {}) {
+  const patch: Record<string, unknown> = { ...breakdownRow(p) };
   if (p.salary !== undefined) patch.salary = p.salary;
   if (p.bonus !== undefined) patch.bonus = p.bonus;
   if (p.deduction !== undefined) patch.deduction = p.deduction;
@@ -1309,7 +1367,31 @@ export async function updatePayrollEntry(id: string, p: Partial<PayrollEntry>) {
   if ("accountId" in p) patch.account_id = p.accountId ?? null;
   const { error } = await supabase.from("payroll_entries").update(patch).eq("id", id);
   fail(error);
-  await refreshAll();
+  if (opts.refresh !== false) await refreshAll();
+}
+
+/**
+ * One employee's fingerprint days for a month, as saved from the sheet:
+ * the month's old days are replaced (0039).
+ */
+export async function saveAttendanceDays(employeeId: string, month: string, days: Omit<AttendanceDay, "id" | "employeeId" | "month">[]) {
+  const del = await supabase.from("attendance_days").delete().eq("employee_id", employeeId).eq("month", month);
+  fail(del.error);
+  if (!days.length) return;
+  const { error } = await supabase.from("attendance_days").insert(
+    days.map((d) => ({
+      employee_id: employeeId,
+      month,
+      date: d.date,
+      day_type: d.dayType,
+      in_min: d.inMin,
+      out_min: d.outMin,
+      late_min: d.lateMin,
+      ot_min: d.otMin,
+      status: d.status,
+    })),
+  );
+  fail(error);
 }
 
 export async function deletePayrollEntry(id: string) {
@@ -1538,9 +1620,9 @@ export async function deleteAccount(id: string) {
   await refreshAll();
 }
 
-export async function addTransfer(t: Omit<AccountTransfer, "id">) {
+export async function addTransfer(t: Omit<AccountTransfer, "id">): Promise<string> {
   const { data: u } = await supabase.auth.getUser();
-  const { error } = await supabase.from("account_transfers").insert({
+  const { data, error } = await supabase.from("account_transfers").insert({
     from_account_id: t.fromAccountId,
     to_account_id: t.toAccountId,
     amount: t.amount,
@@ -1548,9 +1630,10 @@ export async function addTransfer(t: Omit<AccountTransfer, "id">) {
     date: t.date,
     note: t.note,
     created_by: u?.user?.id ?? null,
-  });
+  }).select("id").single();
   fail(error);
   await refreshAll();
+  return data!.id as string;
 }
 
 export async function deleteTransfer(id: string) {

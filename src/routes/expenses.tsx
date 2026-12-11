@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { Plus, Printer, Trash2 } from "lucide-react";
+import { getState, useStore } from "@/lib/store";
+import { expenseVoucherHtml, printHtml } from "@/lib/print-vouchers";
 import { addExpense, deleteExpense } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -35,6 +36,7 @@ const NO_JOB = "__overhead__";
 
 function Expenses() {
   const t = useT();
+  const lang = useLang();
   const expenses = useStore((s) => s.expenses);
   const cats = useStore((s) => s.expenseCategories);
   const accounts = useStore((s) => s.accounts);
@@ -157,7 +159,19 @@ function Expenses() {
                       {accountName(e.accountId)}
                     </td>
                     <td className="p-3 font-medium">{fmtMoney(e.amount)}</td>
-                    <td className="p-3">
+                    <td className="p-3 whitespace-nowrap">
+                      {e.voucherNo ? (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          data-print-expense={e.voucherNo}
+                          title={`${t("print")} ${e.voucherNo}`}
+                          aria-label={t("print")}
+                          onClick={() => printHtml(expenseVoucherHtml(getState(), e, lang))}
+                        >
+                          <Printer className="h-4 w-4" />
+                        </Button>
+                      ) : null}
                       <Button variant="ghost" size="icon" onClick={() => remove(e.id)}>
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>

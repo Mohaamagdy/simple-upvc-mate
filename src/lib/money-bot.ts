@@ -110,7 +110,9 @@ export type Parsed =
   | { type: "draft"; draft: MoneyDraft }
   | { type: "position"; sections: Section[] }
   | { type: "query"; query: Query }
-  | { type: "unknown"; amount: number };
+  | { type: "unknown"; amount: number }
+  /** Overtime / deductions now live in the fingerprint sheet on the payroll page. */
+  | { type: "payrollMoved" };
 
 // ---------- months ----------
 
@@ -527,6 +529,9 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   else if (amount <= 0 && has(t, RE_QUERY)) return { type: "position", sections: querySections(t) };
 
   if (!kind) return { type: "unknown", amount };
+  // Saving the fingerprint sheet rewrites a month's bonus/deduction, so an
+  // overtime or deduction typed here would be silently lost: point to the sheet.
+  if (kind === "payrollAdj") return { type: "payrollMoved" };
 
   const d = blankDraft(kind, s);
   d.amount = kind === "stage" || kind === "materials" || kind === "issue" || kind === "salary" ? 0 : amount;
@@ -612,12 +617,6 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       d.month = named ?? thisMonth();
       d.employeeId = employee.id;
       d.allEmployees = !employee.id && !employee.ambiguous.length;
-      ambiguous.push(...employee.ambiguous);
-      break;
-    case "payrollAdj":
-      d.adj = has(t, RE_DEDUCT) && !has(t, RE_BONUS) ? "deduction" : "bonus";
-      d.month = named ?? thisMonth();
-      d.employeeId = employee.id;
       ambiguous.push(...employee.ambiguous);
       break;
     case "purchase": {

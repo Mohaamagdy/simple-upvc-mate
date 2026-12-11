@@ -32,6 +32,7 @@ const defaultState: AppState = {
   advanceRepayments: [],
   fixedObligations: [],
   materialReservations: [],
+  attendanceDays: [],
   expenseCategories: [
     "الإيجار",
     "الرواتب",

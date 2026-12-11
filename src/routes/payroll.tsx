@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { brandName } from "@/lib/brand";
 import { useMemo, useRef, useState } from "react";
-import { Banknote, ChevronDown, ChevronRight, FileDown, Plus, Trash2, Upload } from "lucide-react";
+import { Banknote, ChevronDown, ChevronRight, FileDown, FolderOpen, Plus, Printer, Trash2, Upload } from "lucide-react";
 import { useStore, getState } from "@/lib/store";
 import {
   maxAdvanceDeduction,
@@ -11,8 +11,12 @@ import {
 import {
   addPayrollEntry,
   deletePayrollEntry,
+  refreshAll,
+  saveAttendanceDays,
   updatePayrollEntry,
 } from "@/lib/db";
+import { printHtml, salaryReceiptsHtml } from "@/lib/print-vouchers";
+import { hoursText } from "@/lib/payroll-split";
 import { useT, useLang } from "@/lib/i18n";
 import { openAttendanceReport } from "@/lib/attendance-report";
 import { confirmDialog } from "@/lib/confirm";
@@ -160,6 +164,10 @@ function Payroll() {
   };
 
   const totalNet = rows.reduce((a, r) => a + payrollNet(r), 0);
+  const paidRows = rows.filter((r) => r.voucherNo != null);
+  const printSalaries = (list: typeof rows) => {
+    if (!printHtml(salaryReceiptsHtml(getState(), list, lang))) toast.error(t("popupBlocked"));
+  };
 
   /** Printable summary of the month's saved payroll → "Save as PDF". */
   const exportSavedPdf = () => {
@@ -211,6 +219,14 @@ function Payroll() {
               disabled={rows.length === 0}
             >
               <FileDown className="h-4 w-4 me-1" /> {t("exportPdf")}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => printSalaries(paidRows)}
+              disabled={paidRows.length === 0}
+              data-print-salaries
+            >
+              <Printer className="h-4 w-4 me-1" /> {lang === "ar" ? "إيصالات المرتبات" : "Salary receipts"}
             </Button>
             <Button
               onClick={() => {
@@ -284,9 +300,21 @@ function Payroll() {
                 <tr key={r.id} className="border-t border-border">
                   <td className="p-3 font-medium">{empName(r.employeeId)}</td>
                   <td className="p-3">{fmtMoney(r.salary)}</td>
-                  <td className="p-3 text-success">{fmtMoney(r.bonus)}</td>
+                  <td className="p-3 text-success">
+                    {fmtMoney(r.bonus)}
+                    {r.fromAttendance && (r.otMin ?? 0) > 0 && (
+                      <span className="block text-xs text-muted-foreground">
+                        {lang === "ar" ? "أوفر تايم" : "Overtime"} {hoursText(r.otMin ?? 0, lang)}
+                      </span>
+                    )}
+                  </td>
                   <td className="p-3 text-destructive">
                     {fmtMoney(r.deduction)}
+                    {r.fromAttendance && (r.lateMin ?? 0) > 0 && (
+                      <span className="block text-xs text-muted-foreground">
+                        {lang === "ar" ? "تأخير" : "Late"} {hoursText(r.lateMin ?? 0, lang)}
+                      </span>
+                    )}
                   </td>
                   <td className="p-3 text-destructive">
                     {r.advanceDeduction > 0 ? fmtMoney(r.advanceDeduction) : "—"}
@@ -313,7 +341,18 @@ function Payroll() {
                       </Button>
                     )}
                   </td>
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
+                    {r.voucherNo != null && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={`${lang === "ar" ? "إيصال مرتب" : "Salary receipt"} ${r.voucherNo}`}
+                        data-print-salary={r.voucherNo}
+                        onClick={() => printSalaries([r])}
+                      >
+                        <Printer className="h-4 w-4" />
+                      </Button>
+                    )}
                     <Button variant="ghost" size="icon" onClick={() => remove(r.id)}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
@@ -558,9 +597,14 @@ interface EmpTotals {
   totalOt: number;
   totalNetMin: number;
   needsInfo: number;
+  /** Overtime and lateness in money, each ×2 like the daily net (0039). */
+  otAmount: number;
+  lateAmount: number;
   adjustment: number;
   finalSalary: number;
 }
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function totalsFor(emp: EmpDraft): EmpTotals {
   let daysWorked = 0,
@@ -576,7 +620,12 @@ function totalsFor(emp: EmpDraft): EmpTotals {
     totalOt += c.otMin;
     totalNetMin += c.netMin;
   }
-  const adjustment = totalNetMin * perMinuteValue(emp.baseSalary);
+  // Net minutes are (overtime − late) × 2, so the two can be priced apart and
+  // still add up to the same adjustment.
+  const perMin = perMinuteValue(emp.baseSalary);
+  const otAmount = round2(totalOt * 2 * perMin);
+  const lateAmount = round2(totalLate * 2 * perMin);
+  const adjustment = round2(otAmount - lateAmount);
   const finalSalary = emp.baseSalary + adjustment - emp.otherDeduction;
   return {
     daysWorked,
@@ -584,6 +633,8 @@ function totalsFor(emp: EmpDraft): EmpTotals {
     totalOt,
     totalNetMin,
     needsInfo,
+    otAmount,
+    lateAmount,
     adjustment,
     finalSalary,
   };
@@ -601,6 +652,9 @@ function ImportAttendanceDialog({ month }: { month: string }) {
   const employees = useStore((s) => s.employees);
   const payroll = useStore((s) => s.payroll);
   const company = useStore((s) => s.company);
+  const savedDays = useStore((s) => s.attendanceDays);
+  const savedForMonth = useMemo(() => savedDays.filter((d) => d.month === month), [savedDays, month]);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<EmpDraft[] | null>(null);
   const [unmatched, setUnmatched] = useState<string[]>([]);
@@ -635,6 +689,42 @@ function ImportAttendanceDialog({ month }: { month: string }) {
       otherDeduction: 0,
       expanded: false,
     };
+  };
+
+  /** The month as it was last saved (with the times added by hand), no device file needed. */
+  const openSaved = () => {
+    const byEmp = new Map<string, Map<string, (typeof savedForMonth)[number]>>();
+    for (const d of savedForMonth) {
+      const m = byEmp.get(d.employeeId) ?? new Map();
+      m.set(d.date, d);
+      byEmp.set(d.employeeId, m);
+    }
+    const draft: EmpDraft[] = [];
+    for (const [employeeId, days] of byEmp) {
+      const emp = employees.find((e) => e.id === employeeId);
+      if (!emp) continue;
+      const row = payroll.find((p) => p.employeeId === employeeId && p.month === month);
+      draft.push({
+        employeeId,
+        name: emp.name,
+        baseSalary: row?.salary ?? emp.baseSalary,
+        otherDeduction: row?.otherDeduction ?? 0,
+        expanded: false,
+        days: monthDays(month).map(({ date, weekday }) => {
+          const d = days.get(date);
+          return {
+            date,
+            weekday,
+            type: d?.dayType ?? (weekday === 5 ? "weekend" : "work"),
+            inMin: d?.inMin ?? null,
+            outMin: d?.outMin ?? null,
+          };
+        }),
+      });
+    }
+    draft.sort((a, b) => a.name.localeCompare(b.name));
+    setDrafts(draft);
+    setUnmatched([]);
   };
 
   const onFile = async (file: File | undefined) => {
@@ -724,11 +814,31 @@ function ImportAttendanceDialog({ month }: { month: string }) {
 
   const save = async () => {
     if (!drafts || drafts.length === 0) return;
+    setSaving(true);
     try {
       for (const emp of drafts) {
         const tot = totalsFor(emp);
         const bonus = Math.max(0, tot.adjustment);
-        const deduction = Math.max(0, -tot.adjustment) + emp.otherDeduction;
+        const deduction = round2(Math.max(0, -tot.adjustment) + emp.otherDeduction);
+        // The sheet itself, as edited (times sent over WhatsApp included), so the
+        // month can be reopened and analysed later (0039).
+        await saveAttendanceDays(
+          emp.employeeId,
+          month,
+          emp.days.map((d) => {
+            const c = calcDay(d);
+            return { date: d.date, dayType: d.type, inMin: d.inMin, outMin: d.outMin, lateMin: c.lateMin, otMin: c.otMin, status: c.status };
+          }),
+        );
+        const breakdown = {
+          fromAttendance: true,
+          daysPresent: tot.daysWorked,
+          otMin: tot.totalOt,
+          otAmount: tot.otAmount,
+          lateMin: tot.totalLate,
+          lateAmount: tot.lateAmount,
+          otherDeduction: emp.otherDeduction,
+        };
         const existing = payroll.find(
           (p) => p.employeeId === emp.employeeId && p.month === month,
         );
@@ -740,28 +850,26 @@ function ImportAttendanceDialog({ month }: { month: string }) {
           Math.min(suggestedAdvanceDeduction(getState(), emp.employeeId, month), gross),
         );
         if (existing) {
-          await updatePayrollEntry(existing.id, {
-            salary: emp.baseSalary,
-            bonus,
-            deduction,
-            advanceDeduction,
-          });
+          await updatePayrollEntry(
+            existing.id,
+            { salary: emp.baseSalary, bonus, deduction, advanceDeduction, ...breakdown },
+            { refresh: false },
+          );
         } else {
-          await addPayrollEntry({
-            employeeId: emp.employeeId,
-            month,
-            salary: emp.baseSalary,
-            bonus,
-            deduction,
-            advanceDeduction,
-          });
+          await addPayrollEntry(
+            { employeeId: emp.employeeId, month, salary: emp.baseSalary, bonus, deduction, advanceDeduction, ...breakdown },
+            { refresh: false },
+          );
         }
       }
+      await refreshAll();
       // The sheet stays open after saving so the accountant can still export
       // the PDF (the daily detail only lives in this draft).
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -875,10 +983,15 @@ function ImportAttendanceDialog({ month }: { month: string }) {
         />
 
         {!drafts ? (
-          <div className="py-8 text-center">
+          <div className="flex flex-wrap justify-center gap-2 py-8 text-center">
             <Button onClick={() => fileRef.current?.click()}>
               <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
             </Button>
+            {savedForMonth.length > 0 && (
+              <Button variant="outline" onClick={openSaved} data-open-saved>
+                <FolderOpen className="h-4 w-4 me-1" /> {lang === "ar" ? "افتح الشهر المحفوظ" : "Open the saved month"}
+              </Button>
+            )}
           </div>
         ) : (
           <>
@@ -1105,7 +1218,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
           </Button>
           <Button
             onClick={save}
-            disabled={!drafts || drafts.length === 0}
+            disabled={!drafts || drafts.length === 0 || saving}
           >
             {t("saveToPayroll")}
           </Button>

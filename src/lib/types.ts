@@ -276,6 +276,8 @@ export interface AccountTransfer {
   fee: number;
   date: string;
   note: string;
+  /** Custody receipt number, only for transfers to/from a custody account (0039). */
+  voucherNo?: number | null;
 }
 
 /** Partner money in ('in') or partner drawings out ('out') — never an expense. */
@@ -351,6 +353,10 @@ export interface SupplierPayment {
   date: string;
   note: string;
   accountId?: string | null;
+  /** Supplier voucher number (0039); the parts of one payment share it. */
+  voucherNo?: number | null;
+  /** Groups the parts of one payment spread over several invoices. */
+  batchId?: string | null;
 }
 
 /**
@@ -380,6 +386,8 @@ export interface Expense {
   /** Pays this fixed obligation for this month (YYYY-MM), 0037. */
   obligationId?: string | null;
   obligationMonth?: string | null;
+  /** Expense voucher number (إذن صرف), set by the database (0039). */
+  voucherNo?: number | null;
 }
 
 export type ObligationKind = "rent" | "installment" | "subscription" | "other";
@@ -436,6 +444,30 @@ export interface PayrollEntry {
   accountId?: string | null;
   /** Installment taken from this salary toward the employee's advances (0033). */
   advanceDeduction: number;
+  /** Salary receipt number, set once paid (0039). */
+  voucherNo?: number | null;
+  /** The breakdown behind bonus/deduction when saved from the fingerprint sheet (0039). */
+  fromAttendance?: boolean;
+  daysPresent?: number | null;
+  otMin?: number;
+  otAmount?: number;
+  lateMin?: number;
+  lateAmount?: number;
+  otherDeduction?: number;
+}
+
+/** One day of the fingerprint sheet as the accountant saved it (0039). */
+export interface AttendanceDay {
+  id: string;
+  employeeId: string;
+  month: string;
+  date: string;
+  dayType: "work" | "weekend" | "holiday";
+  inMin: number | null;
+  outMin: number | null;
+  lateMin: number;
+  otMin: number;
+  status: "ok" | "absent" | "needsInfo" | "off";
 }
 
 export type AdvanceRepayMethod = "salary" | "cash";
@@ -527,6 +559,7 @@ export interface AppState {
   advanceRepayments: AdvanceRepayment[];
   fixedObligations: FixedObligation[];
   materialReservations: MaterialReservation[];
+  attendanceDays: AttendanceDay[];
   expenseCategories: string[];
   inventoryCategories: string[];
   users: AppUser[];

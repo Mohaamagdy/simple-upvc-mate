@@ -10,6 +10,7 @@ import {
 } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printReceipt } from "@/lib/print-docs";
+import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -232,7 +233,19 @@ function Payments() {
                   <td className="p-3 font-semibold text-destructive">
                     −{fmtMoney(p.amount)}
                   </td>
-                  <td className="p-3">
+                  <td className="p-3 whitespace-nowrap">
+                    {p.voucherNo ? (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        data-print-supplier={p.voucherNo}
+                        title={`${t("print")} ${p.voucherNo}`}
+                        aria-label={t("print")}
+                        onClick={() => printHtml(supplierVoucherHtml(s, p.voucherNo!, lang))}
+                      >
+                        <Printer className="h-4 w-4" />
+                      </Button>
+                    ) : null}
                     <Button
                       size="icon"
                       variant="ghost"
