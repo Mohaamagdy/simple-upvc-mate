@@ -12,6 +12,7 @@ import { confirmDialog } from "@/lib/confirm";
 import {
   aiLists,
   canUseAi,
+  findSerial,
   hasDigits,
   latinDigits,
   maskPhones,
@@ -50,6 +51,9 @@ import { fmtSeconds, type Voice } from "@/lib/voice";
  * nothing of it is stored in the database. Photos are not kept.
  */
 export const Route = createFileRoute("/art-bot")({
+  // ?customer=<id>: opened from a customer's card, with that customer chosen.
+  validateSearch: (s: Record<string, unknown>): { customer?: string } =>
+    typeof s.customer === "string" && s.customer ? { customer: s.customer } : {},
   component: ArtBotPage,
 });
 
@@ -64,6 +68,7 @@ function ArtBotPage() {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const navigate = useNavigate();
+  const { customer: fromCustomer } = Route.useSearch();
   const { profile } = useAuth();
   const company = useStore((s) => s.company);
   const customers = useStore((s) => s.customers);
@@ -91,11 +96,12 @@ function ArtBotPage() {
       const s = JSON.parse(localStorage.getItem(key) ?? "null") as Saved | null;
       setMsgs(s?.msgs ?? []);
       setDrafts(s?.drafts ?? []);
-      setCust(s?.cust ?? EMPTY_CUSTOMER);
+      setCust(fromCustomer ? { ...EMPTY_CUSTOMER, existingId: fromCustomer } : (s?.cust ?? EMPTY_CUSTOMER));
       setHeader(s?.header ?? null);
     } catch {
       /* start empty */
     }
+    if (fromCustomer) void navigate({ to: "/art-bot", search: {}, replace: true });
     setLoadedKey(key);
   }, [key, loadedKey]);
   useEffect(() => {
@@ -146,14 +152,27 @@ function ArtBotPage() {
     setImage(null);
     setVoice(null);
     scrollDown();
+    // A customer serial (#101, عميل 101) picks that customer here, and is not sent.
+    const serial = findSerial(body);
+    const sent = serial ? serial.rest : body;
+    let pickedNo = false;
+    if (serial) {
+      const c = customers.find((x) => x.customerNo === serial.no);
+      if (c) {
+        pickedNo = true;
+        setCust({ ...EMPTY_CUSTOMER, existingId: c.id });
+        setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botPicked"), { name: `#${serial.no} ${c.name}` }) }]);
+      } else setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botNoSerial"), { no: serial.no }), error: true }]);
+    }
     // No numbers, no photo, no voice: nothing to measure, so no AI call (saves tokens).
-    if (!shot && !clip && !hasDigits(body)) {
-      setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq("botNoDigits"), error: true }]);
+    if (!shot && !clip && !hasDigits(sent)) {
+      if (!serial) setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq("botNoDigits"), error: true }]);
+      scrollDown();
       return;
     }
     setBusy(true);
 
-    const res = await readQuoteLines({ text: body, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
+    const res = await readQuoteLines({ text: sent, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
       audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
       ...aiLists(cfg),
     });
@@ -187,11 +206,18 @@ function ArtBotPage() {
     const parts: string[] = [];
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
     else parts.push(tq("aiNoLines"));
-    if (res.customer.name) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
+    // A serial said in a voice note.
+    const saidNo = !pickedNo && res.customer.customerNo ? customers.find((x) => x.customerNo === res.customer.customerNo) : undefined;
+    if (saidNo) {
+      pickedNo = true;
+      setCust({ ...EMPTY_CUSTOMER, existingId: saidNo.id });
+      parts.push(fill(tq("botPicked"), { name: `#${saidNo.customerNo} ${saidNo.name}` }));
+    } else if (!pickedNo && res.customer.customerNo) parts.push(fill(tq("botNoSerial"), { no: res.customer.customerNo }));
+    if (res.customer.name && !pickedNo && !cust.existingId) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
     if (masked) parts.push(tq("botMasked"));
     setMsgs((m) => [...m, { id: newId(), from: "bot", text: parts.join(" "), error: !d.length && !res.customer.name }]);
     if (d.length) setDrafts((x) => [...x, ...d]);
-    setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
+    if (!pickedNo) setCust((c) => (c.existingId ? c : { ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
     scrollDown();
   };
 
@@ -291,7 +317,7 @@ function ArtBotPage() {
             </span>,
           )}
 
-        {(drafts.length > 0 || cust.name || cust.mobile) && (
+        {(drafts.length > 0 || cust.name || cust.mobile || cust.existingId) && (
           <div data-bot-draft className="mt-4 space-y-3 rounded-xl border border-border bg-card p-3 shadow-sm">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">

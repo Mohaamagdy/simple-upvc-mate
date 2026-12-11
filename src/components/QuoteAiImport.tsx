@@ -8,6 +8,7 @@ import {
   aiLists,
   allGlassColors,
   draftSpec,
+  findSerial,
   hasDigits,
   normalizeMobile,
   profileColorsOf,
@@ -20,6 +21,7 @@ import {
   type DraftLine,
 } from "@/lib/quote-ai";
 import type { Customer, QuoteConfig } from "@/lib/types";
+import { CustomerPicker } from "@/components/CustomerPicker";
 import { fmtSeconds, useRecorder, type RecorderError, type Voice } from "@/lib/voice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,7 +39,8 @@ type Opt = { value: string; label: string };
 
 /** Who the quotation is for, as chosen on the review screen. */
 export type AiCustomerChoice = { id: string } | { name: string; mobile: string; address: string };
-export type CustomerInput = { name: string; mobile: string; address: string };
+/** existingId: picked from the list (or by its serial); otherwise the mobile decides. */
+export type CustomerInput = { name: string; mobile: string; address: string; existingId?: string };
 export const EMPTY_CUSTOMER: CustomerInput = { name: "", mobile: "", address: "" };
 
 export const AI_ERR: Record<AiError, QuoteTKey> = {
@@ -49,6 +52,9 @@ export const AI_ERR: Record<AiError, QuoteTKey> = {
   ai_error: "aiErrFailed",
   network: "aiErrNetwork",
 };
+
+const fill = (str: string, vars: Record<string, string | number>) =>
+  str.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
 
 const box = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const label = (s: string) => <span className="mb-0.5 block text-[11px] text-muted-foreground">{s}</span>;
@@ -112,6 +118,8 @@ export function VoiceChip({ voice, onRemove, disabled }: { voice: Voice; onRemov
  * (Art Bot); otherwise it means "keep the customer already chosen".
  */
 export function customerChoice(cust: CustomerInput, customers: Customer[], required = false) {
+  const picked = cust.existingId ? customers.find((c) => c.id === cust.existingId) : undefined;
+  if (picked) return { existing: picked, choice: { id: picked.id } as AiCustomerChoice, problem: null as QuoteTKey | null };
   const mobile = normalizeMobile(cust.mobile);
   const validMobile = /^01[0-25]\d{8}$/.test(mobile);
   const existing = validMobile ? customers.find((c) => normalizeMobile(c.mobile) === mobile) : undefined;
@@ -140,10 +148,36 @@ export function AiCustomerBox({
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const { existing, choice, problem } = customerChoice(cust, customers, required);
+  const picked = !!cust.existingId && !!existing;
   return (
     <div data-ai-customer className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
       <div className="text-sm font-semibold">{tq("aiCustomer")}</div>
       <p className="text-xs text-muted-foreground">{tq(required ? "botCustomerHint" : "aiCustomerHint")}</p>
+      <label className="block min-w-0" data-ai-pick>
+        {label(tq("pickCustomer"))}
+        <CustomerPicker
+          customers={customers}
+          value={cust.existingId ?? ""}
+          onChange={(id) => onChange({ ...EMPTY_CUSTOMER, existingId: id })}
+          placeholder={tq("pickCustomerPh")}
+          searchLabel={tq("searchCustomer")}
+          emptyLabel={tq("noCustomer")}
+          className="h-9"
+        />
+      </label>
+      {picked ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p data-ai-cust-status="existing" className="flex items-center gap-1 text-sm text-emerald-700 dark:text-emerald-400">
+            <UserCheck className="h-4 w-4" /> {tq("aiExisting")}: {existing.customerNo ? `#${existing.customerNo} ` : ""}
+            {existing.name}
+          </p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange(EMPTY_CUSTOMER)}>
+            {tq("changeCustomer")}
+          </Button>
+        </div>
+      ) : (
+        <>
+      <div className="pt-1 text-xs font-medium text-muted-foreground">{tq("orNewCustomer")}</div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <label className="min-w-0">
           {label(tq("aiMobile"))}
@@ -184,6 +218,8 @@ export function AiCustomerBox({
           {tq(problem)}
         </p>
       ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -507,10 +543,18 @@ export function QuoteAiImport({
 
   const read = async () => {
     if (!text.trim() && !image && !voice) return toast.error(tq("aiNeedInput"));
-    if (!image && !voice && !hasDigits(text)) return toast.error(tq("botNoDigits"));
+    // A customer serial (#101) picks that customer (new quotations) and is not sent.
+    const serial = customers ? findSerial(text) : null;
+    const sent = serial ? serial.rest : text.trim();
+    const byNo = serial && customers?.find((c) => c.customerNo === serial.no);
+    if (serial) {
+      if (byNo) setCust({ ...EMPTY_CUSTOMER, existingId: byNo.id });
+      else toast.error(fill(tq("botNoSerial"), { no: serial.no }));
+    }
+    if (!image && !voice && !hasDigits(sent)) return toast.error(tq("botNoDigits"));
     setBusy(true);
     const res = await readQuoteLines({
-      text: text.trim(),
+      text: sent,
       image: image ? { data: image.data, mimeType: image.mimeType } : undefined,
       audio: voice ? { data: voice.data, mimeType: voice.mimeType } : undefined,
       ...aiLists(cfg),
@@ -522,7 +566,10 @@ export function QuoteAiImport({
     if (!d.length) return toast.error(tq("aiNoLines"));
     setHeard(res.heard);
     setDrafts(d);
-    if (customers) setCust((c) => ({ ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
+    const saidNo = !byNo && res.customer.customerNo ? customers?.find((c) => c.customerNo === res.customer.customerNo) : undefined;
+    if (saidNo) setCust({ ...EMPTY_CUSTOMER, existingId: saidNo.id });
+    else if (customers && !byNo)
+      setCust((c) => (c.existingId ? c : { ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
   };
 
   const { choice, problem } = customers ? customerChoice(cust, customers) : { choice: null, problem: null };

@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2 } from "lucide-react";
+import { Bot, Plus, Trash2, Edit2 } from "lucide-react";
+import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
 import { useT } from "@/lib/i18n";
@@ -42,6 +43,7 @@ const NONE = "__none__";
 function Customers() {
   const t = useT();
   const { profile } = useAuth();
+  const aiOn = canUseAi(profile);
   const isPartner = profile?.role === "partner";
   const isMoneyUser = isPartner || profile?.role === "accountant";
   const customers = useStore((s) => s.customers);
@@ -176,6 +178,13 @@ function Customers() {
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {aiOn && (
+                      <Button variant="ghost" size="icon" asChild aria-label={t("artBot")} title={t("artBot")}>
+                        <Link to="/art-bot" search={{ customer: c.id }} data-art-bot={c.customerNo ?? c.id}>
+                          <Bot className="h-4 w-4 text-primary" />
+                        </Link>
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"

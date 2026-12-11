@@ -82,8 +82,9 @@ const LINE_SCHEMA = {
       properties: {
         name: { type: "STRING", description: "Customer's name if written, else empty" },
         address: { type: "STRING", description: "Customer's address or area if written, else empty" },
+        customerNo: { type: "INTEGER", description: "The customer's serial number in our system if said, e.g. عميل رقم ١٠١ / كود ١٠١ / #101; else 0. Never a phone number." },
       },
-      required: ["name", "address"],
+      required: ["name", "address", "customerNo"],
     },
   },
   required: ["lines", "heard", "profile", "profileColor", "customer"],
@@ -109,7 +110,7 @@ Rules:
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
 - Ignore phone numbers (they are removed as "[رقم]"), prices, greetings and anything else that is not an item or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
-- Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "".
+- Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "". "عميل رقم ..."/"كود ..." said for the customer is customer.customerNo (a short number, never a size or a phone).
 - If there are no items at all, return an empty "lines" list.`;
 }
 
@@ -192,7 +193,11 @@ Deno.serve(async (req: Request) => {
       heard: hasAudio ? String((parsed as { heard?: unknown }).heard ?? "").slice(0, 3000) : "",
       profile: String(top.profile ?? "").slice(0, 80),
       profileColor: String(top.profileColor ?? "").slice(0, 80),
-      customer: { name: String(c.name ?? "").slice(0, 120), address: String(c.address ?? "").slice(0, 300) },
+      customer: {
+        name: String(c.name ?? "").slice(0, 120),
+        address: String(c.address ?? "").slice(0, 300),
+        customerNo: Math.max(0, Math.min(9_999_999, Math.round(Number((c as { customerNo?: unknown }).customerNo) || 0))),
+      },
     });
   } catch (e) {
     console.error(e);

@@ -77,9 +77,9 @@ const navGroups: NavGroup[] = [
     label: { ar: "المبيعات", en: "Sales" },
     items: [
       // The order work flows in: customer → quotation → order.
+      { to: "/art-bot", key: "artBot", icon: Bot },
       { to: "/customers", key: "customers", icon: Users },
       { to: "/quotations", key: "quotations", icon: FileText },
-      { to: "/art-bot", key: "artBot", icon: Bot },
       { to: "/orders", key: "orders", icon: ShoppingCart },
     ],
   },

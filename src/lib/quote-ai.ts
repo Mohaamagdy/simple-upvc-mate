@@ -155,6 +155,19 @@ export const draftSpec = (d: DraftLine, header: DraftHeader) => ({
 export interface AiCustomer {
   name: string;
   address: string;
+  /** A customer serial said in a voice note (عميل رقم ...), else 0. */
+  customerNo: number;
+}
+
+/**
+ * A customer serial in a message: "#101", "عميل 101", "كود 101", "عميل رقم 101".
+ * A bare number is never taken (it may be a size), nor a phone number.
+ */
+const SERIAL_RE = /(?:#|(?:العميل|عميل|كود)\s*(?:رقم|نمرة)?\s*#?)\s*(\d{1,7})(?!\d)/;
+export function findSerial(text: string): { no: number; rest: string } | null {
+  const t = latinDigits(text);
+  const m = t.match(SERIAL_RE);
+  return m ? { no: Number(m[1]), rest: t.replace(m[0], " ").replace(/[ \t]+/g, " ").trim() } : null;
 }
 
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
@@ -213,9 +226,10 @@ export async function readQuoteLines(input: {
       return { error: code ?? "network" };
     }
     const c = (data?.customer ?? {}) as Partial<AiCustomer>;
+    const no = Math.round(Number(c.customerNo) || 0);
     return {
       lines: Array.isArray(data?.lines) ? data.lines : [],
-      customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim() },
+      customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim(), customerNo: no > 0 ? no : 0 },
       header: { profile: String(data?.profile ?? "").trim(), profileColor: String(data?.profileColor ?? "").trim() },
       // What was understood from a voice note (a phone number said aloud is hidden here too).
       heard: maskPhones(String(data?.heard ?? "").trim()),

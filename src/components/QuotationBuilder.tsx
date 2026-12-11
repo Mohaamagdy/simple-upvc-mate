@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Check, ChevronsUpDown, Copy, Layers, Plus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Copy, Layers, Plus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -34,9 +34,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { QuoteAiImport, type AiCustomerChoice } from "@/components/QuoteAiImport";
+import { CustomerPicker } from "@/components/CustomerPicker";
 import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
@@ -169,71 +168,6 @@ function DateField({ value, onChange, mobile }: { value: string; onChange: (v: s
         onChange={(e) => e.target.value && onChange(e.target.value)}
       />
     </div>
-  );
-}
-
-/** Customer picker with search by name or customer number. */
-function CustomerPicker({
-  customers,
-  value,
-  onChange,
-  placeholder,
-  searchLabel,
-  emptyLabel,
-}: {
-  customers: Customer[];
-  value: string;
-  onChange: (id: string) => void;
-  placeholder: string;
-  searchLabel: string;
-  emptyLabel: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const label = (c: Customer) => `${c.customerNo ? `#${c.customerNo} ` : ""}${c.name}${c.mobile ? ` — ${c.mobile}` : ""}`;
-  const current = customers.find((c) => c.id === value);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          role="combobox"
-          aria-expanded={open}
-          className="flex h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-        >
-          <span className={`truncate ${current ? "" : "text-muted-foreground"}`}>{current ? label(current) : placeholder}</span>
-          <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-        <Command
-          // Name or customer number; the mobile is shown but not searched.
-          filter={(itemValue, search) => {
-            const c = customers.find((x) => x.id === itemValue);
-            if (!c) return 0;
-            const q = search.trim().toLowerCase().replace(/^#/, "");
-            return c.name.toLowerCase().includes(q) || String(c.customerNo ?? "").startsWith(q) ? 1 : 0;
-          }}
-        >
-          <CommandInput placeholder={searchLabel} />
-          <CommandList>
-            <CommandEmpty>{emptyLabel}</CommandEmpty>
-            {customers.map((c) => (
-              <CommandItem
-                key={c.id}
-                value={c.id}
-                onSelect={() => {
-                  onChange(c.id);
-                  setOpen(false);
-                }}
-              >
-                <Check className={`h-4 w-4 me-2 ${c.id === value ? "opacity-100" : "opacity-0"}`} />
-                {label(c)}
-              </CommandItem>
-            ))}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
   );
 }
 
