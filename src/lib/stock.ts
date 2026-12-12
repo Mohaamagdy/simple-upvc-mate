@@ -128,3 +128,46 @@ export function renamedProfiles(
   }
   return [...out];
 }
+
+// ---------- units (0043) ----------
+
+/** A bar (profiles, reinforcing steel): counted whole; `length` is its length in mm. */
+export const BAR = "عود";
+export const UNITS = [BAR, "قطعة", "متر", "كيلو", "لوح", "أنبوبة", "علبة", "لفة", "طقم", "لتر"];
+
+/** The unit (and bar length) a new item of this category usually has. */
+export function unitFor(category: string): { unit: string; length?: number } {
+  if (/بروفا?يل|قطاع|profile/i.test(category)) return { unit: BAR, length: 6000 };
+  if (/حديد|تسليح|steel/i.test(category)) return { unit: BAR };
+  if (/زجاج|glass/i.test(category)) return { unit: "لوح" };
+  return { unit: "قطعة" };
+}
+
+/** Counted in whole bars of a known length. */
+export const isBar = (i: Pick<InventoryItem, "unit" | "length"> | undefined) =>
+  !!i && i.unit === BAR && (i.length ?? 0) > 0;
+
+/** The bar length in metres (6 for a 6000 mm bar). */
+export const barMetres = (i: Pick<InventoryItem, "length">) => Math.round((i.length ?? 0)) / 1000;
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** "20 عود (120 م)", "15 قطعة", or just "20" for an item with no unit. */
+export function fmtQty(i: Pick<InventoryItem, "unit" | "length"> | undefined, q: number, m = "م"): string {
+  const n = r3(q);
+  if (!i?.unit) return String(n);
+  if (isBar(i)) return `${n} ${i.unit} (${r3(n * barMetres(i))} ${m})`;
+  return `${n} ${i.unit}`;
+}
+
+/** Metres given as bars: whole or not, and the nearest whole counts around it. */
+export function metresAsBars(metres: number, barM: number): { bars: number; whole: boolean; lower: number; upper: number } {
+  if (!(barM > 0)) return { bars: metres, whole: true, lower: metres, upper: metres };
+  const bars = metres / barM;
+  const whole = Math.abs(bars - Math.round(bars)) < 1e-6;
+  return { bars: r3(bars), whole, lower: r3(Math.floor(bars + 1e-6) * barM), upper: r3(Math.ceil(bars - 1e-6) * barM) };
+}
+
+/** Bars are reserved and issued whole: a part bar becomes one more. */
+export const wholeFor = (i: Pick<InventoryItem, "unit"> | undefined, q: number) =>
+  i?.unit === BAR ? Math.ceil(q - 1e-6) : q;

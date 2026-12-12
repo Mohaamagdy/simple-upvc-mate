@@ -16,6 +16,7 @@ import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
+import { BAR, barMetres, isBar, metresAsBars } from "@/lib/stock";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,25 @@ interface LineRow {
   description: string;
   quantity: number;
   price: number;
+  /**
+   * Bars (0043): the quantity may be typed in metres (inM), the bar length of
+   * this invoice (len, m — 6.5 m bars happen) and the price per metre (ppm).
+   * The line then holds bars at len × ppm each.
+   */
+  inM?: boolean;
+  len?: number;
+  ppm?: number;
+}
+
+type StockItem = ReturnType<typeof getState>["inventory"][number];
+
+/** What a line puts on the invoice: bars at their length × price per metre, else as typed. */
+function effective(r: LineRow, item: StockItem | undefined): { quantity: number; price: number; bar: boolean } {
+  if (r.dest !== STOCK || !isBar(item)) return { quantity: r.quantity, price: r.price, bar: false };
+  const len = r.len ?? barMetres(item!);
+  const bars = r.inM ? (len > 0 ? r.quantity / len : 0) : r.quantity;
+  // Not rounded to 3 places: 40 m of 6 m bars must still come to 40 × the price per metre.
+  return { quantity: Math.round(bars * 1e6) / 1e6, price: Math.round(len * (r.ppm ?? 0) * 100) / 100, bar: true };
 }
 
 function Purchases() {
@@ -211,9 +231,14 @@ function NewPurchaseDialog({
   const [files, setFiles] = useState<File[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const itemOf = (id: string) => inventory.find((i) => i.id === id);
   const linesTotal = useMemo(
-    () => rows.reduce((a, r) => a + r.quantity * r.price, 0),
-    [rows],
+    () =>
+      rows.reduce((a, r) => {
+        const e = effective(r, inventory.find((i) => i.id === r.itemId));
+        return a + e.quantity * e.price;
+      }, 0),
+    [rows, inventory],
   );
 
   const reset = () => {
@@ -261,17 +286,24 @@ function NewPurchaseDialog({
     }
     const items = rows
       .filter((r) => r.quantity > 0 && (r.dest === STOCK ? !!r.itemId : true))
-      .map((r) =>
-        r.dest === STOCK
-          ? { itemId: r.itemId, quantity: r.quantity, price: r.price }
-          : { itemId: null, orderId: r.dest, description: r.description.trim(), quantity: r.quantity, price: r.price },
-      );
+      .map((r) => {
+        const e = effective(r, itemOf(r.itemId));
+        return r.dest === STOCK
+          ? { itemId: r.itemId, quantity: e.quantity, price: e.price }
+          : { itemId: null, orderId: r.dest, description: r.description.trim(), quantity: r.quantity, price: r.price };
+      });
+    // Bars of another length than the item's usual one (6.5 m): noted on the invoice.
+    const odd = rows
+      .map((r) => ({ r, item: itemOf(r.itemId) }))
+      .filter(({ r, item }) => r.dest === STOCK && isBar(item) && r.len != null && r.len !== barMetres(item!))
+      .map(({ r, item }) => `${item!.name}: ${effective(r, item).quantity} ${BAR} × ${r.len} م`);
+    const allNotes = [notes.trim(), ...odd].filter(Boolean).join("\n");
     try {
       const purchaseId = await addPurchase({
         supplierId,
         date,
         total,
-        notes,
+        notes: allNotes,
         items,
       });
       if (paid > 0) {
@@ -443,11 +475,14 @@ function NewPurchaseDialog({
                   cp[idx] = { ...r, ...patch };
                   setRows(cp);
                 };
+                const item = r.dest === STOCK ? itemOf(r.itemId) : undefined;
+                const bar = isBar(item);
+                const len = bar ? (r.len ?? barMetres(item!)) : 0;
+                const eff = effective(r, item);
+                const asBars = bar && r.inM ? metresAsBars(r.quantity, len) : null;
                 return (
-                  <div
-                    key={idx}
-                    className="grid grid-cols-2 gap-2 rounded-md border p-2 sm:grid-cols-[170px_1fr_70px_90px_auto] sm:border-0 sm:p-0"
-                  >
+                  <div key={idx} className="space-y-1 rounded-md border p-2 sm:border-0 sm:p-0" data-pline={idx}>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-[170px_1fr_70px_90px_auto]">
                     <Select value={r.dest} onValueChange={(v) => set({ dest: v })}>
                       <SelectTrigger>
                         <SelectValue />
@@ -481,16 +516,28 @@ function NewPurchaseDialog({
                     )}
                     <Input
                       type="number"
+                      data-f="qty"
                       value={r.quantity}
                       placeholder={t("quantity")}
                       onChange={(e) => set({ quantity: Number(e.target.value) })}
                     />
-                    <Input
-                      type="number"
-                      value={r.price}
-                      placeholder={t("price")}
-                      onChange={(e) => set({ price: Number(e.target.value) })}
-                    />
+                    {bar ? (
+                      <Input
+                        type="number"
+                        data-f="ppm"
+                        value={r.ppm ?? ""}
+                        placeholder={t("pricePerMetre")}
+                        aria-label={t("pricePerMetre")}
+                        onChange={(e) => set({ ppm: Number(e.target.value) })}
+                      />
+                    ) : (
+                      <Input
+                        type="number"
+                        value={r.price}
+                        placeholder={t("price")}
+                        onChange={(e) => set({ price: Number(e.target.value) })}
+                      />
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -498,6 +545,49 @@ function NewPurchaseDialog({
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
+                  </div>
+                  {bar && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs" data-bar-line>
+                      <span className="text-muted-foreground">{t("qtyIn")}</span>
+                      <div className="flex overflow-hidden rounded-md border">
+                        {[false, true].map((m) => (
+                          <button
+                            key={String(m)}
+                            type="button"
+                            data-qty-mode={m ? "m" : "bars"}
+                            className={`px-2 py-1 ${!!r.inM === m ? "bg-primary text-primary-foreground" : "bg-background"}`}
+                            onClick={() => set({ inM: m })}
+                          >
+                            {m ? t("metresWord") : BAR}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-muted-foreground">{t("barLenM")}</span>
+                      <Input
+                        type="number"
+                        step="0.5"
+                        data-f="len"
+                        className="h-7 w-20"
+                        value={len}
+                        onChange={(e) => set({ len: Number(e.target.value) })}
+                      />
+                      <span className="text-muted-foreground" data-bar-total>
+                        {t("barLineTotal")
+                          .replace("{bars}", String(Math.round(eff.quantity * 1000) / 1000))
+                          .replace("{len}", String(len))
+                          .replace("{ppm}", fmtMoney(r.ppm ?? 0))
+                          .replace("{total}", fmtMoney(eff.quantity * eff.price))}
+                      </span>
+                      {asBars && !asBars.whole && r.quantity > 0 && (
+                        <span className="w-full text-warning" data-not-whole>
+                          {t("notWholeBars")
+                            .replace("{m}", String(r.quantity))
+                            .replace("{a}", String(asBars.lower))
+                            .replace("{b}", String(asBars.upper))}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   </div>
                 );
               })}

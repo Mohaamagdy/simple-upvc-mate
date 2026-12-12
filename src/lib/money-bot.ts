@@ -1,5 +1,6 @@
 import type { AppState, ObligationKind, Order } from "./types";
 import { isOpen, isSold } from "./finance";
+import { wholeFor } from "./stock";
 import { accountBalances } from "./treasury";
 import { outstandingAdvances, payrollNet, installmentFor, suggestedAdvanceDeduction } from "./advances";
 import { findSerial, latinDigits, maskPhones, type AiError } from "./quote-ai";
@@ -865,7 +866,12 @@ export const orderLabel = (s: AppState, o: Order) => {
 
 /** Plan of a materials draft: per line what is free now, what will be reserved and what is short. */
 export const materialsPlan = (s: AppState, d: MoneyDraft) =>
-  d.lines.map((l) => (l.itemId ? { line: l, ...linePlan(s, d.orderId, l.itemId, l.qty) } : { line: l, onHand: 0, heldOthers: 0, free: 0, reserve: 0, short: l.qty }));
+  d.lines.map((l) => {
+    if (!l.itemId) return { line: l, onHand: 0, heldOthers: 0, free: 0, reserve: 0, short: l.qty };
+    // Bars are reserved whole (0043): 4.5 → 5.
+    const qty = wholeFor(s.inventory.find((i) => i.id === l.itemId), l.qty);
+    return { line: l, ...linePlan(s, d.orderId, l.itemId, qty) };
+  });
 
 // ---------- financial position ----------
 

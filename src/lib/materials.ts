@@ -1,4 +1,5 @@
 import type { AppState, InventoryItem, MaterialReservation } from "./types";
+import { fmtQty } from "./stock";
 
 /**
  * Stock set aside per job (0037). "Free" stock is what is on the shelf minus
@@ -79,7 +80,8 @@ export function waitingWithStock(s: AppState): { reservation: MaterialReservatio
 
 /** The order to send a supplier, ready to paste in WhatsApp. */
 export function orderText(s: AppState, rows: ShortRow[], supplierName: string) {
-  const lines = rows.filter((r) => r.toBuy > 0).map((r) => `- ${r.item.name}: ${r.toBuy}`);
+  // With the unit (and metres for bars), so the supplier reads "20 عود (120 م)".
+  const lines = rows.filter((r) => r.toBuy > 0).map((r) => `- ${r.item.name}: ${fmtQty(r.item, r.toBuy)}`);
   return [`طلبية${supplierName ? ` ${supplierName}` : ""}:`, ...lines, "", s.company.name].join("\n").trim();
 }
 

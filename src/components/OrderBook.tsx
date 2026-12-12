@@ -55,7 +55,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { forJob, jobProfiles, otherProfile } from "@/lib/stock";
+import { BAR, fmtQty, forJob, jobProfiles, otherProfile } from "@/lib/stock";
 import { toast } from "sonner";
 import type { Order, OrderAttachment, OrderStatus } from "@/lib/types";
 
@@ -782,6 +782,10 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       toast.error(t("chooseMaterialQty"));
       return;
     }
+    if (item.unit === BAR && !Number.isInteger(matQty)) {
+      toast.error(t("wholeBarsOnly"));
+      return;
+    }
     if (matQty > item.quantity) {
       toast.error(t("notEnoughStock"));
       return;
@@ -1204,7 +1208,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                     <SelectContent>
                       {pick.mine.map((i) => (
                         <SelectItem key={i.id} value={i.id}>
-                          {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile || t("generalShort")} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
+                          {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile || t("generalShort")} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
                         </SelectItem>
                       ))}
                       {pick.others.length > 0 && (
@@ -1212,7 +1216,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                           <SelectLabel>{t("otherProfiles")}</SelectLabel>
                           {pick.others.map((i) => (
                             <SelectItem key={i.id} value={i.id}>
-                              {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile} — {i.quantity} @ {fmtMoney(i.purchasePrice)}
+                              {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
                             </SelectItem>
                           ))}
                         </SelectGroup>
@@ -1228,11 +1232,15 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                   )}
                 </div>
                 <div>
-                  <Label>{t("quantity")}</Label>
+                  <Label>
+                    {t("quantity")}
+                    {inventory.find((i) => i.id === matItem)?.unit ? ` (${inventory.find((i) => i.id === matItem)?.unit})` : ""}
+                  </Label>
                   <Input
                     type="number"
                     min="0"
-                    step="0.001"
+                    data-f="matQty"
+                    step={inventory.find((i) => i.id === matItem)?.unit === BAR ? 1 : 0.001}
                     value={matQty}
                     onChange={(e) => setMatQty(Number(e.target.value))}
                   />
@@ -1262,7 +1270,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
                   <li key={m.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
                     <div className="min-w-0">
                       <div className="font-medium">
-                        {item?.name ?? "—"} · {m.quantity}
+                        {item?.name ?? "—"} · {fmtQty(item, m.quantity)}
                       </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
                         {fmtDate(m.date)} · {fmtMoney(m.unitCost)} {t("each")} ·{" "}

@@ -69,7 +69,7 @@ import {
 } from "@/lib/money-bot";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
 import { orderText, shortages, waitingWithStock } from "@/lib/materials";
-import { GENERAL, forJob, itemLabel, jobProfiles, otherProfile, suggestCode } from "@/lib/stock";
+import { BAR, GENERAL, barMetres, fmtQty, forJob, isBar, itemLabel, jobProfiles, otherProfile, suggestCode, wholeFor } from "@/lib/stock";
 import { productionReport, type ProductionReport } from "@/lib/production";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
@@ -531,9 +531,10 @@ function MoneyBotPage() {
         let reserved = 0;
         let short = 0;
         for (const l of d.lines) {
-          const got = await reserveMaterial(d.orderId!, l.itemId!, l.qty, d.note.slice(0, 120));
+          const qty = wholeFor(st.inventory.find((i) => i.id === l.itemId), l.qty);
+          const got = await reserveMaterial(d.orderId!, l.itemId!, qty, d.note.slice(0, 120));
           reserved += got > 0 ? 1 : 0;
-          if (got < l.qty) short++;
+          if (got < qty) short++;
         }
         await refreshAll();
         const o = getState().orders.find((x) => x.id === d.orderId);
@@ -1397,6 +1398,35 @@ function LinesEditor({
               </optgroup>
             )}
           </select>
+          {(() => {
+            const it = s.inventory.find((x) => x.id === l.itemId);
+            if (!it) return null;
+            // Bars: reserved whole; bought at length × price per metre.
+            if (!purchase && it.unit === BAR && l.qty > 0 && !Number.isInteger(l.qty))
+              return (
+                <div className="text-xs text-muted-foreground" data-rounded={i}>
+                  {fill(tm("roundedBars"), { n: wholeFor(it, l.qty) })}
+                </div>
+              );
+            if (purchase && isBar(it))
+              return (
+                <div className="flex flex-wrap items-center gap-2 text-xs" data-ppm-line={i}>
+                  <span className="text-muted-foreground">{tm("ppmLabel")}</span>
+                  <input
+                    data-f="ppm"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    className={`${fieldCls} h-7 w-24`}
+                    value={l.price ? Math.round((l.price / barMetres(it)) * 100) / 100 : ""}
+                    disabled={locked}
+                    onChange={(e) => setLine(i, { price: Math.round(numIn(e.target.value) * barMetres(it) * 100) / 100 })}
+                  />
+                  <span className="text-muted-foreground">{fill(tm("perBar"), { len: barMetres(it), p: fmtMoney(l.price || 0) })}</span>
+                </div>
+              );
+            return null;
+          })()}
           {!purchase && l.itemId && otherProfile(s.inventory.find((it) => it.id === l.itemId), profiles) && (
             <div className="text-xs text-amber-700 dark:text-amber-400" data-profile-warn={i}>
               {fill(tm("profileMismatch"), { job: [...profiles].join(" / "), item: s.inventory.find((it) => it.id === l.itemId)?.profile ?? "" })}
@@ -1613,7 +1643,7 @@ function ShortagesCard({ s, tm }: { s: AppState; tm: (k: MoneyTKey) => string })
               <div key={r.item.id} className="text-xs" data-short-item={r.item.name}>
                 <div className="flex justify-between gap-2 font-semibold">
                   <span>{r.item.name}</span>
-                  <span dir="ltr">{r.toBuy}</span>
+                  <span>{fmtQty(r.item, r.toBuy)}</span>
                 </div>
                 <div className="ps-3 text-muted-foreground">
                   {r.waiting.map((w) => `${custName(w.orderId)} (${w.short})`).join("، ")}

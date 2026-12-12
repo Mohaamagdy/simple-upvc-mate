@@ -308,6 +308,8 @@ export interface InventoryItem {
   width?: number;
   /** Profile system (a price list's profile, e.g. Emapen); "" = general (0042). */
   profile?: string;
+  /** What the quantity counts: عود, قطعة, كيلو…; for عود, `length` is the bar length (0043). */
+  unit?: string;
 }
 
 /**

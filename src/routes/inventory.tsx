@@ -21,7 +21,7 @@ import {
 } from "@/lib/db";
 import { reservedOf } from "@/lib/materials";
 import { profilesOf, quoteConfig } from "@/lib/quote";
-import { GENERAL, byCodeName, codeTaken, groupStock, stockProfiles, suggestCode } from "@/lib/stock";
+import { BAR, GENERAL, UNITS, barMetres, byCodeName, codeTaken, fmtQty, groupStock, isBar, stockProfiles, suggestCode, unitFor } from "@/lib/stock";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useT, useLang } from "@/lib/i18n";
 import * as XLSX from "xlsx";
@@ -286,7 +286,7 @@ function Inventory() {
                                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
                                   <div>
                                     <div className="text-muted-foreground">{t("quantity")}</div>
-                                    <div className={low ? "font-semibold text-destructive" : "font-medium"}>{i.quantity}</div>
+                                    <div className={low ? "font-semibold text-destructive" : "font-medium"} data-qty>{fmtQty(i, i.quantity)}</div>
                                   </div>
                                   <div>
                                     <div className="text-muted-foreground">{rt.free}</div>
@@ -335,7 +335,7 @@ function Inventory() {
                                   <td className="p-3 font-medium">{i.name}</td>
                                   <td className="p-3 text-muted-foreground">{i.brand || "—"}</td>
                                   <td className="p-3">
-                                    <span className={low ? "text-destructive font-semibold" : "font-medium"}>{i.quantity}</span>
+                                    <span className={low ? "text-destructive font-semibold" : "font-medium"} data-qty>{fmtQty(i, i.quantity)}</span>
                                   </td>
                                   <td className="p-3 text-muted-foreground" data-reserved>
                                     {held ? Math.round(held * 1000) / 1000 : "—"}
@@ -510,11 +510,11 @@ function StocktakeDialog({
                 return (
                   <tr key={i.id} className="border-t border-border">
                     <td className="p-3 font-medium">{i.name}</td>
-                    <td className="p-3 text-muted-foreground">{i.quantity}</td>
+                    <td className="p-3 text-muted-foreground">{fmtQty(i, i.quantity)}</td>
                     <td className="p-3">
                       <Input
                         type="number"
-                        step="0.001"
+                        step={i.unit === BAR ? 1 : 0.001}
                         className="h-8 w-28"
                         value={raw ?? ""}
                         onChange={(e) =>
@@ -581,8 +581,9 @@ function ItemDialog({
   const t = useT();
   const cats = useStore((s) => s.inventoryCategories);
   const items = useStore((s) => s.inventory);
-  // The code follows the profile and category until it is typed by hand.
+  // The code (and the unit) follow the profile and category until typed by hand.
   const [autoCode, setAutoCode] = useState(true);
+  const [autoUnit, setAutoUnit] = useState(true);
   const codes = useMemo(() => items.filter((i) => i.id !== editing?.id).map((i) => i.itemCode), [items, editing]);
   const [form, setForm] = useState<Omit<InventoryItem, "id">>({
     name: "",
@@ -599,10 +600,12 @@ function ItemDialog({
   useMemo(() => {
     if (editing) {
       const { id, ...rest } = editing;
-      setForm({ ...rest, profile: rest.profile ?? GENERAL });
+      setForm({ ...rest, profile: rest.profile ?? GENERAL, unit: rest.unit ?? "" });
       setAutoCode(false);
+      setAutoUnit(!rest.unit);
     } else {
       const category = cats[0] ?? "";
+      const u = unitFor(category);
       setForm({
         name: "",
         category,
@@ -611,24 +614,32 @@ function ItemDialog({
         minStock: 0,
         itemCode: suggestCode(codes, GENERAL, category),
         brand: "",
-        length: undefined,
+        length: u.length,
         width: undefined,
         profile: GENERAL,
+        unit: u.unit,
       });
       setAutoCode(true);
+      setAutoUnit(true);
     }
   }, [editing, open]);
 
   /** Profile or category changed: a suggested code follows. */
   const setKind = (patch: Partial<Pick<InventoryItem, "profile" | "category">>) =>
     setForm((f) => {
-      const next = { ...f, ...patch };
-      return autoCode ? { ...next, itemCode: suggestCode(codes, next.profile ?? GENERAL, next.category) } : next;
+      let next = { ...f, ...patch };
+      if (autoCode) next = { ...next, itemCode: suggestCode(codes, next.profile ?? GENERAL, next.category) };
+      if (autoUnit && patch.category !== undefined) {
+        const u = unitFor(next.category);
+        next = { ...next, unit: u.unit, length: u.length ?? (u.unit === BAR ? next.length : undefined) };
+      }
+      return next;
     });
 
   const submit = async () => {
     if (!form.name.trim()) return;
     if (codeTaken(items, form.itemCode, editing?.id)) return toast.error(t("itemCodeTaken"));
+    if (form.unit === BAR && !Number.isInteger(form.quantity)) return toast.error(t("wholeBarsOnly"));
     try {
       if (editing) {
         await updateInventoryItem(editing.id, form);
@@ -738,9 +749,27 @@ function ItemDialog({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <Label>{t("length")}</Label>
+              <Label>{t("stockUnit")}</Label>
+              <Input
+                list="stock-units"
+                data-f="unit"
+                value={form.unit ?? ""}
+                onChange={(e) => {
+                  setAutoUnit(false);
+                  setForm({ ...form, unit: e.target.value.trim() ? e.target.value : "" });
+                }}
+              />
+              <datalist id="stock-units">
+                {UNITS.map((u) => (
+                  <option key={u} value={u} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <Label>{form.unit === BAR ? t("barLength") : t("length")}</Label>
               <Input
                 type="number"
+                data-f="length"
                 value={form.length ?? ""}
                 onChange={(e) =>
                   setForm({
@@ -751,6 +780,8 @@ function ItemDialog({
                 }
               />
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <div>
               <Label>{t("width")}</Label>
               <Input
@@ -768,9 +799,11 @@ function ItemDialog({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <Label>{t("quantity")}</Label>
+              <Label>{t("quantity")}{form.unit ? ` (${form.unit})` : ""}</Label>
               <Input
                 type="number"
+                data-f="quantity"
+                step={form.unit === BAR ? 1 : "any"}
                 value={form.quantity}
                 onChange={(e) =>
                   setForm({ ...form, quantity: Number(e.target.value) })
@@ -778,14 +811,20 @@ function ItemDialog({
               />
             </div>
             <div>
-              <Label>{t("purchasePrice")}</Label>
+              <Label>{form.unit ? t("pricePerUnit").replace("{unit}", form.unit) : t("purchasePrice")}</Label>
               <Input
                 type="number"
+                data-f="price"
                 value={form.purchasePrice}
                 onChange={(e) =>
                   setForm({ ...form, purchasePrice: Number(e.target.value) })
                 }
               />
+              {isBar(form) && form.purchasePrice > 0 && (
+                <div className="mt-1 text-xs text-muted-foreground" data-per-metre>
+                  {t("perMetreHint").replace("{p}", fmtMoney(form.purchasePrice / barMetres(form)))}
+                </div>
+              )}
             </div>
             <div>
               <Label>{t("minStock")}</Label>
@@ -825,6 +864,7 @@ const FIELD_ALIASES: Record<string, string[]> = {
   itemCode: ["item code", "code", "sku", "كود الصنف", "الكود", "كود"],
   brand: ["brand", "الماركة", "ماركة", "العلامة التجارية"],
   profile: ["profile", "profile system", "القطاع", "قطاع", "نوع القطاع"],
+  unit: ["unit", "الوحدة", "وحدة", "وحده"],
   length: ["length", "length (mm)", "الطول", "الطول (مم)"],
   width: ["width", "width (mm)", "العرض", "العرض (مم)"],
   // Older templates were in centimetres: still read, converted to mm.
@@ -867,12 +907,13 @@ function ImportDialog({
 
   const templateHeaders =
     lang === "ar"
-      ? ["الاسم", "التصنيف", "القطاع", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (مم)", "العرض (مم)"]
-      : ["Name", "Category", "Profile", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (mm)", "Width (mm)"];
+      ? ["الاسم", "التصنيف", "القطاع", "الوحدة", "الكمية", "سعر الشراء", "الحد الأدنى", "كود الصنف", "الماركة", "الطول (مم)", "العرض (مم)"]
+      : ["Name", "Category", "Profile", "Unit", "Quantity", "Purchase Price", "Min Stock", "Item Code", "Brand", "Length (mm)", "Width (mm)"];
 
   const downloadTemplate = () => {
     // Code left empty: one is given on import.
-    const example = ["Example", cats[0] ?? "", profiles[0] ?? "", 100, 50, 10, "", "Brand X", 6000, 60];
+    // Unit and length left empty: taken from the category (بروفايلات → عود 6000 مم).
+    const example = ["Example", cats[0] ?? "", profiles[0] ?? "", BAR, 20, 1800, 4, "", "", 6000, ""];
     const ws = XLSX.utils.aoa_to_sheet([templateHeaders, example]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inventory");
@@ -925,6 +966,11 @@ function ImportDialog({
           width: num(cell(r, "width"), undefined) ?? cmToMm(num(cell(r, "widthCm"), undefined)),
           profile,
         };
+        // No unit in the sheet: the category's usual one (and bar length).
+        const rawUnit = String(cell(r, "unit") ?? "").trim();
+        const u = unitFor(item.category);
+        item.unit = rawUnit || u.unit;
+        if (item.unit === BAR && item.length == null) item.length = u.length;
         const lname = name.toLowerCase();
         let status: ParsedRow["status"] = "ready";
         let error: string | undefined;
@@ -937,6 +983,9 @@ function ImportDialog({
         } else if (!general && !profByLower.has(rawProf.toLowerCase())) {
           status = "error";
           error = `${t("errUnknownProfile")} (${rawProf})`;
+        } else if (item.unit === BAR && !Number.isInteger(item.quantity)) {
+          status = "error";
+          error = t("wholeBarsOnly");
         } else if (existing.has(lname) || seen.has(lname)) {
           status = "duplicate";
         } else if (item.itemCode && codes.some((c) => (c ?? "").trim().toLowerCase() === item.itemCode!.toLowerCase())) {
@@ -1048,7 +1097,7 @@ function ImportDialog({
                           <td className="p-2 font-medium">{r.item.name || "—"}</td>
                           <td className="p-2 text-muted-foreground">{r.item.category || "—"}</td>
                           <td className="p-2 text-muted-foreground">{r.item.profile || t("generalShort")}</td>
-                          <td className="p-2">{r.item.quantity}</td>
+                          <td className="p-2">{fmtQty(r.item, r.item.quantity)}</td>
                           <td className="p-2">{r.item.purchasePrice}</td>
                           <td className="p-2 text-muted-foreground" dir="ltr">{r.item.itemCode || "—"}</td>
                           <td className="p-2 text-muted-foreground">{r.item.brand || "—"}</td>
@@ -1150,16 +1199,17 @@ function ReservationsList() {
               const o = orders.find((x) => x.id === r.orderId);
               const c = o ? customers.find((x) => x.id === o.customerId) : undefined;
               const short = r3(r.requested - r.reserved);
+              const it = items.find((i) => i.id === r.itemId);
               return (
                 <tr key={r.id} className="border-t border-border" data-reservation={r.id}>
                   <td className="p-3">
                     {o ? `${o.number}${c ? ` — ${c.name}` : ""}` : "—"}
                   </td>
                   <td className="p-3 font-medium">{items.find((i) => i.id === r.itemId)?.name ?? "—"}</td>
-                  <td className="p-3">{r3(r.requested)}</td>
-                  <td className="p-3">{r3(r.reserved)}</td>
+                  <td className="p-3">{fmtQty(it, r.requested)}</td>
+                  <td className="p-3">{fmtQty(it, r.reserved)}</td>
                   <td className={`p-3 ${short > 0 ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
-                    {short > 0 ? short : "—"}
+                    {short > 0 ? fmtQty(it, short) : "—"}
                   </td>
                   <td className="p-3 text-end">
                     <Button variant="ghost" size="sm" disabled={busy === r.id} onClick={() => void release(r.id)}>

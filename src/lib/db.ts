@@ -187,6 +187,7 @@ const mapInventory = (r: any): InventoryItem => ({
   length: r.length == null ? undefined : Number(r.length),
   width: r.width == null ? undefined : Number(r.width),
   profile: r.profile ?? "",
+  unit: r.unit ?? "",
 });
 
 const mapSupplierPayment = (r: any): SupplierPayment => ({
@@ -1165,7 +1166,7 @@ export async function addInventoryItem(i: Omit<InventoryItem, "id">) {
     name: i.name, category: i.category, quantity: i.quantity,
     purchase_price: i.purchasePrice, min_stock: i.minStock,
     item_code: i.itemCode?.trim() || null, brand: i.brand ?? null,
-    length: i.length ?? null, width: i.width ?? null, profile: i.profile ?? "",
+    length: i.length ?? null, width: i.width ?? null, profile: i.profile ?? "", unit: i.unit ?? "",
   });
   fail(error);
   await refreshAll();
@@ -1185,6 +1186,7 @@ export async function addInventoryItemsBulk(items: Omit<InventoryItem, "id">[]) 
     length: i.length ?? null,
     width: i.width ?? null,
     profile: i.profile ?? "",
+    unit: i.unit ?? "",
   }));
   const { error } = await supabase.from("inventory_items").insert(rows);
   fail(error);
@@ -1200,6 +1202,7 @@ export async function updateInventoryItem(id: string, i: Partial<InventoryItem>)
   if (i.minStock !== undefined) patch.min_stock = i.minStock;
   if (i.itemCode !== undefined) patch.item_code = i.itemCode?.trim() || null;
   if (i.profile !== undefined) patch.profile = i.profile;
+  if (i.unit !== undefined) patch.unit = i.unit;
   if (i.brand !== undefined) patch.brand = i.brand || null;
   if (i.length !== undefined) patch.length = i.length;
   if (i.width !== undefined) patch.width = i.width;
@@ -1757,7 +1760,7 @@ export async function addInventoryItemReturning(i: Omit<InventoryItem, "id">): P
       name: i.name, category: i.category, quantity: i.quantity,
       purchase_price: i.purchasePrice, min_stock: i.minStock,
       item_code: i.itemCode?.trim() || null, brand: i.brand ?? null,
-      length: i.length ?? null, width: i.width ?? null, profile: i.profile ?? "",
+      length: i.length ?? null, width: i.width ?? null, profile: i.profile ?? "", unit: i.unit ?? "",
     })
     .select("id")
     .single();
