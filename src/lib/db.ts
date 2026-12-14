@@ -727,6 +727,13 @@ export async function updateCustomer(id: string, c: Partial<Customer>) {
 
 // ---------- engineers & design offices (0045) ----------
 
+/** Set which engineer / office a customer came through (null = direct). */
+export async function setCustomerReferrer(customerId: string, referrerId: string | null) {
+  const { error } = await supabase.from("customers").update({ referrer_id: referrerId }).eq("id", customerId);
+  fail(error);
+  await refreshAll();
+}
+
 export async function addReferrer(r: Pick<Referrer, "name" | "kind" | "phone" | "notes">): Promise<string> {
   const { data, error } = await supabase.from("referrers").insert({
     name: r.name.trim(), kind: r.kind, phone: r.phone.trim(), notes: r.notes,

@@ -22,6 +22,8 @@ import {
 } from "@/lib/quote-ai";
 import type { Customer, QuoteConfig } from "@/lib/types";
 import { CustomerPicker } from "@/components/CustomerPicker";
+import { ReferrerPicker } from "@/components/ReferrerPicker";
+import { addCustomer, setCustomerReferrer } from "@/lib/db";
 import { fmtSeconds, useRecorder, type RecorderError, type Voice } from "@/lib/voice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -38,9 +40,12 @@ import { Textarea } from "@/components/ui/textarea";
 type Opt = { value: string; label: string };
 
 /** Who the quotation is for, as chosen on the review screen. */
-export type AiCustomerChoice = { id: string } | { name: string; mobile: string; address: string };
+/** `referrerId`: undefined = not touched, null = a direct customer (0045). */
+export type AiCustomerChoice =
+  | { id: string; referrerId?: string | null }
+  | { name: string; mobile: string; address: string; referrerId?: string | null };
 /** existingId: picked from the list (or by its serial); otherwise the mobile decides. */
-export type CustomerInput = { name: string; mobile: string; address: string; existingId?: string };
+export type CustomerInput = { name: string; mobile: string; address: string; existingId?: string; referrerId?: string | null };
 export const EMPTY_CUSTOMER: CustomerInput = { name: "", mobile: "", address: "" };
 
 export const AI_ERR: Record<AiError, QuoteTKey> = {
@@ -120,7 +125,8 @@ export function VoiceChip({ voice, onRemove, disabled }: { voice: Voice; onRemov
  */
 export function customerChoice(cust: CustomerInput, customers: Customer[], required = false) {
   const picked = cust.existingId ? customers.find((c) => c.id === cust.existingId) : undefined;
-  if (picked) return { existing: picked, choice: { id: picked.id } as AiCustomerChoice, problem: null as QuoteTKey | null };
+  const ref = cust.referrerId !== undefined ? { referrerId: cust.referrerId } : {};
+  if (picked) return { existing: picked, choice: { id: picked.id, ...ref } as AiCustomerChoice, problem: null as QuoteTKey | null };
   const mobile = normalizeMobile(cust.mobile);
   const validMobile = /^01[0-25]\d{8}$/.test(mobile);
   const existing = validMobile ? customers.find((c) => normalizeMobile(c.mobile) === mobile) : undefined;
@@ -128,9 +134,9 @@ export function customerChoice(cust: CustomerInput, customers: Customer[], requi
   let choice: AiCustomerChoice | null = null;
   if (!cust.mobile.trim()) problem = cust.name.trim() || required ? "aiNeedMobile" : null;
   else if (!validMobile) problem = "aiBadMobile";
-  else if (existing) choice = { id: existing.id };
+  else if (existing) choice = { id: existing.id, ...ref };
   else if (!cust.name.trim()) problem = "aiNeedName";
-  else choice = { name: cust.name.trim(), mobile, address: cust.address.trim() };
+  else choice = { name: cust.name.trim(), mobile, address: cust.address.trim(), ...ref };
   return { existing, choice, problem };
 }
 
@@ -221,8 +227,36 @@ export function AiCustomerBox({
       ) : null}
         </>
       )}
+      {(existing || choice) && (
+        <div data-ai-referrer>
+          <ReferrerPicker
+            value={cust.referrerId !== undefined ? cust.referrerId : (existing?.referrerId ?? null)}
+            onChange={(referrerId) => onChange({ ...cust, referrerId })}
+          />
+        </div>
+      )}
     </div>
   );
+}
+
+/**
+ * The customer a choice stands for: a new one is added (with its engineer /
+ * office), an existing one gets its engineer / office set if it was changed.
+ * A refused change (a sales user on someone else's customer) only warns.
+ */
+export async function customerFromChoice(choice: AiCustomerChoice, customers: Customer[]): Promise<string> {
+  if (!("id" in choice)) {
+    return addCustomer({ name: choice.name, mobile: choice.mobile, address: choice.address, notes: "", referrerId: choice.referrerId ?? null });
+  }
+  const c = customers.find((x) => x.id === choice.id);
+  if (choice.referrerId !== undefined && (c?.referrerId ?? null) !== choice.referrerId) {
+    try {
+      await setCustomerReferrer(choice.id, choice.referrerId);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+  return choice.id;
 }
 
 /** The draft's profile and colour (from the top of the message), for every line without its own. */

@@ -7,7 +7,6 @@ import { useStore } from "@/lib/store";
 import { useLang } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { quoteConfig } from "@/lib/quote";
-import { addCustomer } from "@/lib/db";
 import { confirmDialog } from "@/lib/confirm";
 import {
   aiLists,
@@ -33,6 +32,7 @@ import {
   VoiceButton,
   VoiceChip,
   customerChoice,
+  customerFromChoice,
   draftMissing,
   type CustomerInput,
 } from "@/components/QuoteAiImport";
@@ -410,8 +410,7 @@ function ArtBotPage() {
     if (problem || !choice) return toast.error(tq(problem ?? "aiNeedMobile"));
     setMaking(true);
     try {
-      const customerId =
-        "id" in choice ? choice.id : await addCustomer({ name: choice.name, mobile: choice.mobile, address: choice.address, notes: "" });
+      const customerId = await customerFromChoice(choice, customers);
       setHandoff({ customerId, drafts, header: header ?? toHeader(null, cfg) });
       setMsgs([]);
       setDrafts([]);

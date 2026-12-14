@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { addCustomer, addOrder, updateOrder } from "@/lib/db";
+import { addOrder, setCustomerReferrer, updateOrder } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { fmtMoney, todayISO } from "@/lib/format";
@@ -34,7 +34,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { QuoteAiImport, type AiCustomerChoice } from "@/components/QuoteAiImport";
+import { ReferrerPicker } from "@/components/ReferrerPicker";
+import { QuoteAiImport, customerFromChoice, type AiCustomerChoice } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
@@ -191,6 +192,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   const [ready, setReady] = useState(false);
   const [customerId, setCustomerId] = useState("");
+  // The quote asks which engineer / office the customer came through (0045).
+  const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
   const [quote, setQuote] = useState<Quote>({
@@ -426,14 +429,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   /** "Add" in the read-from-message dialog: the customer first (picked or added), then the lines. */
   const addFromAi = async (drafts: DraftLine[], group: number, cust: AiCustomerChoice | null) => {
     if (cust) {
-      if ("id" in cust) setCustomerId(cust.id);
-      else {
-        try {
-          setCustomerId(await addCustomer({ name: cust.name, mobile: cust.mobile, address: cust.address, notes: "" }));
-        } catch (e) {
-          toast.error((e as Error).message);
-          return false;
-        }
+      try {
+        setCustomerId(await customerFromChoice(cust, customers));
+      } catch (e) {
+        toast.error((e as Error).message);
+        return false;
       }
     }
     addDrafts(drafts, group);
@@ -838,6 +838,20 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             searchLabel={tq("searchCustomer")}
             emptyLabel={tq("noCustomer")}
           />
+          {selectedCustomer && (
+            <div className="mt-2" data-quote-referrer>
+              <ReferrerPicker
+                value={selectedCustomer.referrerId ?? null}
+                onChange={async (referrerId) => {
+                  try {
+                    await setCustomerReferrer(selectedCustomer.id, referrerId);
+                  } catch (e) {
+                    toast.error((e as Error).message);
+                  }
+                }}
+              />
+            </div>
+          )}
         </div>
         <div>
           <Label>{t("date")}</Label>
