@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, Printer } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
-import { useLang, useT, type TKey } from "@/lib/i18n";
-import { printSupplierStatement } from "@/lib/print-docs";
+import { useT } from "@/lib/i18n";
+import { PartyStatementDialog, type StatementParty } from "@/components/PartyStatement";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -28,13 +28,12 @@ export const Route = createFileRoute("/suppliers")({
 
 function Suppliers() {
   const t = useT();
-  const lang = useLang();
-  const state = useStore((x) => x);
   const suppliers = useStore((s) => s.suppliers);
   const purchases = useStore((s) => s.purchases);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
+  const [statementOf, setStatementOf] = useState<StatementParty>(null);
 
   const filtered = useMemo(
     () =>
@@ -107,9 +106,10 @@ function Suppliers() {
                       size="icon"
                       title={t("supplierStatement")}
                       aria-label={t("supplierStatement")}
-                      onClick={() => printSupplierStatement(state, c.id, (k) => t(k as TKey), lang)}
+                      data-open-statement={c.name}
+                      onClick={() => setStatementOf({ kind: "supplier", id: c.id })}
                     >
-                      <Printer className="h-4 w-4" />
+                      <FileText className="h-4 w-4" />
                     </Button>
                     <Button
                       variant="ghost"
@@ -160,6 +160,7 @@ function Suppliers() {
       )}
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
+      <PartyStatementDialog party={statementOf} onClose={() => setStatementOf(null)} />
     </div>
   );
 }

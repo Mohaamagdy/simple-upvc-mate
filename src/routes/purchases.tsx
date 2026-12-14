@@ -152,7 +152,10 @@ function Purchases() {
             <tbody>
               {sorted.map((p) => (
                 <tr key={p.id} className="border-t border-border">
-                  <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
+                  <td className="p-3 text-muted-foreground">
+                    {fmtDate(p.date)}
+                    {p.invoiceNo && <div className="text-[11px]" dir="auto">{t("invoiceNoShort")} {p.invoiceNo}</div>}
+                  </td>
                   <td className="p-3">
                     {supplierName(p.supplierId)}
                     {p.isOpening && (
@@ -227,6 +230,7 @@ function NewPurchaseDialog({
   const [paid, setPaid] = useState(0);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
+  const [invoiceNo, setInvoiceNo] = useState("");
   const [rows, setRows] = useState<LineRow[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -247,6 +251,7 @@ function NewPurchaseDialog({
     setTotal(0);
     setPaid(0);
     setNotes("");
+    setInvoiceNo("");
     setRows([]);
     setFiles([]);
   };
@@ -304,6 +309,7 @@ function NewPurchaseDialog({
         date,
         total,
         notes: allNotes,
+        invoiceNo,
         items,
       });
       if (paid > 0) {
@@ -357,6 +363,15 @@ function NewPurchaseDialog({
                 onChange={(e) => setDate(e.target.value)}
               />
             </div>
+          </div>
+          <div>
+            <Label>{t("supplierInvoiceNo")}</Label>
+            <Input
+              value={invoiceNo}
+              data-f="invoiceNo"
+              placeholder={t("optional")}
+              onChange={(e) => setInvoiceNo(e.target.value)}
+            />
           </div>
 
           <div className="grid grid-cols-3 gap-3">

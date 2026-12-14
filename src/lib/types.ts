@@ -346,6 +346,8 @@ export interface Purchase {
   total: number;
   paid: number;
   notes: string;
+  /** The supplier's own invoice number (0044), "" when unknown. */
+  invoiceNo?: string;
   createdAt: string;
   attachments?: PurchaseAttachment[];
 }

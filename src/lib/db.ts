@@ -598,6 +598,7 @@ export async function refreshAll(): Promise<void> {
     paid: paidByPurchase.get(r.id) ?? 0,
     isOpening: !!r.is_opening,
     notes: r.notes,
+    invoiceNo: r.invoice_no ?? "",
     createdAt: r.created_at,
     attachments: pAttsByPurchase.get(r.id) ?? [],
   }));
@@ -1232,6 +1233,8 @@ export interface NewPurchase {
   date: string;
   total: number;
   notes: string;
+  /** The supplier's invoice number (0044). */
+  invoiceNo?: string;
   /** Stock lines carry itemId; job lines carry orderId + description. */
   items: PurchaseItem[];
 }
@@ -1252,6 +1255,11 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
     })),
   });
   fail(error);
+  const no = (p.invoiceNo ?? "").trim();
+  if (no) {
+    const up = await supabase.from("purchases").update({ invoice_no: no }).eq("id", data as string);
+    fail(up.error);
+  }
   await refreshAll();
   return data as string;
 }

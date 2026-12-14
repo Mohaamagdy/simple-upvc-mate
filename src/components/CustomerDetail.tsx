@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { Printer, Trash2 } from "lucide-react";
-import { printCustomerStatement } from "@/lib/print-docs";
+import { FileText, Trash2 } from "lucide-react";
+import { PartyStatementDialog } from "@/components/PartyStatement";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useLang, useT, type TKey } from "@/lib/i18n";
@@ -82,7 +82,6 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
   const customer = useStore((s) => s.customers.find((c) => c.id === id) ?? null);
-  const state = useStore((s) => s);
   const allActivities = useStore((s) => s.activities);
   const allOrders = useStore((s) => s.orders);
   const users = useStore((s) => s.users);
@@ -108,6 +107,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const [reason, setReason] = useState<(typeof LOST_REASONS)[number] | "">("");
   const [reasonNote, setReasonNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showStatement, setShowStatement] = useState(false);
 
   if (!customer) return null;
   const stage = customer.stage ?? "lead";
@@ -173,7 +173,13 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const overdue = customer.nextActionDate && customer.nextActionDate < localDay();
 
   return (
-    <Dialog open={!!id} onOpenChange={(v) => !v && onClose()}>
+    <>
+    {/* The statement replaces this window while it is open (one dialog at a time), then this comes back. */}
+    <PartyStatementDialog
+      party={showStatement ? { kind: "customer", id: customer.id } : null}
+      onClose={() => setShowStatement(false)}
+    />
+    <Dialog open={!!id && !showStatement} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
@@ -192,10 +198,12 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
               size="sm"
               variant="outline"
               className="h-7"
-              onClick={() => printCustomerStatement(state, customer.id, (k) => t(k as TKey), lang)}
+              data-open-statement
+              onClick={() => setShowStatement(true)}
             >
-              <Printer className="h-3.5 w-3.5 me-1" /> {t("printStatement")}
+              <FileText className="h-3.5 w-3.5 me-1" /> {t("printStatement")}
             </Button>
+
           </div>
         </DialogHeader>
 
@@ -392,5 +400,6 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
         )}
       </DialogContent>
     </Dialog>
+    </>
   );
 }

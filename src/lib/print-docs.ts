@@ -9,8 +9,8 @@ import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./
 import { MESH_KEY, QUOTE_T } from "./i18n-quote";
 import { SUPPLIER_LOGOS } from "./supplier-logos";
 import { monthsFor } from "./advances";
-import { isSold } from "./finance";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
+import { customerLines, customerOrders, partyStatement, supplierLines, type PartyStatement } from "./statements";
 import { PRINT_MARK, brandName } from "./brand";
 
 type T = (k: string) => string;
@@ -141,94 +141,83 @@ export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): s
 // ---------------------------------------------------------------------------
 // Statements: dated lines with a running balance.
 // ---------------------------------------------------------------------------
-interface Line { date: string; text: string; debit: number; credit: number }
+export interface StatementOpts {
+  /** YYYY-MM-DD, inclusive; empty = from the first line. */
+  from?: string;
+  to?: string;
+  /** Customer only: one job. */
+  orderId?: string;
+}
 
 function statement(
   s: AppState, t: T, lang: "ar" | "en",
   title: string, party: string, partyContact: string,
-  debitLabel: string, creditLabel: string, lines: Line[],
+  debitLabel: string, creditLabel: string, st: PartyStatement, opts: StatementOpts, extra = "",
 ): string {
-  lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  let bal = 0;
-  const rows = lines.map((l) => {
-    bal += l.debit - l.credit;
-    return `<tr>
+  const rows = st.lines.map((l) => `<tr>
       <td class="n">${esc(day(l.date, lang))}</td>
-      <td>${esc(l.text)}</td>
+      <td>${esc(l.text)}${l.ref && !l.text.includes(l.ref) ? ` <span class="muted"><bdi>(${esc(l.ref)})</bdi></span>` : ""}</td>
       <td class="n">${l.debit ? esc(money(l.debit, lang)) : ""}</td>
       <td class="n">${l.credit ? esc(money(l.credit, lang)) : ""}</td>
-      <td class="n">${esc(money(bal, lang))}</td>
-    </tr>`;
-  }).join("");
-  const debit = lines.reduce((a, l) => a + l.debit, 0);
-  const credit = lines.reduce((a, l) => a + l.credit, 0);
+      <td class="n">${esc(money(l.running, lang))}</td>
+    </tr>`).join("");
   const today = new Date().toISOString().slice(0, 10);
+  const period = opts.from || opts.to
+    ? `${opts.from ? day(opts.from, lang) : "…"} — ${day(opts.to || today, lang)}`
+    : "";
+  const openingRow = opts.from
+    ? `<tr><td></td><td><b>${esc(t("periodOpening"))}</b></td><td></td><td></td><td class="n"><b>${esc(money(st.opening, lang))}</b></td></tr>`
+    : "";
 
   return page(lang, `${title} — ${party}`, `<div class="doc">
   %%HEADER%%
   <h1><span>${esc(title)}</span><span class="muted">${esc(day(today, lang))}</span></h1>
   <div class="row"><span class="k">${esc(t("name"))}</span><span class="v">${esc(party)}${partyContact ? ` — ${esc(partyContact)}` : ""}</span></div>
+  ${period ? `<div class="row"><span class="k">${esc(t("period"))}</span><span class="v">${esc(period)}</span></div>` : ""}
   <div class="summary">
-    <div>${esc(debitLabel)}<b>${esc(money(debit, lang))}</b></div>
-    <div>${esc(creditLabel)}<b>${esc(money(credit, lang))}</b></div>
-    <div>${esc(t("balanceDue"))}<b>${esc(money(debit - credit, lang))}</b></div>
+    ${opts.from ? `<div>${esc(t("periodOpening"))}<b>${esc(money(st.opening, lang))}</b></div>` : ""}
+    <div>${esc(debitLabel)}<b>${esc(money(st.debit, lang))}</b></div>
+    <div>${esc(creditLabel)}<b>${esc(money(st.credit, lang))}</b></div>
+    <div>${esc(t("balanceDue"))}<b>${esc(money(st.closing, lang))}</b></div>
   </div>
-  ${lines.length === 0 ? `<p class="muted">${esc(t("noMovements"))}</p>` : `<table>
+  ${st.lines.length === 0 && !opts.from ? `<p class="muted">${esc(t("noMovements"))}</p>` : `<table>
     <thead><tr><th>${esc(t("date"))}</th><th>${esc(t("description"))}</th><th>${esc(debitLabel)}</th><th>${esc(creditLabel)}</th><th>${esc(t("balance"))}</th></tr></thead>
-    <tbody>${rows}</tbody>
-    <tfoot><tr><td colspan="2">${esc(t("total"))}</td><td class="n">${esc(money(debit, lang))}</td><td class="n">${esc(money(credit, lang))}</td><td class="n">${esc(money(debit - credit, lang))}</td></tr></tfoot>
+    <tbody>${openingRow}${rows}</tbody>
+    <tfoot><tr><td colspan="2">${esc(t("total"))}</td><td class="n">${esc(money(st.debit, lang))}</td><td class="n">${esc(money(st.credit, lang))}</td><td class="n">${esc(money(st.closing, lang))}</td></tr></tfoot>
   </table>`}
+  ${extra}
 </div>`, s);
 }
 
 /** What the customer was invoiced (sold jobs) against what they paid (confirmed). */
-export function printCustomerStatement(s: AppState, customerId: string, t: T, lang: "ar" | "en"): boolean {
-  const html = customerStatementHtml(s, customerId, t, lang);
+export function printCustomerStatement(s: AppState, customerId: string, t: T, lang: "ar" | "en", opts: StatementOpts = {}): boolean {
+  const html = customerStatementHtml(s, customerId, t, lang, opts);
   return html ? open(html) : false;
 }
 
-export function customerStatementHtml(s: AppState, customerId: string, t: T, lang: "ar" | "en"): string | null {
+export function customerStatementHtml(s: AppState, customerId: string, t: T, lang: "ar" | "en", opts: StatementOpts = {}): string | null {
   const c = s.customers.find((x) => x.id === customerId);
   if (!c) return null;
-  const orders = s.orders.filter((o) => o.customerId === customerId && isSold(o));
-  const orderIds = new Set(orders.map((o) => o.id));
-  const lines: Line[] = [
-    ...orders.map((o) => ({ date: o.date, text: `${t("orderNumber")} ${o.number}`, debit: o.total, credit: 0 })),
-    // Paid before go-live (0032): no receipt from this system, but it was paid.
-    ...orders
-      .filter((o) => (o.openingPaid ?? 0) > 0)
-      .map((o) => ({ date: o.date, text: `${t("openingPaid")} · ${o.number}`, debit: 0, credit: o.openingPaid ?? 0 })),
-    ...s.payments
-      .filter((p) => orderIds.has(p.orderId))
-      .map((p) => ({
-        date: p.date,
-        text: `${t("receiptNo")} ${p.receiptNo ?? "—"} · ${s.orders.find((o) => o.id === p.orderId)?.number ?? ""}${p.note ? ` · ${p.note}` : ""}`,
-        debit: 0,
-        credit: p.amount,
-      })),
-  ];
+  const lines = customerLines(s, customerId, t).filter((l) => !opts.orderId || l.orderId === opts.orderId);
+  const st = partyStatement(lines, opts.from ?? "", opts.to ?? "");
+  // Per-job summary: which job still owes what (all jobs, or the one chosen).
+  const jobs = customerOrders(s, customerId).filter((o) => !opts.orderId || o.id === opts.orderId);
+  const extra = jobs.length > 1
+    ? `<h2 style="font-size:13px;margin:16px 0 6px">${esc(t("perOrder"))}</h2><table>
+    <thead><tr><th>${esc(t("orderNumber"))}</th><th>${esc(t("date"))}</th><th>${esc(t("total"))}</th><th>${esc(t("paid"))}</th><th>${esc(t("remaining"))}</th></tr></thead>
+    <tbody>${jobs.map((o) => `<tr><td>${esc(o.number)}</td><td class="n">${esc(day(o.date, lang))}</td><td class="n">${esc(money(o.total, lang))}</td><td class="n">${esc(money(o.paid, lang))}</td><td class="n">${esc(money(o.left, lang))}</td></tr>`).join("")}</tbody>
+  </table>`
+    : "";
   const who = c.customerNo ? `${c.name} — ${t("customerNo")} ${c.customerNo}` : c.name;
-  return statement(s, t, lang, t("customerStatement"), who, c.mobile, t("invoiced"), t("paid"), lines);
+  return statement(s, t, lang, t("customerStatement"), who, c.mobile, t("invoiced"), t("paid"), st, opts, extra);
 }
 
 /** What we bought from the supplier against what we paid them. */
-export function printSupplierStatement(s: AppState, supplierId: string, t: T, lang: "ar" | "en"): boolean {
+export function printSupplierStatement(s: AppState, supplierId: string, t: T, lang: "ar" | "en", opts: StatementOpts = {}): boolean {
   const sup = s.suppliers.find((x) => x.id === supplierId);
   if (!sup) return false;
-  const purchases = s.purchases.filter((p) => p.supplierId === supplierId);
-  const ids = new Set(purchases.map((p) => p.id));
-  const lines: Line[] = [
-    ...purchases.map((p) => ({
-      date: p.date,
-      text: p.isOpening ? t("openingBalanceTag") : `${t("purchase")}${p.notes ? ` · ${p.notes}` : ""}`,
-      debit: p.total,
-      credit: 0,
-    })),
-    ...s.supplierPayments
-      .filter((sp) => ids.has(sp.purchaseId))
-      .map((sp) => ({ date: sp.date, text: `${t("payment")}${sp.note ? ` · ${sp.note}` : ""}`, debit: 0, credit: sp.amount })),
-  ];
-  return open(statement(s, t, lang, t("supplierStatement"), sup.name, sup.phone ?? "", t("purchasesLabel"), t("paid"), lines));
+  const st = partyStatement(supplierLines(s, supplierId, t), opts.from ?? "", opts.to ?? "");
+  return open(statement(s, t, lang, t("supplierStatement"), sup.name, sup.phone ?? "", t("purchasesLabel"), t("paid"), st, opts));
 }
 
 // ---------------------------------------------------------------------------
