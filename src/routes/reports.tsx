@@ -1,12 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
-import { FileSpreadsheet, Printer } from "lucide-react";
+import { ChevronDown, FileSpreadsheet, Printer } from "lucide-react";
+import { expensesByCategory, payrollByEmployee } from "@/lib/expense-report";
 import { toast } from "sonner";
-import { fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
+import { fmtDate, fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
 import { payrollMonths, payrollRowsIn, payrollTotals, topHours } from "@/lib/payroll-report";
 import { hoursText } from "@/lib/payroll-split";
 import { monthClose } from "@/lib/month-close";
@@ -74,6 +75,10 @@ function Reports() {
   const topOt = useMemo(() => topHours(s, payRows, "ot"), [s, payRows]);
   const topLate = useMemo(() => topHours(s, payRows, "late"), [s, payRows]);
   const hrs = (min: number) => hoursText(min, lang);
+  const byCat = useMemo(() => expensesByCategory(s, period), [s, period]);
+  const byEmp = useMemo(() => payrollByEmployee(s, payRows), [s, payRows]);
+  const [openCat, setOpenCat] = useState<string | null>(null);
+  const pctOf = (x: number) => `${Math.round(x * 100)}%`;
 
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "—";
@@ -122,6 +127,16 @@ function Reports() {
     pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("pipelineValue"), pl.pipeline]);
     m.sections.push({ title: t("netProfitReport"), kv: pnl });
     m.sections.push({
+      title: t("expByCategory"),
+      table: {
+        headers: [t("category"), t("total"), t("timesCol"), t("shareCol"), t("onJobsCol")],
+        rows: byCat.rows.map((r) => [r.category, r.total, r.count, pctOf(r.share), r.onJobs]),
+        footer: [t("total"), byCat.total, byCat.count, "", byCat.onJobs],
+        plain: [2],
+      },
+      note: t("expByCategoryNote"),
+    });
+    m.sections.push({
       title: t("payrollAnalysis"),
       kv: [
         [t("payrollBase"), pay.base],
@@ -138,6 +153,27 @@ function Reports() {
         rows: payTrend.map((r) => [r.month, r.cost, r.overtime, hrs(r.otMin), `${r.area}`, r.otPerM2]),
       },
       note: t("payrollAnalysisNote"),
+    });
+    m.sections.push({
+      title: t("payByEmployee"),
+      table: {
+        headers: [t("employee"), t("monthsCol"), t("payrollBase"), t("overtimePay"), t("overtimeHours"), t("otherAdditions"), t("latenessDeduction"), t("otherDeductions"), t("payrollCost"), t("advanceRepaid"), t("netSalary")],
+        rows: byEmp.map((e) => [e.name, e.months, e.base, e.overtime, hrs(e.otMin), e.otherAdd, e.late, e.otherDeduction, e.cost, e.advance, e.net]),
+        footer: [
+          t("total"), "",
+          byEmp.reduce((a, e) => a + e.base, 0),
+          byEmp.reduce((a, e) => a + e.overtime, 0),
+          hrs(byEmp.reduce((a, e) => a + e.otMin, 0)),
+          byEmp.reduce((a, e) => a + e.otherAdd, 0),
+          byEmp.reduce((a, e) => a + e.late, 0),
+          byEmp.reduce((a, e) => a + e.otherDeduction, 0),
+          byEmp.reduce((a, e) => a + e.cost, 0),
+          byEmp.reduce((a, e) => a + e.advance, 0),
+          byEmp.reduce((a, e) => a + e.net, 0),
+        ],
+        plain: [1],
+      },
+      note: t("payByEmployeeNote"),
     });
     m.sections.push({
       title: t("equity"),
@@ -368,6 +404,77 @@ function Reports() {
         />
       </div>
 
+      {/* ---- Where the money went, item by item ---- */}
+      <h2 className="mt-8 mb-1 font-semibold" data-exp-by-cat>{t("expByCategory")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("expByCategoryNote")}</p>
+      <div className="card-surface p-4 overflow-x-auto">
+        {byCat.rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("noExpensesInPeriod")}</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="text-start py-2">{t("category")}</th>
+                <th className="text-start py-2">{t("total")}</th>
+                <th className="text-start py-2">{t("timesCol")}</th>
+                <th className="text-start py-2 min-w-28">{t("shareCol")}</th>
+                <th className="text-start py-2">{t("onJobsCol")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byCat.rows.map((r) => {
+                const isOpen = openCat === r.category;
+                return (
+                  <Fragment key={r.category}>
+                    <tr
+                      className="border-t border-border cursor-pointer hover:bg-muted/40"
+                      data-cat-row={r.category}
+                      onClick={() => setOpenCat(isOpen ? null : r.category)}
+                    >
+                      <td className="py-2 font-medium">
+                        <ChevronDown className={`inline h-4 w-4 me-1 transition-transform ${isOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />
+                        {r.category}
+                      </td>
+                      <td className="py-2 font-semibold">{fmtMoney(r.total)}</td>
+                      <td className="py-2">{r.count}</td>
+                      <td className="py-2">
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-16 rounded bg-muted overflow-hidden">
+                            <div className="h-full bg-primary" style={{ width: pctOf(r.share) }} />
+                          </div>
+                          <span className="text-xs text-muted-foreground">{pctOf(r.share)}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 text-muted-foreground">{r.onJobs ? fmtMoney(r.onJobs) : "—"}</td>
+                    </tr>
+                    {isOpen &&
+                      r.items.map((e) => (
+                        <tr key={e.id} className="bg-muted/30 text-xs" data-cat-item>
+                          <td className="py-1.5 ps-7 text-muted-foreground">{fmtDate(e.date)}</td>
+                          <td className="py-1.5">{fmtMoney(e.amount)}</td>
+                          <td className="py-1.5" colSpan={2}>{e.description || "—"}</td>
+                          <td className="py-1.5 text-muted-foreground">
+                            {e.orderId ? (s.orders.find((o) => o.id === e.orderId)?.number ?? "—") : ""}
+                          </td>
+                        </tr>
+                      ))}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-border font-semibold">
+                <td className="py-2">{t("total")}</td>
+                <td className="py-2" data-cat-total>{fmtMoney(byCat.total)}</td>
+                <td className="py-2">{byCat.count}</td>
+                <td />
+                <td className="py-2">{byCat.onJobs ? fmtMoney(byCat.onJobs) : "—"}</td>
+              </tr>
+            </tfoot>
+          </table>
+        )}
+      </div>
+
       {/* ---- Payroll split: base, overtime, lateness (from the fingerprint sheet) ---- */}
       <h2 className="mt-8 mb-1 font-semibold" data-payroll-analysis>{t("payrollAnalysis")}</h2>
       <p className="mb-3 text-xs text-muted-foreground">{t("payrollAnalysisNote")}</p>
@@ -439,6 +546,73 @@ function Reports() {
             ))
           )}
         </div>
+      </div>
+
+      {/* ---- Payroll per employee over the period ---- */}
+      <h3 className="mt-6 mb-1 font-semibold" data-pay-by-emp>{t("payByEmployee")}</h3>
+      <p className="mb-3 text-xs text-muted-foreground">{t("payByEmployeeNote")}</p>
+      <div className="card-surface p-4 overflow-x-auto">
+        {byEmp.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("noPayrollInPeriod")}</p>
+        ) : (
+          <table className="w-full text-sm whitespace-nowrap">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="text-start py-2 pe-3">{t("employee")}</th>
+                <th className="text-start py-2 pe-3">{t("monthsCol")}</th>
+                <th className="text-start py-2 pe-3">{t("payrollBase")}</th>
+                <th className="text-start py-2 pe-3">{t("overtimePay")}</th>
+                <th className="text-start py-2 pe-3">{t("otherAdditions")}</th>
+                <th className="text-start py-2 pe-3">{t("latenessDeduction")}</th>
+                <th className="text-start py-2 pe-3">{t("otherDeductions")}</th>
+                <th className="text-start py-2 pe-3">{t("payrollCost")}</th>
+                <th className="text-start py-2 pe-3">{t("advanceRepaid")}</th>
+                <th className="text-start py-2">{t("netSalary")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byEmp.map((e) => (
+                <tr key={e.employeeId} className="border-t border-border" data-emp-row={e.name}>
+                  <td className="py-2 pe-3 font-medium">
+                    {e.name}
+                    {e.unpaid > 0 && (
+                      <span className="ms-2 text-[11px] text-destructive">{t("unpaidMonths")}: {e.unpaid}</span>
+                    )}
+                  </td>
+                  <td className="py-2 pe-3">{e.months}</td>
+                  <td className="py-2 pe-3">{fmtMoney(e.base)}</td>
+                  <td className="py-2 pe-3">
+                    {e.overtime ? fmtMoney(e.overtime) : "—"}
+                    {e.otMin > 0 && <div className="text-[11px] text-muted-foreground">{hrs(e.otMin)}</div>}
+                  </td>
+                  <td className="py-2 pe-3">{e.otherAdd ? fmtMoney(e.otherAdd) : "—"}</td>
+                  <td className="py-2 pe-3">
+                    {e.late ? fmtMoney(e.late) : "—"}
+                    {e.lateMin > 0 && <div className="text-[11px] text-muted-foreground">{hrs(e.lateMin)}</div>}
+                  </td>
+                  <td className="py-2 pe-3">{e.otherDeduction ? fmtMoney(e.otherDeduction) : "—"}</td>
+                  <td className="py-2 pe-3 font-semibold">{fmtMoney(e.cost)}</td>
+                  <td className="py-2 pe-3">{e.advance ? fmtMoney(e.advance) : "—"}</td>
+                  <td className="py-2">{fmtMoney(e.net)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-border font-semibold">
+                <td className="py-2 pe-3">{t("total")}</td>
+                <td />
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.base, 0))}</td>
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.overtime, 0))}</td>
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.otherAdd, 0))}</td>
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.late, 0))}</td>
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.otherDeduction, 0))}</td>
+                <td className="py-2 pe-3" data-emp-total>{fmtMoney(byEmp.reduce((a, e) => a + e.cost, 0))}</td>
+                <td className="py-2 pe-3">{fmtMoney(byEmp.reduce((a, e) => a + e.advance, 0))}</td>
+                <td className="py-2">{fmtMoney(byEmp.reduce((a, e) => a + e.net, 0))}</td>
+              </tr>
+            </tfoot>
+          </table>
+        )}
       </div>
 
       {/* ---- What the business is actually worth to the three partners ---- */}

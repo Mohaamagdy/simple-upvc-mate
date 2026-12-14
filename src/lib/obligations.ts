@@ -125,9 +125,48 @@ export function liquidity(s: AppState, month = thisMonth()): Liquidity {
   };
 }
 
-/** The expense category an obligation is paid under. */
+/** Used when the categories list has nothing for an obligation's kind. */
+const KIND_CATEGORY: Record<FixedObligation["kind"], string> = {
+  rent: "الإيجار",
+  installment: "الأقساط",
+  subscription: "الاشتراكات",
+  other: "أخرى",
+};
+
+/**
+ * The expense category an obligation is paid under: its own category, else
+ * one in the list that fits its kind, else the kind's name (never just the
+ * first category in the list: the car's installment is not rent).
+ */
 export function obligationCategory(o: FixedObligation, cats: string[]) {
   if (o.category && cats.includes(o.category)) return o.category;
   const want = o.kind === "rent" ? /ايجار|إيجار/ : o.kind === "installment" ? /قسط|اقساط|أقساط/ : o.kind === "subscription" ? /اشتراك/ : null;
-  return (want && cats.find((c) => want.test(c))) || cats.find((c) => /أخرى|اخرى/.test(c)) || cats[0] || "";
+  return (
+    (want && cats.find((c) => want.test(c))) ||
+    (o.kind === "other" ? cats.find((c) => /أخرى|اخرى/.test(c)) : undefined) ||
+    o.category ||
+    KIND_CATEGORY[o.kind]
+  );
+}
+
+/** Salaries go through the payroll, never as a plain expense (it would count them twice). */
+export const isSalaryCategory = (cat: string) => /رواتب|مرتب|أجور|اجور|salar|wage/i.test(cat);
+
+/** Active obligations paid under this expense category. */
+export function obligationsForCategory(s: Pick<AppState, "fixedObligations">, cat: string, cats: string[]) {
+  return s.fixedObligations.filter((o) => o.active && obligationCategory(o, cats) === cat);
+}
+
+/**
+ * The month a new payment of this obligation is most likely for: the oldest
+ * month up to `upTo` that is due and not fully paid (looking back three
+ * months at most: older gaps are from before the app was used), else `upTo`.
+ */
+export function oldestUnpaidMonth(s: Pick<AppState, "expenses">, o: FixedObligation, upTo: string): string {
+  for (let i = 3; i >= 0; i--) {
+    const m = addMonths(upTo, -i);
+    if (!isDueIn(o, m)) continue;
+    if (paidFor(s, o.id, m) < o.amount - 0.005) return m;
+  }
+  return upTo;
 }
