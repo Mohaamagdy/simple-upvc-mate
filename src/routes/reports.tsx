@@ -16,6 +16,7 @@ import { addMonths } from "@/lib/obligations";
 import {
   cashForecast,
   equitySnapshot,
+  equityReconciliation,
   isSold,
   orderProfitability,
   profitAndLoss,
@@ -66,6 +67,23 @@ function Reports() {
 
   const pl = useMemo(() => profitAndLoss(s, period), [s, period]);
   const eq = useMemo(() => equitySnapshot(s), [s]);
+  const rec = useMemo(() => equityReconciliation(s), [s]);
+  /** The reconciliation as signed lines: + adds to the worth, − takes from it. Zero lines are left out. */
+  const recLines: [string, number][] = [
+    [t("recOpeningCash"), rec.openingCash],
+    [t("recOpeningPayables"), -rec.openingPayables],
+    [t("recOpeningCustomerPaid"), -rec.openingCustomerPaid],
+    [t("recOpeningAdvances"), rec.openingAdvances],
+    [t("capitalIn"), rec.capitalIn],
+    [t("drawing"), -rec.drawings],
+    [t("recProfitToDate"), rec.profitToDate],
+    [t("recStockByHand"), rec.stockByHand],
+    [t("recBillsWithoutLines"), -rec.billsWithoutLines],
+    [t("recBillLineGap"), -rec.billLineGap],
+    [t("recNoAccount"), -rec.noAccountNet],
+    [t("recInactiveAccounts"), -rec.inactiveAccounts],
+  ].filter(([, v]) => Math.abs(v as number) >= 0.005) as [string, number][];
+  const balanced = Math.abs(rec.difference) < 1;
   const fc = useMemo(() => cashForecast(s), [s]);
   const jobs = useMemo(() => orderProfitability(s, period), [s, period]);
   // Payroll split into base / overtime / lateness / other (0039).
@@ -124,6 +142,7 @@ function Reports() {
       [t("stockLoss"), pl.stockLoss],
     ];
     if (pl.cashShortage !== 0) pnl.push([t("cashShortage"), pl.cashShortage]);
+    if (pl.transferFees !== 0) pnl.push([t("transferFees"), pl.transferFees]);
     pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("contracted"), pl.contracted], [t("pipelineValue"), pl.pipeline]);
     m.sections.push({ title: t("netProfitReport"), kv: pnl, note: t("revenueRuleNote") });
     m.sections.push({
@@ -193,6 +212,11 @@ function Reports() {
         [t("drawing"), eq.drawings],
         [t("equity"), eq.equity],
       ],
+    });
+    m.sections.push({
+      title: t("equityRecon"),
+      kv: [...recLines, [t("recExpected"), rec.expected], [t("recActual"), rec.actual], [t("recDifference"), rec.difference]],
+      note: balanced ? t("recBalanced") : t("recNotBalanced"),
     });
     m.sections.push({
       title: t("forecast"),
@@ -395,6 +419,7 @@ function Reports() {
             hint={t("cashCounts")}
           />
         )}
+        {pl.transferFees !== 0 && <StatCard label={t("transferFees")} value={fmtMoney(pl.transferFees)} tone="warning" />}
         <StatCard
           label={t("netProfit")}
           value={fmtMoney(pl.netProfit)}
@@ -654,6 +679,39 @@ function Reports() {
           <div className="mt-3 space-y-1">
             <Line label={t("capitalIn")} value={eq.capitalIn} />
             <Line label={t("drawing")} value={eq.drawings} />
+          </div>
+        </div>
+      </div>
+
+      {/* ---- Do the books hang together? ---- */}
+      <h2 className="mt-8 mb-1 font-semibold">{t("equityRecon")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("equityReconNote")}</p>
+      <div className="card-surface p-4" data-equity-recon>
+        <div className="grid gap-x-8 md:grid-cols-2">
+          <div>
+            {recLines.map(([label, v]) => (
+              <div key={label} className="flex items-center justify-between border-b border-dashed py-1.5 text-sm last:border-0">
+                <span className="text-muted-foreground">{label}</span>
+                <span className={`font-medium tabular-nums ${v < 0 ? "text-destructive" : ""}`}>
+                  {v < 0 ? "− " : "+ "}
+                  {fmtMoney(Math.abs(v))}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 space-y-1 md:mt-0">
+            <Line label={t("recExpected")} value={rec.expected} />
+            <Line label={t("recActual")} value={rec.actual} />
+            <div
+              className={`mt-2 flex items-center justify-between rounded-md p-3 text-sm font-bold ${balanced ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`}
+              data-recon-diff={balanced ? "0" : String(rec.difference)}
+            >
+              <span>{t("recDifference")}</span>
+              <span className="tabular-nums">{fmtMoney(rec.difference)}</span>
+            </div>
+            <p className={`text-xs ${balanced ? "text-success" : "text-destructive"}`}>{balanced ? t("recBalanced") : t("recNotBalanced")}</p>
+            {rec.stockByHand !== 0 && <p className="text-xs text-muted-foreground">{t("recStockByHandHint")}</p>}
+            {rec.billsWithoutLines > 0 && <p className="text-xs text-warning">{t("recBillsWithoutLinesHint")}</p>}
           </div>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import type { AppState, Expense, Order, Purchase, Stocktake } from "./types";
-import { accountBalances, totalPosition } from "./treasury";
+import { accountBalances, buildLedger, totalPosition } from "./treasury";
 import { outstandingAdvances, payrollNet } from "./advances";
 
 /**
@@ -219,6 +219,8 @@ export interface ProfitAndLoss {
   stockLoss: number;
   /** Cash counts: money missing from accounts. Positive = a shortage (0025). */
   cashShortage: number;
+  /** Fees paid on transfers between accounts (bank / wallet charges). */
+  transferFees: number;
   netProfit: number;
   /** Money bought in this period — cash-flow context, NOT a cost of sales. */
   purchases: number;
@@ -277,6 +279,9 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
   const cashShortage = s.cashCounts
     .filter((c) => inPeriod(c.date, p))
     .reduce((a, c) => a + (c.systemBalance - c.counted), 0);
+  const transferFees = s.transfers
+    .filter((tr) => tr.fee > 0 && inPeriod(tr.date, p))
+    .reduce((a, tr) => a + tr.fee, 0);
 
   return {
     revenue,
@@ -289,7 +294,8 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     payroll,
     stockLoss: loss,
     cashShortage,
-    netProfit: grossProfit - expenses - payroll - loss - cashShortage,
+    transferFees,
+    netProfit: grossProfit - expenses - payroll - loss - cashShortage - transferFees,
     purchases,
     collected,
   };
@@ -407,6 +413,115 @@ export function equitySnapshot(s: AppState): Equity {
     equity: assets - liabilities,
     capitalIn,
     drawings,
+  };
+}
+
+// ---------- do the books balance? ----------
+
+/**
+ * Equity check (مطابقة حقوق الملكية). The system keeps no double entry, so
+ * this proves the books hang together: what the business is worth today must
+ * equal what it started with, plus capital, minus drawings, plus every profit
+ * ever made. Each line below is a known way the worth moves without going
+ * through profit; whatever is still left over is unexplained and worth a look.
+ */
+export interface EquityReconciliation {
+  /** Money in the accounts on the day they were opened in the system. */
+  openingCash: number;
+  /** What we owed suppliers on day one (opening bills). */
+  openingPayables: number;
+  /** What customers paid before the system: already inside the opening cash. */
+  openingCustomerPaid: number;
+  /** Advances employees owed on day one. */
+  openingAdvances: number;
+  capitalIn: number;
+  drawings: number;
+  /** Net profit from the first record to today. */
+  profitToDate: number;
+  /** Stock put in or changed by hand (opening stock, edits, imports): stock value no bill explains. */
+  stockByHand: number;
+  /** Supplier bills with no lines: owed, but never counted as stock or cost. */
+  billsWithoutLines: number;
+  /** Bills whose total differs from their lines (after discount and VAT). */
+  billLineGap: number;
+  /** Money recorded with no account: it moved nothing in the treasury. */
+  noAccountNet: number;
+  /** Balances left in accounts that were switched off (not counted as cash). */
+  inactiveAccounts: number;
+  expected: number;
+  actual: number;
+  /** actual − expected: zero when the books hang together. */
+  difference: number;
+}
+
+export function equityReconciliation(s: AppState): EquityReconciliation {
+  const eq = equitySnapshot(s);
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+
+  const openingCash = s.accounts.reduce((a, x) => a + (x.openingBalance ?? 0), 0);
+  const openingPayables = s.purchases.filter((p) => p.isOpening).reduce((a, p) => a + p.total, 0);
+  const openingCustomerPaid = s.orders.reduce((a, o) => a + (o.openingPaid ?? 0), 0);
+  const openingAdvances = s.advances.filter((a) => a.isOpening).reduce((t, a) => t + a.amount, 0);
+
+  const all = { start: new Date(0), end: new Date(8.64e15) };
+  const profitToDate = profitAndLoss(s, all).netProfit;
+
+  // Stock that bills explain: bought (after discount, with VAT), less issued to jobs, less stocktake losses.
+  let bought = 0;
+  let billsWithoutLines = 0;
+  let billLineGap = 0;
+  for (const p of s.purchases) {
+    if (p.isOpening) continue;
+    if (p.items.length === 0) {
+      billsWithoutLines += p.total;
+      continue;
+    }
+    const f = purchaseCostFactor(p);
+    let lines = 0;
+    for (const it of p.items) {
+      const cost = it.quantity * it.price * f;
+      lines += cost;
+      if (it.itemId) bought += cost;
+    }
+    billLineGap += p.total - lines;
+  }
+  const issued = s.orderMaterials.reduce((a, m) => a + m.quantity * m.unitCost, 0);
+  const stockByHand = eq.inventoryValue - (bought - issued - stockLoss(s, all));
+
+  // Recorded without an account: counted in profit or balances, never in cash.
+  const accountIds = new Set(s.accounts.map((a) => a.id));
+  let noAccountNet = 0;
+  for (const e of buildLedger(s)) {
+    if (e.accountId && accountIds.has(e.accountId)) continue;
+    noAccountNet += e.direction === "in" ? e.amount : -e.amount;
+  }
+  // An advance with no account moved no cash but is owed by the employee.
+  noAccountNet -= s.advances.filter((a) => !a.isOpening && !a.accountId).reduce((t, a) => t + a.amount, 0);
+
+  const balances = accountBalances(s);
+  const inactiveAccounts = s.accounts.filter((a) => !a.active).reduce((t, a) => t + (balances.get(a.id)?.balance ?? 0), 0);
+
+  const expected =
+    openingCash - openingPayables - openingCustomerPaid + openingAdvances +
+    eq.capitalIn - eq.drawings + profitToDate +
+    stockByHand - billsWithoutLines - billLineGap - noAccountNet - inactiveAccounts;
+
+  return {
+    openingCash: r2(openingCash),
+    openingPayables: r2(openingPayables),
+    openingCustomerPaid: r2(openingCustomerPaid),
+    openingAdvances: r2(openingAdvances),
+    capitalIn: r2(eq.capitalIn),
+    drawings: r2(eq.drawings),
+    profitToDate: r2(profitToDate),
+    stockByHand: r2(stockByHand),
+    billsWithoutLines: r2(billsWithoutLines),
+    billLineGap: r2(billLineGap),
+    noAccountNet: r2(noAccountNet),
+    inactiveAccounts: r2(inactiveAccounts),
+    expected: r2(expected),
+    actual: r2(eq.equity),
+    difference: r2(eq.equity - expected),
   };
 }
 

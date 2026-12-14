@@ -169,6 +169,7 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
           [t("payroll"), pl.payroll],
           [t("stockLoss"), pl.stockLoss],
           ...(pl.cashShortage !== 0 ? [[t("cashShortage"), pl.cashShortage] as [string, number]] : []),
+          ...(pl.transferFees !== 0 ? [[t("transferFees"), pl.transferFees] as [string, number]] : []),
           [t("netProfit"), pl.netProfit],
           [t("contracted"), pl.contracted],
         ],
