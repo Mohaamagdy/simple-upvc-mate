@@ -24,7 +24,7 @@ import { toast } from "sonner";
 import type { PurchaseAttachment } from "@/lib/types";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
+const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx", "jpg", "jpeg", "png", "webp"];
 
 const isSupported = (file: File) => {
   const ext = file.name.split(".").pop()?.toLowerCase();
@@ -108,7 +108,7 @@ export function BillView({ id }: { id: string }) {
     if (!list) return;
     const selected = Array.from(list);
     if (selected.some((f) => !isSupported(f) || f.size > MAX_FILE_SIZE)) {
-      toast.error(t("onlyPdfXls"));
+      toast.error(t("onlyPhotoPdfXls"));
       return;
     }
     try {
@@ -272,7 +272,7 @@ export function BillView({ id }: { id: string }) {
                 ref={inputRef}
                 className="hidden"
                 type="file"
-                accept=".pdf,.xls,.xlsx"
+                accept=".pdf,.xls,.xlsx,image/*"
                 multiple
                 onChange={(e) => void addFiles(e.target.files)}
               />

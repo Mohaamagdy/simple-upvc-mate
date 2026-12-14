@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileText, Plus, Trash2, Upload } from "lucide-react";
+import { Camera, FileText, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { getState, useStore } from "@/lib/store";
 import {
@@ -9,7 +9,12 @@ import {
   addSupplierPayment,
   refreshAll,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { QUOTE_T } from "@/lib/i18n-quote";
+import { useAuth } from "@/lib/auth";
+import { canUseAi } from "@/lib/quote-ai";
+import { fileForAi, isMetreUnit, matchSupplier, readInvoice, rowsFromInvoice } from "@/lib/invoice-ai";
+import { AI_ERR } from "@/components/QuoteAiImport";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { BAR, GENERAL, UNITS, barMetres, isBar, metresAsBars, suggestCode, unitFor } from "@/lib/stock";
 import { OVERHEAD, PENDING, STOCK, blankRow, effective, invoiceTotals, searchItems, type LineRow } from "@/lib/purchase-invoice";
@@ -24,7 +29,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { PageHeader } from "@/components/ui-bits";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
+const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx", "jpg", "jpeg", "png", "webp"];
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const isSupported = (file: File) => {
   const ext = file.name.split(".").pop()?.toLowerCase();
   return ext !== undefined && ACCEPTED_EXTENSIONS.includes(ext);
@@ -174,6 +180,12 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const lang = useLang();
+  const { profile } = useAuth();
+  const [reading, setReading] = useState(false);
+  /** What the photo said, kept to check the table against it. */
+  const [read, setRead] = useState<{ supplier: string; supplierFound: boolean; lines: number; matched: number; total: number } | null>(null);
 
   const itemOf = (id: string) => inventory.find((i) => i.id === id);
 
@@ -206,6 +218,9 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   }, 0);
   const totals = invoiceTotals(sub, discount, taxInvoice);
   const total = usedRows.length > 0 ? totals.total : manualTotal;
+  /** For checking the photo: lines read but not yet given an item still count. */
+  const unpicked = rows.filter((r) => r.ai && !used(r) && r.text.trim()).reduce((a, r) => a + r.quantity * r.price, 0);
+  const readCheck = invoiceTotals(sub + unpicked, discount, taxInvoice).total;
 
   const setRow = (idx: number, patch: Partial<LineRow>) => setRows((cur) => cur.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   const addRow = (focus = true) => {
@@ -216,6 +231,42 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   const nextLine = (idx: number) => {
     if (idx === rows.length - 1) addRow(false);
     focusCell(`${idx + 1}-item`);
+  };
+
+  /** Read the invoice photo(s) / PDF and fill the table; nothing is saved until «حفظ». */
+  const readPhotos = async (list: FileList | null) => {
+    const picked = Array.from(list ?? []).slice(0, 4);
+    if (photoRef.current) photoRef.current.value = "";
+    if (picked.length === 0) return;
+    if (picked.some((f) => !PHOTO_TYPES.includes(f.type))) return void toast.error(t("photoTypes"));
+    setReading(true);
+    try {
+      const res = await readInvoice(await Promise.all(picked.map(fileForAi)));
+      if ("error" in res) return void toast.error(QUOTE_T[lang][AI_ERR[res.error] ?? "aiErrFailed"]);
+      if (res.lines.length === 0 && !res.total) return void toast.error(t("photoNothingRead"));
+      const sup = matchSupplier(res.supplier, suppliers);
+      if (sup) chooseSupplier(sup.id);
+      if (res.invoiceNo && !invoiceNo.trim()) setInvoiceNo(res.invoiceNo);
+      if (res.date) setDate(res.date);
+      const got = rowsFromInvoice(res, inventory);
+      // The lines typed before stay; empty ones make room for what was read.
+      setRows((cur) => [...cur.filter((r) => r.itemId || r.text.trim() || r.price > 0 || r.jobNote.trim()), ...got, blankRow(STOCK)]);
+      if (got.length === 0 && res.total) setManualTotal(res.total);
+      setDiscount(res.discount);
+      setTaxInvoice(res.vat > 0);
+      setFiles((cur) => [...cur, ...picked.filter((f) => f.size <= MAX_FILE_SIZE)]);
+      setRead({
+        supplier: res.supplier,
+        supplierFound: !!sup,
+        lines: got.length,
+        matched: got.filter((r) => r.ai && (r.ai.how === "code" || r.ai.how === "name")).length,
+        total: res.total,
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReading(false);
+    }
   };
 
   const saveNewItem = async (idx: number) => {
@@ -236,7 +287,15 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
         length: n.unit === BAR && n.length > 0 ? n.length : undefined,
       });
       await refreshAll();
-      setRow(idx, { itemId: id, text: "", newItem: undefined });
+      // A bar is priced per metre: carry the line's price over.
+      const bar = n.unit === BAR && n.length > 0;
+      const perM = bar && r.ai && isMetreUnit(r.ai.unit);
+      setRow(idx, {
+        itemId: id,
+        text: "",
+        newItem: undefined,
+        ...(bar && r.ppm == null && r.price > 0 ? (perM ? { inM: true, ppm: r.price } : { inM: false, ppm: Math.round((r.price / (n.length / 1000)) * 100) / 100 }) : {}),
+      });
       focusCell(`${idx}-qty`);
       toast.success(t("itemAdded"));
     } catch (e) {
@@ -247,7 +306,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   const addFiles = (list: FileList | null) => {
     if (!list) return;
     const selected = Array.from(list);
-    if (selected.some((f) => !isSupported(f))) return void toast.error(t("onlyPdfXls"));
+    if (selected.some((f) => !isSupported(f))) return void toast.error(t("onlyPhotoPdfXls"));
     if (selected.some((f) => f.size > MAX_FILE_SIZE)) return void toast.error(t("max10mb"));
     setFiles((cur) => [...cur, ...selected]);
     if (inputRef.current) inputRef.current.value = "";
@@ -341,6 +400,51 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
             </div>
           </div>
 
+          {canUseAi(profile) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3">
+              <input
+                ref={photoRef}
+                className="hidden"
+                type="file"
+                accept="image/*,application/pdf"
+                multiple
+                data-photo-input
+                onChange={(e) => void readPhotos(e.target.files)}
+              />
+              <Button type="button" variant="outline" disabled={reading} data-read-photo onClick={() => photoRef.current?.click()}>
+                {reading ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : <Camera className="me-1 h-4 w-4" />}
+                {reading ? t("photoReading") : t("readFromPhoto")}
+              </Button>
+              <span className="text-xs text-muted-foreground">{t("readFromPhotoHint")}</span>
+            </div>
+          )}
+
+          {read && (
+            <div className="space-y-1 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" data-read-summary>
+              <div>
+                {t("photoReadSummary")
+                  .replace("{n}", String(read.lines))
+                  .replace("{m}", String(read.matched))
+                  .replace("{k}", String(read.lines - read.matched))}
+              </div>
+              {read.supplier && !read.supplierFound && (
+                <div className="text-warning" data-read-supplier>
+                  {t("photoSupplierUnknown").replace("{name}", read.supplier)}
+                </div>
+              )}
+              {read.total > 0 && usedRows.length > 0 && Math.abs(read.total - readCheck) > 1 && (
+                <div className="text-destructive" data-read-mismatch>
+                  {t("photoTotalDiffers").replace("{printed}", fmtMoney(read.total)).replace("{table}", fmtMoney(readCheck))}
+                </div>
+              )}
+              {read.total > 0 && Math.abs(read.total - readCheck) <= 1 && (
+                <div className="text-success" data-read-match>
+                  {t("photoTotalMatches")}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* The invoice table. */}
           <div className="rounded-lg border">
             <div className="hidden grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] gap-2 border-b bg-muted/50 px-2 py-2 text-xs text-muted-foreground md:grid">
@@ -362,7 +466,12 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 const asBars = bar && r.inM ? metresAsBars(r.quantity, len) : null;
                 const lineTotal = eff.quantity * eff.price;
                 return (
-                  <div key={r.key} className="space-y-2 p-2" data-pline={idx}>
+                  <div
+                    key={r.key}
+                    className={`space-y-2 p-2 ${r.ai && r.dest === STOCK && (!r.itemId || r.ai.how === "guess") ? "bg-warning/10" : ""}`}
+                    data-pline={idx}
+                    data-ai-match={r.ai?.how}
+                  >
                     <div className="grid grid-cols-2 gap-2 md:grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] md:items-center">
                       <span className="hidden text-xs text-muted-foreground md:block">{idx + 1}</span>
                       <div className="col-span-2 md:col-span-1">
@@ -380,7 +489,10 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                             onNew={(name) => {
                               const cat = categories[0] ?? "";
                               const u = unitFor(cat);
-                              setRow(idx, { newItem: { name, category: cat, unit: u.unit, length: u.length ?? 0 } });
+                              // The unit printed on the invoice wins over the category's usual one.
+                              const printed = r.ai ? UNITS.find((x) => x === r.ai!.unit.trim()) : undefined;
+                              const unit = printed ?? (r.ai?.unit && !isMetreUnit(r.ai.unit) ? "قطعة" : u.unit);
+                              setRow(idx, { newItem: { name, category: cat, unit, length: unit === BAR ? (u.length ?? 6000) : 0 } });
                             }}
                           />
                         ) : (
@@ -467,6 +579,13 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     </div>
+
+                    {r.ai && (r.ai.how === "guess" || r.ai.how === "none" || !r.itemId) && (
+                      <div className="text-xs text-muted-foreground md:ms-10" data-ai-printed>
+                        {r.ai.how === "guess" && r.itemId ? t("photoGuessCheck") : t("photoNoMatch")} — {t("photoPrinted")}:{" "}
+                        <bdi>{[r.ai.code, r.ai.name, r.ai.unit].filter(Boolean).join(" · ")}</bdi>
+                      </div>
+                    )}
 
                     {r.dest === PENDING && (
                       <div className="md:ms-10">
@@ -656,7 +775,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 <Label>{t("breakdown")}</Label>
                 <p className="mt-1 text-xs text-muted-foreground">{t("breakdownHint")}</p>
               </div>
-              <input ref={inputRef} className="hidden" type="file" accept=".pdf,.xls,.xlsx" multiple onChange={(e) => addFiles(e.target.files)} />
+              <input ref={inputRef} className="hidden" type="file" accept=".pdf,.xls,.xlsx,image/*" multiple onChange={(e) => addFiles(e.target.files)} />
               <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
                 <Upload className="me-1 h-4 w-4" /> {t("attach")}
               </Button>

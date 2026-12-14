@@ -31,6 +31,8 @@ export interface LineRow {
   inM?: boolean;
   len?: number;
   ppm?: number;
+  /** Read from the invoice photo: what was printed and how it matched our stock. */
+  ai?: { code: string; name: string; unit: string; how: "code" | "name" | "guess" | "none" };
   /** A new item being added right from this line. */
   newItem?: { name: string; category: string; unit: string; length: number };
 }
