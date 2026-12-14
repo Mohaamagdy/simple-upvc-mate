@@ -440,6 +440,7 @@ async function refreshForTechnician(): Promise<void> {
     paymentRequests: [],
     accounts: [],
     cashCounts: [],
+    closedMonths: [],
     transfers: [],
     capitalMovements: [],
     inventory: [],
@@ -485,7 +486,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs,
+    advs, advPays, obls, ress, attDays, refs, closed,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -519,9 +520,10 @@ export async function refreshAll(): Promise<void> {
     // The fingerprint days of the last 13 months (older months keep their payroll totals).
     selectAll("attendance_days", "date", attendanceSince()),
     selectAll("referrers", "name"),
+    selectAll("closed_months", "month"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -668,6 +670,7 @@ export async function refreshAll(): Promise<void> {
     paymentRequests,
     accounts: (accs.data ?? []).map(mapAccount),
     cashCounts: (cnts.data ?? []).map(mapCashCount).reverse(), // newest first
+    closedMonths: (closed.data ?? []).map((r: any) => ({ month: r.month, closedAt: r.closed_at, closedBy: r.closed_by ?? null })),
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
     inventory: (inv.data ?? []).map(mapInventory),
@@ -798,6 +801,22 @@ export async function addCashCount(c: { accountId: string; counted: number; note
 
 export async function deleteCashCount(id: string) {
   const { error } = await supabase.from("cash_counts").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- closed months (0049) ----------
+
+/** Close a finished month: the database then refuses any change dated inside it. */
+export async function closeMonth(month: string) {
+  const { error } = await supabase.from("closed_months").insert({ month });
+  fail(error);
+  await refreshAll();
+}
+
+/** Reopen a closed month (partners only). */
+export async function reopenMonth(month: string) {
+  const { error } = await supabase.from("closed_months").delete().eq("month", month);
   fail(error);
   await refreshAll();
 }

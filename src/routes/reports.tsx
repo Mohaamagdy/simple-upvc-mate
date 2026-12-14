@@ -4,7 +4,9 @@ import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
-import { ChevronDown, FileSpreadsheet, Printer } from "lucide-react";
+import { ChevronDown, FileSpreadsheet, Lock, LockOpen, Printer } from "lucide-react";
+import { closeMonth, reopenMonth } from "@/lib/db";
+import { confirmDialog } from "@/lib/confirm";
 import { expensesByCategory, payrollByEmployee } from "@/lib/expense-report";
 import { toast } from "sonner";
 import { fmtDate, fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
@@ -48,6 +50,24 @@ function Reports() {
     const mc = monthClose(s, closeOf, t, lang);
     if (kind === "excel") exportReportXlsx(mc.model, lang);
     else if (!printReport(mc.model, lang)) toast.error(t("popupBlocked"));
+  };
+  // Locking the month: partners and accountants close a finished month, only partners reopen it.
+  const closedRow = s.closedMonths.find((c) => c.month === closeOf);
+  const canClose = isPartner || profile?.role === "accountant";
+  const monthEnded = closeOf < monthISO();
+  const [locking, setLocking] = useState(false);
+  const toggleLock = async () => {
+    if (!(await confirmDialog(t(closedRow ? "reopenMonthConfirm" : "closeMonthConfirm")))) return;
+    setLocking(true);
+    try {
+      if (closedRow) await reopenMonth(closeOf);
+      else await closeMonth(closeOf);
+      toast.success(t(closedRow ? "monthReopenedToast" : "monthClosedToast"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLocking(false);
+    }
   };
 
   const period = useMemo(() => {
@@ -379,6 +399,31 @@ function Reports() {
         <Button variant="outline" size="sm" onClick={() => closeReport("excel")}>
           <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
         </Button>
+        {canClose && !closedRow && monthEnded && (
+          <Button size="sm" variant="secondary" onClick={() => void toggleLock()} disabled={locking} data-close-month>
+            <Lock className="h-4 w-4 me-1" /> {t("closeMonthBtn")}
+          </Button>
+        )}
+        {isPartner && closedRow && (
+          <Button size="sm" variant="outline" onClick={() => void toggleLock()} disabled={locking} data-reopen-month>
+            <LockOpen className="h-4 w-4 me-1" /> {t("reopenMonthBtn")}
+          </Button>
+        )}
+        <div className="basis-full text-xs" data-month-lock={closedRow ? "closed" : "open"}>
+          {closedRow ? (
+            <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-2 py-1 text-success">
+              <Lock className="h-3.5 w-3.5" /> {t("monthIsClosed")} — {t("monthClosedOn")} {fmtDate(closedRow.closedAt)}
+              {closedRow.closedBy && s.users.find((u) => u.id === closedRow.closedBy)
+                ? ` · ${s.users.find((u) => u.id === closedRow.closedBy)!.name}`
+                : ""}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">
+              {t("monthIsOpen")}
+              {canClose && !monthEnded ? ` — ${t("monthNotEnded")}` : ""}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* ---- Profit & loss: revenue starts at 'approved', cost is what was consumed ---- */}

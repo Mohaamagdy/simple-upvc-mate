@@ -563,6 +563,12 @@ export interface AppUser {
   aiEnabled: boolean;
 }
 
+export interface ClosedMonth {
+  month: string;
+  closedAt: string;
+  closedBy: string | null;
+}
+
 export interface AppState {
   /** True once the first load from the database has finished. */
   dataLoaded: boolean;
@@ -580,6 +586,8 @@ export interface AppState {
   accounts: Account[];
   /** Cash counts, newest first. */
   cashCounts: CashCount[];
+  /** Months whose books are closed (YYYY-MM): nothing dated inside them can change. */
+  closedMonths: ClosedMonth[];
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];
   inventory: InventoryItem[];
