@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdvancesRouteImport } from './routes/advances'
 import { Route as ArtBotRouteImport } from './routes/art-bot'
+import { Route as BillsRouteImport } from './routes/bills'
 import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as InstallationRouteImport } from './routes/installation'
@@ -31,6 +32,8 @@ import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as TreasuryRouteImport } from './routes/treasury'
+import { Route as BillsIdRouteImport } from './routes/bills_.$id'
+import { Route as BillsNewRouteImport } from './routes/bills_.new'
 import { Route as QuotationsIdRouteImport } from './routes/quotations_.$id'
 import { Route as QuotationsNewRouteImport } from './routes/quotations_.new'
 
@@ -47,6 +50,11 @@ const AdvancesRoute = AdvancesRouteImport.update({
 const ArtBotRoute = ArtBotRouteImport.update({
   id: '/art-bot',
   path: '/art-bot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BillsRoute = BillsRouteImport.update({
+  id: '/bills',
+  path: '/bills',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CustomersRoute = CustomersRouteImport.update({
@@ -144,6 +152,16 @@ const TreasuryRoute = TreasuryRouteImport.update({
   path: '/treasury',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BillsIdRoute = BillsIdRouteImport.update({
+  id: '/bills_/$id',
+  path: '/bills/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BillsNewRoute = BillsNewRouteImport.update({
+  id: '/bills_/new',
+  path: '/bills/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const QuotationsIdRoute = QuotationsIdRouteImport.update({
   id: '/quotations_/$id',
   path: '/quotations/$id',
@@ -159,6 +177,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -178,6 +197,8 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/bills/$id': typeof BillsIdRoute
+  '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
 }
@@ -185,6 +206,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -204,6 +226,8 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/bills/$id': typeof BillsIdRoute
+  '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
 }
@@ -212,6 +236,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
   '/installation': typeof InstallationRoute
@@ -231,6 +256,8 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/bills_/$id': typeof BillsIdRoute
+  '/bills_/new': typeof BillsNewRoute
   '/quotations_/$id': typeof QuotationsIdRoute
   '/quotations_/new': typeof QuotationsNewRoute
 }
@@ -240,6 +267,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/bills'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -259,6 +287,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/bills/$id'
+    | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
   fileRoutesByTo: FileRoutesByTo
@@ -266,6 +296,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/bills'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -285,6 +316,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/bills/$id'
+    | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
   id:
@@ -292,6 +325,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/bills'
     | '/customers'
     | '/expenses'
     | '/installation'
@@ -311,6 +345,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/bills_/$id'
+    | '/bills_/new'
     | '/quotations_/$id'
     | '/quotations_/new'
   fileRoutesById: FileRoutesById
@@ -319,6 +355,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdvancesRoute: typeof AdvancesRoute
   ArtBotRoute: typeof ArtBotRoute
+  BillsRoute: typeof BillsRoute
   CustomersRoute: typeof CustomersRoute
   ExpensesRoute: typeof ExpensesRoute
   InstallationRoute: typeof InstallationRoute
@@ -338,6 +375,8 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   SuppliersRoute: typeof SuppliersRoute
   TreasuryRoute: typeof TreasuryRoute
+  BillsIdRoute: typeof BillsIdRoute
+  BillsNewRoute: typeof BillsNewRoute
   QuotationsIdRoute: typeof QuotationsIdRoute
   QuotationsNewRoute: typeof QuotationsNewRoute
 }
@@ -363,6 +402,13 @@ declare module '@tanstack/react-router' {
       path: '/art-bot'
       fullPath: '/art-bot'
       preLoaderRoute: typeof ArtBotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bills': {
+      id: '/bills'
+      path: '/bills'
+      fullPath: '/bills'
+      preLoaderRoute: typeof BillsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/customers': {
@@ -498,6 +544,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TreasuryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/bills_/$id': {
+      id: '/bills_/$id'
+      path: '/bills/$id'
+      fullPath: '/bills/$id'
+      preLoaderRoute: typeof BillsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bills_/new': {
+      id: '/bills_/new'
+      path: '/bills/new'
+      fullPath: '/bills/new'
+      preLoaderRoute: typeof BillsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/quotations_/$id': {
       id: '/quotations_/$id'
       path: '/quotations/$id'
@@ -519,6 +579,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdvancesRoute: AdvancesRoute,
   ArtBotRoute: ArtBotRoute,
+  BillsRoute: BillsRoute,
   CustomersRoute: CustomersRoute,
   ExpensesRoute: ExpensesRoute,
   InstallationRoute: InstallationRoute,
@@ -538,6 +599,8 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   SuppliersRoute: SuppliersRoute,
   TreasuryRoute: TreasuryRoute,
+  BillsIdRoute: BillsIdRoute,
+  BillsNewRoute: BillsNewRoute,
   QuotationsIdRoute: QuotationsIdRoute,
   QuotationsNewRoute: QuotationsNewRoute,
 }

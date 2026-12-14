@@ -13,6 +13,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /** Where a line goes: STOCK (raises the quantity), PENDING (a job not registered yet) or an order id. */
 export const STOCK = "__stock__";
 export const PENDING = "__pending__";
+/** Overhead: an expense item (transport for the shop…), 0046. */
+export const OVERHEAD = "__overhead__";
 
 export interface LineRow {
   key: number;
@@ -21,6 +23,8 @@ export interface LineRow {
   /** The search text on a stock line; the description on a job line. */
   text: string;
   jobNote: string;
+  /** Overhead lines: the expense category. */
+  category: string;
   quantity: number;
   price: number;
   /** Bars (0043): quantity in metres, this invoice's bar length (m), price per metre. */
@@ -32,7 +36,7 @@ export interface LineRow {
 }
 
 let keySeq = 1;
-export const blankRow = (dest = STOCK): LineRow => ({ key: keySeq++, dest, itemId: "", text: "", jobNote: "", quantity: 1, price: 0 });
+export const blankRow = (dest = STOCK): LineRow => ({ key: keySeq++, dest, itemId: "", text: "", jobNote: "", category: "", quantity: 1, price: 0 });
 
 /** What a line puts on the invoice: bars at their length × price per metre, else as typed. */
 export function effective(r: LineRow, item: InventoryItem | undefined): { quantity: number; price: number; bar: boolean } {

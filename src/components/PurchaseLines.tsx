@@ -88,6 +88,8 @@ export function LinkLine({ lineId, orderId }: { lineId: string; orderId?: string
 export function PurchaseLines({ purchase }: { purchase: Purchase }) {
   const t = useT();
   const dest = useLineDestination();
+  const inventory = useStore((s) => s.inventory);
+  const itemName = (id: string) => inventory.find((i) => i.id === id)?.name;
   if (purchase.items.length === 0) return null;
   return (
     <div className="mt-4" data-purchase-lines>
@@ -99,8 +101,8 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
             <li key={it.id ?? i} className="rounded-lg border p-3 text-sm" data-bill-line={it.id ?? i}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-medium">{it.description || dest(it)}</div>
-                  <div className={`text-xs ${pending ? "text-warning" : "text-muted-foreground"}`}>{dest(it)}</div>
+                  <div className="font-medium">{it.itemId ? (itemName(it.itemId) ?? "—") : it.description || dest(it)}</div>
+                  <div className={`text-xs ${pending ? "text-warning" : "text-muted-foreground"}`}>{it.itemId ? t("destStock") : dest(it)}</div>
                 </div>
                 <div className="text-end">
                   <div className="font-semibold">{fmtMoney(it.quantity * it.price)}</div>

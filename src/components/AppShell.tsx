@@ -48,7 +48,7 @@ type NavKey =
   | "customers"
   | "referrers"
   | "suppliers"
-  | "purchases"
+  | "bills"
   | "production"
   | "installation"
   | "inventory"
@@ -97,7 +97,7 @@ const navGroups: NavGroup[] = [
     label: { ar: "المشتريات", en: "Purchasing" },
     items: [
       { to: "/suppliers", key: "suppliers", icon: Truck },
-      { to: "/purchases", key: "purchases", icon: ShoppingBag },
+      { to: "/bills", key: "bills", icon: ShoppingBag },
     ],
   },
   {

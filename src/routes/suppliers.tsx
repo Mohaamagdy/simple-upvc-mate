@@ -1,12 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, FileText, Truck } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText, Receipt } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { PartyStatementDialog, type StatementParty } from "@/components/PartyStatement";
-import { ServiceBillsDialog } from "@/components/ServiceBill";
-import { PendingCosts } from "@/components/PurchaseLines";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -36,7 +34,6 @@ function Suppliers() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [statementOf, setStatementOf] = useState<StatementParty>(null);
-  const [billsOf, setBillsOf] = useState<string | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -78,7 +75,6 @@ function Suppliers() {
           </Button>
         }
       />
-      <PendingCosts />
       <div className="mb-3">
         <Input
           placeholder={t("search")}
@@ -112,18 +108,11 @@ function Suppliers() {
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0">
-                    {c.kind === "service" && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t("serviceBills")}
-                        aria-label={t("serviceBills")}
-                        data-open-service-bills={c.name}
-                        onClick={() => setBillsOf(c.id)}
-                      >
-                        <Truck className="h-4 w-4" />
-                      </Button>
-                    )}
+                    <Button variant="ghost" size="icon" title={t("bills")} aria-label={t("bills")} asChild>
+                      <Link to="/bills" search={{ supplier: c.id }} data-open-bills={c.name}>
+                        <Receipt className="h-4 w-4" />
+                      </Link>
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -184,7 +173,6 @@ function Suppliers() {
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
       <PartyStatementDialog party={statementOf} onClose={() => setStatementOf(null)} />
-      <ServiceBillsDialog supplierId={billsOf} onClose={() => setBillsOf(null)} />
     </div>
   );
 }

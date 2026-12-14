@@ -5,6 +5,7 @@ import {
   addPurchaseAttachment,
   addSupplierPayment,
   deletePurchaseAttachment,
+  deletePurchase,
   deleteSupplierPayment,
   getAttachmentUrl,
 } from "@/lib/db";
@@ -16,13 +17,9 @@ import { PurchaseLines } from "@/components/PurchaseLines";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { PageHeader } from "@/components/ui-bits";
+import { confirmDialog } from "@/lib/confirm";
 import { toast } from "sonner";
 import type { PurchaseAttachment } from "@/lib/types";
 
@@ -38,13 +35,7 @@ const fileSize = (size: number) =>
   `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
 
 /** One invoice: its lines, payments and attached breakdown files. */
-export function PurchaseDetail({
-  id,
-  onClose,
-}: {
-  id: string | null;
-  onClose: () => void;
-}) {
+export function BillView({ id }: { id: string }) {
   const t = useT();
   const lang = useLang();
   const purchases = useStore((s) => s.purchases);
@@ -63,7 +54,28 @@ export function PurchaseDetail({
   const [accountId, setAccountId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  if (!purchase) return null;
+  const navigate = useNavigate();
+  const supplier = suppliers.find((s) => s.id === purchase?.supplierId);
+
+  if (!purchase)
+    return (
+      <div className="card-surface p-6 text-center text-sm text-muted-foreground" data-bill-missing>
+        {t("billNotFound")}{" "}
+        <Link to="/bills" className="text-primary underline">
+          {t("backToBills")}
+        </Link>
+      </div>
+    );
+
+  const remove = async () => {
+    if (!(await confirmDialog(t("areYouSure")))) return;
+    try {
+      await deletePurchase(purchase.id);
+      void navigate({ to: "/bills" });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const attachments = purchase.attachments ?? [];
   const remaining = purchase.total - purchase.paid;
@@ -118,15 +130,31 @@ export function PurchaseDetail({
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {suppliers.find((s) => s.id === purchase.supplierId)?.name ?? "—"} ·{" "}
-            {fmtDate(purchase.date)}
-          </DialogTitle>
-        </DialogHeader>
-
+    <div className="mx-auto max-w-4xl" data-bill-page>
+      <PageHeader
+        title={supplier?.name ?? "—"}
+        subtitle={fmtDate(purchase.date)}
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" asChild>
+              <Link to="/bills">{t("backToBills")}</Link>
+            </Button>
+            <Button variant="ghost" size="icon" aria-label={t("delete")} data-delete-bill onClick={remove}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </div>
+        }
+      />
+      <div className="mb-3 flex flex-wrap gap-2 text-sm text-muted-foreground">
+        {purchase.invoiceNo && (
+          <span dir="auto">
+            {t("invoiceNoShort")} {purchase.invoiceNo}
+          </span>
+        )}
+        {supplier?.kind === "service" && <span className="rounded bg-muted px-1.5 text-xs">{t("serviceTag")}</span>}
+        {purchase.isOpening && <span className="rounded bg-muted px-1.5 text-xs">{t("openingBalanceTag")}</span>}
+        {purchase.notes && <span className="whitespace-pre-line">{purchase.notes}</span>}
+      </div>
         <div className="grid grid-cols-3 gap-3 text-sm">
           <div className="card-surface p-3">
             <div className="text-xs text-muted-foreground">{t("total")}</div>
@@ -302,12 +330,6 @@ export function PurchaseDetail({
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("close")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </div>
   );
 }

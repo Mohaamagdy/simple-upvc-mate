@@ -12,7 +12,7 @@ import {
 import { useT } from "@/lib/i18n";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { BAR, GENERAL, UNITS, barMetres, isBar, metresAsBars, suggestCode, unitFor } from "@/lib/stock";
-import { PENDING, STOCK, blankRow, effective, invoiceTotals, searchItems, type LineRow } from "@/lib/purchase-invoice";
+import { OVERHEAD, PENDING, STOCK, blankRow, effective, invoiceTotals, searchItems, type LineRow } from "@/lib/purchase-invoice";
 import type { InventoryItem, PurchaseItem } from "@/lib/types";
 import { AccountSelect } from "@/components/AccountSelect";
 import { jobChoices } from "@/components/PurchaseLines";
@@ -20,7 +20,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { PageHeader } from "@/components/ui-bits";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
@@ -148,10 +149,11 @@ function ItemCell({
  * a registered job, or a job not registered yet. Discount and 14% VAT (tax
  * invoice only) sit under the table; the supplier is remembered.
  */
-export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
+export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: string }) {
   const t = useT();
-  const allSuppliers = useStore((s) => s.suppliers);
-  const suppliers = useMemo(() => allSuppliers.filter((x) => x.kind !== "service"), [allSuppliers]);
+  const navigate = useNavigate();
+  const suppliers = useStore((s) => s.suppliers);
+  const expenseCategories = useStore((s) => s.expenseCategories);
   const inventory = useStore((s) => s.inventory);
   const categories = useStore((s) => s.inventoryCategories);
   const accounts = useStore((s) => s.accounts);
@@ -175,25 +177,28 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
 
   const itemOf = (id: string) => inventory.find((i) => i.id === id);
 
+  // The supplier asked for in the link, else the last one used (the store may still be loading).
   useEffect(() => {
-    if (!open) return;
+    if (supplierId || suppliers.length === 0) return;
     const last = typeof localStorage !== "undefined" ? localStorage.getItem(LAST_SUPPLIER) : null;
-    setSupplierId(suppliers.some((x) => x.id === last) ? last! : (suppliers[0]?.id ?? ""));
-    setDate(todayISO());
-    setInvoiceNo("");
-    setRows([blankRow()]);
-    setDiscount(0);
-    setTaxInvoice(false);
-    setManualTotal(0);
-    setPaid(0);
-    setNotes("");
-    setFiles([]);
-    // Only when the dialog opens.
+    const pick = [initialSupplier, last].find((x) => x && suppliers.some((s) => s.id === x)) ?? suppliers.find((s) => s.kind !== "service")?.id ?? "";
+    chooseSupplier(pick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [suppliers, initialSupplier]);
+
+  const isService = suppliers.find((s) => s.id === supplierId)?.kind === "service";
+  /** A service supplier sells no goods: its lines are job costs or overhead, never stock. */
+  const defaultDest = isService ? PENDING : STOCK;
+  const chooseSupplier = (id: string) => {
+    setSupplierId(id);
+    const service = suppliers.find((s) => s.id === id)?.kind === "service";
+    if (service) setRows((cur) => cur.map((r) => (r.dest === STOCK ? { ...r, dest: PENDING, itemId: "", newItem: undefined } : r)));
+    // Back to a goods supplier: lines nothing was typed in go back to stock.
+    else setRows((cur) => cur.map((r) => (r.dest === PENDING && !r.jobNote.trim() && !r.text.trim() ? { ...r, dest: STOCK } : r)));
+  };
 
   /** A line counts once it says something. */
-  const used = (r: LineRow) => r.quantity > 0 && (r.dest === STOCK ? !!r.itemId : !!(r.text.trim() || r.jobNote.trim()) || r.price > 0);
+  const used = (r: LineRow) => r.quantity > 0 && (r.dest === STOCK ? !!r.itemId : !!(r.text.trim() || r.jobNote.trim() || r.category) || r.price > 0);
   const usedRows = rows.filter(used);
   const sub = usedRows.reduce((a, r) => {
     const e = effective(r, itemOf(r.itemId));
@@ -204,7 +209,7 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
 
   const setRow = (idx: number, patch: Partial<LineRow>) => setRows((cur) => cur.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   const addRow = (focus = true) => {
-    setRows((cur) => [...cur, blankRow()]);
+    setRows((cur) => [...cur, blankRow(defaultDest)]);
     if (focus) focusCell(`${rows.length}-item`);
   };
   /** Enter on the last cell of a line: the next line (a new one at the end). */
@@ -254,13 +259,16 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
     const half = rows.find((r) => r.dest === STOCK && !r.itemId && (r.text.trim() || r.price > 0));
     if (half) return void toast.error(t("lineNeedsItem"));
     if (usedRows.some((r) => r.dest === PENDING && !r.jobNote.trim())) return void toast.error(t("pendingNeedsName"));
-    if (usedRows.some((r) => r.dest !== STOCK && r.dest !== PENDING && !r.text.trim())) return void toast.error(t("jobLineNeedsDescription"));
+    if (usedRows.some((r) => r.dest === OVERHEAD && !r.category)) return void toast.error(t("serviceLineNeedsDest"));
+    if (usedRows.some((r) => r.dest !== STOCK && r.dest !== PENDING && r.dest !== OVERHEAD && !r.text.trim())) return void toast.error(t("jobLineNeedsDescription"));
 
     const items: PurchaseItem[] = usedRows.map((r) => {
       const e = effective(r, itemOf(r.itemId));
       if (r.dest === STOCK) return { itemId: r.itemId, quantity: e.quantity, price: e.price };
       if (r.dest === PENDING)
         return { itemId: null, jobNote: r.jobNote.trim(), description: r.text.trim() || r.jobNote.trim(), quantity: r.quantity, price: r.price };
+      if (r.dest === OVERHEAD)
+        return { itemId: null, expenseCategory: r.category, description: r.text.trim() || r.category, quantity: r.quantity, price: r.price };
       return { itemId: null, orderId: r.dest, description: r.text.trim(), quantity: r.quantity, price: r.price };
     });
     // Bars of another length than the item's usual one (6.5 m): noted on the invoice.
@@ -289,8 +297,8 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
       }
       if (paid > 0) await addSupplierPayment({ purchaseId, amount: paid, date, note: "", accountId });
       for (const f of files) await addPurchaseAttachment(purchaseId, f);
-      setOpen(false);
       toast.success(t("save"));
+      void navigate({ to: "/bills/$id", params: { id: purchaseId } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -299,23 +307,29 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto" data-purchase-invoice>
-        <DialogHeader>
-          <DialogTitle>{t("addPurchase")}</DialogTitle>
-        </DialogHeader>
+    <div className="mx-auto max-w-6xl pb-24" data-purchase-invoice>
+      <PageHeader
+        title={t("addPurchase")}
+        action={
+          <Button variant="outline" asChild>
+            <Link to="/bills">{t("backToBills")}</Link>
+          </Button>
+        }
+      />
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <Label>{t("supplier")}</Label>
-              <select className={`mt-1 ${selectCls}`} value={supplierId} data-f="supplier" onChange={(e) => setSupplierId(e.target.value)}>
+              <select className={`mt-1 ${selectCls}`} value={supplierId} data-f="supplier" onChange={(e) => chooseSupplier(e.target.value)}>
                 <option value="">{t("supplier")}</option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
+                    {s.kind === "service" ? ` (${t("serviceTag")})` : ""}
                   </option>
                 ))}
               </select>
+              {isService && <p className="mt-1 text-xs text-muted-foreground" data-service-hint>{t("kindServiceHint")}</p>}
             </div>
             <div>
               <Label>{t("date")}</Label>
@@ -391,8 +405,9 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
                         aria-label={t("chargeTo")}
                         onChange={(e) => setRow(idx, { dest: e.target.value })}
                       >
-                        <option value={STOCK}>{t("destStock")}</option>
+                        {!isService && <option value={STOCK}>{t("destStock")}</option>}
                         <option value={PENDING}>{t("destPendingJob")}</option>
+                        <option value={OVERHEAD}>{t("destOverhead")}</option>
                         {jobs.length > 0 && (
                           <optgroup label={t("destJob")}>
                             {jobs.map((j) => (
@@ -447,7 +462,7 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
                         variant="ghost"
                         size="icon"
                         aria-label={t("delete")}
-                        onClick={() => setRows((cur) => (cur.length > 1 ? cur.filter((_, i) => i !== idx) : [blankRow()]))}
+                        onClick={() => setRows((cur) => (cur.length > 1 ? cur.filter((_, i) => i !== idx) : [blankRow(defaultDest)]))}
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
@@ -462,6 +477,24 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
                           placeholder={t("pendingJobPh")}
                           onChange={(e) => setRow(idx, { jobNote: e.target.value })}
                         />
+                      </div>
+                    )}
+
+                    {r.dest === OVERHEAD && (
+                      <div className="md:ms-10">
+                        <select
+                          className={`${selectCls} max-w-sm`}
+                          value={r.category}
+                          data-f="category"
+                          onChange={(e) => setRow(idx, { category: e.target.value })}
+                        >
+                          <option value="">{t("chooseExpenseItem")}</option>
+                          {expenseCategories.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
 
@@ -645,15 +678,19 @@ export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (
             )}
           </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            {t("cancel")}
-          </Button>
-          <Button disabled={busy} data-purchase-save onClick={submit}>
-            {t("save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center justify-between gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
+          <div className="text-sm">
+            {t("total")}: <span className="text-lg font-bold">{fmtMoney(total)}</span>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" asChild>
+              <Link to="/bills">{t("cancel")}</Link>
+            </Button>
+            <Button disabled={busy} data-purchase-save onClick={submit}>
+              {t("save")}
+            </Button>
+          </div>
+        </div>
+    </div>
   );
 }
