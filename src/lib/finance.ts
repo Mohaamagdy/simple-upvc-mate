@@ -1,4 +1,4 @@
-import type { AppState, Order, Stocktake } from "./types";
+import type { AppState, Expense, Order, Stocktake } from "./types";
 import { accountBalances, totalPosition } from "./treasury";
 import { outstandingAdvances, payrollNet } from "./advances";
 
@@ -79,6 +79,84 @@ export function jobPurchaseLines(s: AppState, orderId?: string): (JobPurchaseLin
   return out;
 }
 
+/**
+ * Bill lines for a job that is not in the system yet (0046): free text such as
+ * "احمد — الشروق". They are already job cost; linking moves them onto the order.
+ */
+export interface PendingJobLine {
+  lineId: string;
+  purchaseId: string;
+  supplierId: string;
+  date: string;
+  jobNote: string;
+  description: string;
+  cost: number;
+}
+
+export function pendingJobLines(s: Pick<AppState, "purchases">): PendingJobLine[] {
+  const out: PendingJobLine[] = [];
+  for (const p of s.purchases) {
+    for (const it of p.items) {
+      if (it.orderId || it.itemId || !(it.jobNote ?? "").trim()) continue;
+      out.push({
+        lineId: it.id ?? "",
+        purchaseId: p.id,
+        supplierId: p.supplierId,
+        date: p.date,
+        jobNote: (it.jobNote ?? "").trim(),
+        description: it.description ?? "",
+        cost: it.quantity * it.price,
+      });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+/** Normalise Arabic text for loose matching (alef/yaa/taa marbuta, spaces). */
+const norm = (x: string) =>
+  x
+    .toLowerCase()
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[\u064B-\u0652]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Waiting lines whose text mentions this customer's name (first name is enough). */
+export function pendingLinesFor(s: Pick<AppState, "purchases">, customerName: string): PendingJobLine[] {
+  const words = norm(customerName).split(" ").filter((w) => w.length >= 2);
+  if (!words.length) return [];
+  return pendingJobLines(s).filter((l) => {
+    const text = ` ${norm(l.jobNote)} `.replace(/[^\p{L}\p{N} ]/gu, " ");
+    return text.includes(` ${words[0]} `) || (words.length > 1 && text.includes(` ${words.join(" ")} `));
+  });
+}
+
+/**
+ * Bill lines charged to overhead (0046), e.g. a transport trip for the shop,
+ * shaped as expenses so reports treat them like any other expense item.
+ */
+export function overheadLines(s: Pick<AppState, "purchases" | "suppliers">): Expense[] {
+  const out: Expense[] = [];
+  for (const p of s.purchases) {
+    const sup = s.suppliers.find((x) => x.id === p.supplierId)?.name ?? "";
+    p.items.forEach((it, i) => {
+      const cat = (it.expenseCategory ?? "").trim();
+      if (!cat || it.orderId || it.itemId) return;
+      out.push({
+        id: `pl:${it.id ?? `${p.id}:${i}`}`,
+        date: p.date,
+        category: cat,
+        amount: it.quantity * it.price,
+        description: [sup, it.description].filter(Boolean).join(" — "),
+        orderId: null,
+      });
+    });
+  }
+  return out;
+}
+
 // ---------- profit & loss ----------
 
 export interface ProfitAndLoss {
@@ -117,12 +195,17 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
   const jobExpenses = s.expenses
     .filter((e) => e.orderId && inPeriod(e.date, p))
     .reduce((a, e) => a + e.amount, 0);
-  const cogs = materialsIssued + jobPurchases + jobExpenses;
+  // Bills for a job not registered yet: already job cost, just not on an order.
+  const pendingJobs = pendingJobLines(s)
+    .filter((l) => inPeriod(l.date, p))
+    .reduce((a, l) => a + l.cost, 0);
+  const cogs = materialsIssued + jobPurchases + jobExpenses + pendingJobs;
 
   // Overhead only: an expense charged to a job is already in cogs above.
-  const expenses = s.expenses
-    .filter((e) => !e.orderId && inPeriod(e.date, p))
-    .reduce((a, e) => a + e.amount, 0);
+  // Supplier bill lines charged to an expense item count here too.
+  const expenses =
+    s.expenses.filter((e) => !e.orderId && inPeriod(e.date, p)).reduce((a, e) => a + e.amount, 0) +
+    overheadLines(s).filter((e) => inPeriod(e.date, p)).reduce((a, e) => a + e.amount, 0);
 
   // Salaries are a cost of the month they belong to, paid or not. A payroll
   // month counts when its first day falls inside the period — so a "today"
@@ -307,7 +390,9 @@ export function cashForecast(s: AppState): Forecast {
       (spentByOrder.get(m.orderId) ?? 0) + m.quantity * m.unitCost,
     );
   }
+  const serviceSuppliers = new Set(s.suppliers.filter((x) => x.kind === "service").map((x) => x.id));
   for (const l of jobPurchaseLines(s)) {
+    if (serviceSuppliers.has(l.supplierId)) continue;
     spentByOrder.set(l.orderId, (spentByOrder.get(l.orderId) ?? 0) + l.cost);
   }
 
@@ -355,8 +440,12 @@ export function orderCost(s: AppState, orderId: string) {
   const expenses = s.expenses.filter((e) => e.orderId === orderId);
   const expensesCost = expenses.reduce((a, e) => a + e.amount, 0);
 
+  // Service bills (transport, installers…) are job cost but not materials.
+  const service = new Set(s.suppliers.filter((x) => x.kind === "service").map((x) => x.id));
+  const serviceCost = directPurchases.filter((l) => service.has(l.supplierId)).reduce((a, l) => a + l.cost, 0);
+
   const spent = materialsCost + directPurchasesCost + expensesCost;
-  const materialSpent = materialsCost + directPurchasesCost;
+  const materialSpent = materialsCost + directPurchasesCost - serviceCost;
   const order = s.orders.find((o) => o.id === orderId);
   const total = order?.total ?? 0;
   const budget = order?.materialBudget ?? 0;
@@ -365,6 +454,8 @@ export function orderCost(s: AppState, orderId: string) {
     materialsCost,
     directPurchases,
     directPurchasesCost,
+    /** Part of directPurchasesCost from service suppliers (not materials). */
+    serviceCost,
     expenses,
     expensesCost,
     /** Total cost of the job. */

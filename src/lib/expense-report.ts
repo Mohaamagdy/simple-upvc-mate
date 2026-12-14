@@ -1,5 +1,5 @@
 import type { AppState, Expense, PayrollEntry } from "./types";
-import { inPeriod, type Period } from "./finance";
+import { inPeriod, overheadLines, type Period } from "./finance";
 import { payrollSplit } from "./payroll-split";
 
 /**
@@ -28,12 +28,17 @@ export interface ExpenseBreakdown {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function expensesByCategory(s: Pick<AppState, "expenses">, p: Period): ExpenseBreakdown {
+export function expensesByCategory(
+  s: Pick<AppState, "expenses"> & Partial<Pick<AppState, "purchases" | "suppliers">>,
+  p: Period,
+): ExpenseBreakdown {
   const m = new Map<string, CategoryRow>();
   let total = 0;
   let count = 0;
   let onJobs = 0;
-  for (const e of s.expenses) {
+  // Service-supplier bill lines charged to an expense item belong here too.
+  const fromBills = overheadLines({ purchases: s.purchases ?? [], suppliers: s.suppliers ?? [] });
+  for (const e of [...s.expenses, ...fromBills]) {
     if (!inPeriod(e.date, p)) continue;
     const key = (e.category ?? "").trim() || "—";
     const row = m.get(key) ?? { category: key, total: 0, count: 0, share: 0, onJobs: 0, items: [] };

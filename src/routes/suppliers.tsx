@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, FileText } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText, Truck } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useT } from "@/lib/i18n";
 import { PartyStatementDialog, type StatementParty } from "@/components/PartyStatement";
+import { ServiceBillsDialog } from "@/components/ServiceBill";
+import { PendingCosts } from "@/components/PurchaseLines";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -34,6 +36,7 @@ function Suppliers() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [statementOf, setStatementOf] = useState<StatementParty>(null);
+  const [billsOf, setBillsOf] = useState<string | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -75,6 +78,7 @@ function Suppliers() {
           </Button>
         }
       />
+      <PendingCosts />
       <div className="mb-3">
         <Input
           placeholder={t("search")}
@@ -92,15 +96,34 @@ function Suppliers() {
           {filtered.map((c) => {
             const st = stats(c.id);
             return (
-              <div key={c.id} className="card-surface p-4">
+              <div key={c.id} className="card-surface p-4" data-supplier={c.name}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold truncate">{c.name}</div>
+                    <div className="font-semibold truncate">
+                      {c.name}
+                      {c.kind === "service" && (
+                        <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground" data-service-tag>
+                          {t("serviceTag")}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-muted-foreground truncate">
                       {c.phone} • {c.address}
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0">
+                    {c.kind === "service" && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={t("serviceBills")}
+                        aria-label={t("serviceBills")}
+                        data-open-service-bills={c.name}
+                        onClick={() => setBillsOf(c.id)}
+                      >
+                        <Truck className="h-4 w-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -161,6 +184,7 @@ function Suppliers() {
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
       <PartyStatementDialog party={statementOf} onClose={() => setStatementOf(null)} />
+      <ServiceBillsDialog supplierId={billsOf} onClose={() => setBillsOf(null)} />
     </div>
   );
 }
@@ -184,6 +208,7 @@ function SupplierDialog({
     phone: "",
     address: "",
     notes: "",
+    kind: "materials",
   });
 
   useMemo(() => {
@@ -193,8 +218,9 @@ function SupplierDialog({
         phone: editing.phone,
         address: editing.address,
         notes: editing.notes,
+        kind: editing.kind ?? "materials",
       });
-    else setForm({ name: "", phone: "", address: "", notes: "" });
+    else setForm({ name: "", phone: "", address: "", notes: "", kind: "materials" });
     setOpening(openingRow?.total ?? 0);
     setOpeningDate(openingRow?.date ?? todayISO());
   }, [editing, open]);
@@ -233,6 +259,24 @@ function SupplierDialog({
           <div>
             <Label>{t("name")}</Label>
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div>
+            <Label>{t("supplierKind")}</Label>
+            <div className="mt-1 grid grid-cols-2 gap-2" data-f="kind">
+              {(["materials", "service"] as const).map((k) => (
+                <Button
+                  key={k}
+                  type="button"
+                  size="sm"
+                  variant={form.kind === k ? "default" : "outline"}
+                  data-kind={k}
+                  onClick={() => setForm({ ...form, kind: k })}
+                >
+                  {k === "materials" ? t("kindMaterials") : t("kindService")}
+                </Button>
+              ))}
+            </div>
+            {form.kind === "service" && <p className="mt-1 text-xs text-muted-foreground">{t("kindServiceHint")}</p>}
           </div>
           <div>
             <Label>{t("phone")}</Label>

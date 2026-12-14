@@ -8,7 +8,7 @@ import type { AppState } from "./types";
 import type { TKey } from "./i18n";
 import type { ReportModel } from "./report-export";
 import { buildLedger, type LedgerKind } from "./treasury";
-import { isSold, profitAndLoss } from "./finance";
+import { isSold, overheadLines, profitAndLoss } from "./finance";
 import { dueRows, salariesLeft } from "./obligations";
 import { payrollTotals } from "./payroll-report";
 import { hoursText } from "./payroll-split";
@@ -101,7 +101,7 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
 
   // 3. Expenses by category (job expenses and custody spending included).
   const cats = new Map<string, { n: number; amount: number }>();
-  for (const e of s.expenses) {
+  for (const e of [...s.expenses, ...overheadLines(s)]) {
     if (e.date < first || e.date > last) continue;
     const c = cats.get(e.category || "—") ?? { n: 0, amount: 0 };
     c.n++;

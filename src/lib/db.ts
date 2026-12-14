@@ -99,6 +99,7 @@ const mapSupplier = (r: any): Supplier => ({
   phone: r.phone,
   address: r.address,
   notes: r.notes,
+  kind: r.kind === "service" ? "service" : "materials",
   createdAt: r.created_at,
 });
 
@@ -587,9 +588,12 @@ export async function refreshAll(): Promise<void> {
   for (const pi of pItems.data ?? []) {
     const list = itemsByPurchase.get(pi.purchase_id) ?? [];
     list.push({
+      id: pi.id,
       itemId: pi.item_id ?? null,
       orderId: pi.order_id ?? null,
       description: pi.description ?? "",
+      jobNote: pi.job_note ?? "",
+      expenseCategory: pi.expense_category ?? "",
       quantity: Number(pi.quantity),
       price: Number(pi.price),
     });
@@ -865,6 +869,7 @@ export async function deleteActivity(id: string) {
 export async function addSupplier(s: Omit<Supplier, "id" | "createdAt">): Promise<string> {
   const { data, error } = await supabase.from("suppliers").insert({
     name: s.name, phone: s.phone, address: s.address, notes: s.notes,
+    kind: s.kind ?? "materials",
   }).select("id").single();
   fail(error);
   await refreshAll();
@@ -899,6 +904,7 @@ export async function setSupplierOpening(supplierId: string, amount: number, dat
 export async function updateSupplier(id: string, s: Partial<Supplier>) {
   const { error } = await supabase.from("suppliers").update({
     name: s.name, phone: s.phone, address: s.address, notes: s.notes,
+    ...(s.kind ? { kind: s.kind } : {}),
   }).eq("id", id);
   fail(error);
   await refreshAll();
@@ -1301,9 +1307,11 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
     p_total: p.total,
     p_notes: p.notes,
     p_items: p.items.map((it) => ({
-      item_id: it.orderId ? null : it.itemId,
+      item_id: it.orderId || it.jobNote || it.expenseCategory ? null : it.itemId,
       order_id: it.orderId ?? null,
       description: it.description ?? "",
+      job_note: it.orderId ? "" : (it.jobNote ?? "").trim(),
+      expense_category: it.orderId || it.jobNote?.trim() ? "" : (it.expenseCategory ?? "").trim(),
       quantity: it.quantity,
       price: it.price,
     })),
@@ -1316,6 +1324,13 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
   }
   await refreshAll();
   return data as string;
+}
+
+/** A waiting cost line ("احمد — الشروق") now has its order: move it onto that job. */
+export async function linkPurchaseLine(lineId: string, orderId: string) {
+  const { error } = await supabase.rpc("link_purchase_line", { p_line: lineId, p_order: orderId });
+  fail(error);
+  await refreshAll();
 }
 
 export async function deletePurchase(id: string) {

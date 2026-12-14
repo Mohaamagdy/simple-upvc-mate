@@ -55,12 +55,17 @@ export interface Referrer {
   createdAt: string;
 }
 
+/** materials: goods (stock / job materials). service: transport, installers… (0046). */
+export type SupplierKind = "materials" | "service";
+
 export interface Supplier {
   id: string;
   name: string;
   phone: string;
   address: string;
   notes: string;
+  /** Missing = materials. */
+  kind?: SupplierKind;
   createdAt: string;
 }
 
@@ -331,9 +336,15 @@ export interface InventoryItem {
  * lands on that job). One invoice can mix both and serve several jobs (0023).
  */
 export interface PurchaseItem {
+  /** The line's own id (set once saved). */
+  id?: string;
   itemId: string | null;
   orderId?: string | null;
   description?: string;
+  /** A job not in the system yet, as free text ("احمد — الشروق"): job cost waiting to be linked (0046). */
+  jobNote?: string;
+  /** Overhead: the expense category this line is charged to (0046). */
+  expenseCategory?: string;
   quantity: number;
   price: number;
 }

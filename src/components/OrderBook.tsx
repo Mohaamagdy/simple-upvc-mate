@@ -1,4 +1,5 @@
 import { ReferrerTag } from "@/components/ReferrerPicker";
+import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Bot, Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
@@ -1119,6 +1120,10 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         {!isSales && !quote && (
         <div className="mt-4">
           <h2 className="mb-2 font-semibold">{t("materialsUsed")}</h2>
+          <PendingForOrder
+            orderId={order.id}
+            customerName={s.customers.find((c) => c.id === order.customerId)?.name ?? ""}
+          />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
             <div className="card-surface p-3">
               <div className="text-xs text-muted-foreground">{t("jobTotalCost")}</div>
@@ -1190,7 +1195,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           {cost.overBudget && (
             <div className="card-surface border-warning/40 p-3 mb-3 text-sm">
               {t("overBudgetMsg")}
-              {" "}({fmtMoney(cost.materialsCost + cost.directPurchasesCost)} {t("vs")} {fmtMoney(cost.budget)}).
+              {" "}({fmtMoney(cost.materialsCost + cost.directPurchasesCost - cost.serviceCost)} {t("vs")} {fmtMoney(cost.budget)}).
             </div>
           )}
 
