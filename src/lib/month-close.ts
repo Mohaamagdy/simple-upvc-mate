@@ -8,7 +8,7 @@ import type { AppState } from "./types";
 import type { TKey } from "./i18n";
 import type { ReportModel } from "./report-export";
 import { buildLedger, type LedgerKind } from "./treasury";
-import { isSold, overheadLines, profitAndLoss } from "./finance";
+import { equitySnapshot, overheadLines, profitAndLoss } from "./finance";
 import { dueRows, salariesLeft } from "./obligations";
 import { payrollTotals } from "./payroll-report";
 import { hoursText } from "./payroll-split";
@@ -121,7 +121,7 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
 
   // 6. Still open.
   const oblLeft = dueRows(s, month).filter((r) => r.left > 0.005);
-  const receivables = s.orders.filter(isSold).reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
+  const eq = equitySnapshot(s);
   const payables = s.purchases.reduce((a, p) => a + Math.max(0, p.total - p.paid), 0);
 
   const hrs = (m: number) => hoursText(m, lang);
@@ -170,14 +170,18 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
           [t("stockLoss"), pl.stockLoss],
           ...(pl.cashShortage !== 0 ? [[t("cashShortage"), pl.cashShortage] as [string, number]] : []),
           [t("netProfit"), pl.netProfit],
+          [t("contracted"), pl.contracted],
         ],
+        note: t("revenueRuleNote"),
       },
       {
         title: t("stillOpen"),
         kv: [
           ...oblLeft.map((r) => [`${t("obligationsUnpaid")}: ${r.obligation.name}`, r2(r.left)] as [string, number]),
           [t("salariesUnpaid"), r2(salariesLeft(s, month))],
-          [t("receivables"), r2(receivables)],
+          [t("receivablesDelivered"), r2(eq.receivables)],
+          [t("customerAdvances"), r2(eq.customerAdvances)],
+          [t("workInProgress"), r2(eq.workInProgress)],
           [t("payables"), r2(payables)],
         ],
         note: t("stillOpenNote"),

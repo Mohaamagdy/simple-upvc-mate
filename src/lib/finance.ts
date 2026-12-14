@@ -28,6 +28,18 @@ export const SOLD_STATUSES = [
 export const isSold = (o: Order) =>
   (SOLD_STATUSES as readonly string[]).includes(o.status);
 
+/**
+ * Revenue is earned when the job is closed «completed» (installed and handed
+ * over), not when the contract is signed. Its costs wait as work in progress
+ * and become cost of sales the same day, so a month shows a job's revenue and
+ * its cost together.
+ */
+export const isEarned = (o: Order) => o.status === "completed";
+/** When it was earned: the moment it was closed (stamped by the database), else its date. */
+export const earnedAt = (o: Order) => o.installedAt || o.date;
+/** A job that will never be delivered: whatever it cost is a loss when spent. */
+const isDead = (o: Order | undefined) => !o || o.status === "cancelled" || o.status === "rejected";
+
 /** Still being negotiated: not revenue, not a receivable. */
 export const isPipeline = (o: Order) => o.status === "quotation";
 
@@ -172,10 +184,31 @@ export function overheadLines(s: Pick<AppState, "purchases" | "suppliers">): Exp
   return out;
 }
 
+/** Every cost put on a job (stock issued, bought for it, expenses on it), dated when spent. */
+export function jobCostLines(s: AppState): { orderId: string; date: string; amount: number }[] {
+  return [
+    ...s.orderMaterials.map((m) => ({ orderId: m.orderId, date: m.date, amount: m.quantity * m.unitCost })),
+    ...jobPurchaseLines(s).map((l) => ({ orderId: l.orderId, date: l.date, amount: l.cost })),
+    ...s.expenses.filter((e) => e.orderId).map((e) => ({ orderId: e.orderId as string, date: e.date, amount: e.amount })),
+  ];
+}
+
+/** Cost already spent on jobs not delivered yet: an asset until the job is closed. */
+export function workInProgress(s: AppState): number {
+  const byId = new Map(s.orders.map((o) => [o.id, o]));
+  return jobCostLines(s).reduce((a, l) => {
+    const o = byId.get(l.orderId);
+    return o && !isEarned(o) && !isDead(o) ? a + l.amount : a;
+  }, 0);
+}
+
 // ---------- profit & loss ----------
 
 export interface ProfitAndLoss {
+  /** Jobs closed «completed» in the period. */
   revenue: number;
+  /** Jobs signed (approved) in the period: a sales figure, not revenue. */
+  contracted: number;
   pipeline: number;
   cogs: number;
   grossProfit: number;
@@ -195,26 +228,25 @@ export interface ProfitAndLoss {
 export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
   const orders = s.orders.filter((o) => inPeriod(o.date, p));
 
-  const revenue = orders.filter(isSold).reduce((a, o) => a + o.total, 0);
+  const revenue = s.orders.filter((o) => isEarned(o) && inPeriod(earnedAt(o), p)).reduce((a, o) => a + o.total, 0);
+  const contracted = orders.filter(isSold).reduce((a, o) => a + o.total, 0);
   const pipeline = orders.filter(isPipeline).reduce((a, o) => a + o.total, 0);
 
-  // The real cost of sales: what went into jobs —
-  //   stock issued to a job, plus what was bought for a specific job,
-  //   plus expenses charged to a job (transport, installation…).
-  const materialsIssued = s.orderMaterials
-    .filter((m) => inPeriod(m.date, p))
-    .reduce((a, m) => a + m.quantity * m.unitCost, 0);
-  const jobPurchases = jobPurchaseLines(s)
-    .filter((l) => inPeriod(l.date, p))
-    .reduce((a, l) => a + l.cost, 0);
-  const jobExpenses = s.expenses
-    .filter((e) => e.orderId && inPeriod(e.date, p))
-    .reduce((a, e) => a + e.amount, 0);
-  // Bills for a job not registered yet: already job cost, just not on an order.
+  // Cost of sales, matched to the revenue: everything that went into a job
+  // (stock issued, bought for it, expenses on it) counts the day the job is
+  // closed, whenever it was spent. A job that will never be delivered costs
+  // when the money is spent.
+  const byId = new Map(s.orders.map((o) => [o.id, o]));
+  const jobCosts = jobCostLines(s).reduce((a, l) => {
+    const o = byId.get(l.orderId);
+    if (o && isEarned(o)) return inPeriod(earnedAt(o), p) ? a + l.amount : a;
+    return isDead(o) && inPeriod(l.date, p) ? a + l.amount : a;
+  }, 0);
+  // Bills for a job not registered yet: no order to wait for, so cost when spent.
   const pendingJobs = pendingJobLines(s)
     .filter((l) => inPeriod(l.date, p))
     .reduce((a, l) => a + l.cost, 0);
-  const cogs = materialsIssued + jobPurchases + jobExpenses + pendingJobs;
+  const cogs = jobCosts + pendingJobs;
 
   // Overhead only: an expense charged to a job is already in cogs above.
   // Supplier bill lines charged to an expense item count here too.
@@ -248,6 +280,7 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
 
   return {
     revenue,
+    contracted,
     pipeline,
     cogs,
     grossProfit,
@@ -299,7 +332,13 @@ export function stockLoss(s: AppState, p: Period): number {
 export interface Equity {
   cash: number;
   inventoryValue: number;
-  receivables: number; // customers owe us (approved orders onward)
+  receivables: number; // customers owe us on jobs delivered
+  /** Cost spent on jobs not delivered yet (an asset until they are closed). */
+  workInProgress: number;
+  /** Money customers paid on jobs not delivered yet: owed to them in work. */
+  customerAdvances: number;
+  /** Contract value of jobs signed and not delivered yet (information, not on the balance). */
+  backlog: number;
   employeeAdvances: number; // advances employees still owe (0033)
   assets: number;
   payables: number; // we owe suppliers
@@ -318,10 +357,17 @@ export function equitySnapshot(s: AppState): Equity {
     0,
   );
 
-  // Only real sales are receivable. A quotation nobody signed owes us nothing.
+  // A customer owes us once the job is delivered. Before that, what they paid
+  // is an advance we still owe them in work.
   const receivables = s.orders
-    .filter(isSold)
+    .filter(isEarned)
     .reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
+  const customerAdvances = s.orders.reduce(
+    (a, o) => a + (isEarned(o) ? Math.max(0, o.paid - o.total) : Math.max(0, o.paid)),
+    0,
+  );
+  const wip = workInProgress(s);
+  const backlog = s.orders.filter(isOpen).reduce((a, o) => a + o.total, 0);
 
   const payables = s.purchases.reduce(
     (a, p) => a + Math.max(0, p.total - p.paid),
@@ -343,13 +389,16 @@ export function equitySnapshot(s: AppState): Equity {
     .filter((c) => c.direction === "out")
     .reduce((a, c) => a + c.amount, 0);
 
-  const assets = cash + inventoryValue + receivables + employeeAdvances;
-  const liabilities = payables + unpaidSalaries;
+  const assets = cash + inventoryValue + wip + receivables + employeeAdvances;
+  const liabilities = payables + unpaidSalaries + customerAdvances;
 
   return {
     cash,
     inventoryValue,
     receivables,
+    workInProgress: wip,
+    customerAdvances,
+    backlog,
     employeeAdvances,
     assets,
     payables,

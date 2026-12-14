@@ -124,8 +124,8 @@ function Reports() {
       [t("stockLoss"), pl.stockLoss],
     ];
     if (pl.cashShortage !== 0) pnl.push([t("cashShortage"), pl.cashShortage]);
-    pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("pipelineValue"), pl.pipeline]);
-    m.sections.push({ title: t("netProfitReport"), kv: pnl });
+    pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("contracted"), pl.contracted], [t("pipelineValue"), pl.pipeline]);
+    m.sections.push({ title: t("netProfitReport"), kv: pnl, note: t("revenueRuleNote") });
     m.sections.push({
       title: t("expByCategory"),
       table: {
@@ -180,12 +180,15 @@ function Reports() {
       kv: [
         [t("totalPosition"), eq.cash],
         [t("inventoryValue"), eq.inventoryValue],
-        [t("receivables"), eq.receivables],
+        [t("workInProgress"), eq.workInProgress],
+        [t("receivablesDelivered"), eq.receivables],
         [t("employeeAdvances"), eq.employeeAdvances],
         [t("assets"), eq.assets],
         [t("payables"), eq.payables],
         [t("unpaidSalaries"), eq.unpaidSalaries],
+        [t("customerAdvances"), eq.customerAdvances],
         [t("liabilities"), eq.liabilities],
+        [t("signedBacklog"), eq.backlog],
         [t("capitalIn"), eq.capitalIn],
         [t("drawing"), eq.drawings],
         [t("equity"), eq.equity],
@@ -355,7 +358,8 @@ function Reports() {
       </div>
 
       {/* ---- Profit & loss: revenue starts at 'approved', cost is what was consumed ---- */}
-      <h2 className="mb-3 font-semibold">{t("netProfitReport")}</h2>
+      <h2 className="mb-1 font-semibold">{t("netProfitReport")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground" data-revenue-rule>{t("revenueRuleNote")}</p>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
         <StatCard label={t("revenue")} value={fmtMoney(pl.revenue)} tone="primary" />
         <StatCard
@@ -397,6 +401,7 @@ function Reports() {
           tone={pl.netProfit >= 0 ? "success" : "destructive"}
         />
         <StatCard label={t("totalCollections")} value={fmtMoney(pl.collected)} tone="success" />
+        <StatCard label={t("contracted")} value={fmtMoney(pl.contracted)} hint={t("contractedHint")} />
         <StatCard
           label={t("pipelineValue")}
           value={fmtMoney(pl.pipeline)}
@@ -622,7 +627,8 @@ function Reports() {
           <div className="text-xs text-muted-foreground mb-2">{t("assets")}</div>
           <Line label={t("totalPosition")} value={eq.cash} />
           <Line label={t("inventoryValue")} value={eq.inventoryValue} />
-          <Line label={t("receivables")} value={eq.receivables} />
+          <Line label={t("workInProgress")} value={eq.workInProgress} />
+          <Line label={t("receivablesDelivered")} value={eq.receivables} />
           {eq.employeeAdvances > 0 && <Line label={t("employeeAdvances")} value={eq.employeeAdvances} />}
           <Total label={t("assets")} value={eq.assets} />
         </div>
@@ -630,7 +636,11 @@ function Reports() {
           <div className="text-xs text-muted-foreground mb-2">{t("liabilities")}</div>
           <Line label={t("payables")} value={eq.payables} />
           <Line label={t("unpaidSalaries")} value={eq.unpaidSalaries} />
+          <Line label={t("customerAdvances")} value={eq.customerAdvances} />
           <Total label={t("liabilities")} value={eq.liabilities} />
+          <div className="mt-3 border-t pt-2 text-xs text-muted-foreground" data-backlog>
+            <Line label={t("signedBacklog")} value={eq.backlog} />
+          </div>
         </div>
         <div className="card-surface p-4">
           <div className="text-xs text-muted-foreground mb-2">{t("equity")}</div>

@@ -69,7 +69,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <StatCard
           label={t("revenue")}
           value={fmtMoney(pl.revenue)}
-          hint={`${fmtMoney(pl.pipeline)} ${t("pipelineValue")}`}
+          hint={`${fmtMoney(pl.contracted)} ${t("contracted")}`}
           tone="primary"
         />
         <StatCard
@@ -80,6 +80,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <StatCard
           label={t("delayedJobs")}
           value={String(delayedCount)}
+          hint={delayedCount > 0 ? t("delayedCloseHint") : undefined}
           tone={delayedCount > 0 ? "destructive" : "success"}
         />
         <StatCard
@@ -94,8 +95,9 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
           tone="info"
         />
         <StatCard
-          label={t("receivables")}
+          label={t("receivablesDelivered")}
           value={fmtMoney(eq.receivables)}
+          hint={eq.customerAdvances > 0 ? `${fmtMoney(eq.customerAdvances)} ${t("customerAdvances")}` : undefined}
           tone="warning"
         />
         <StatCard
