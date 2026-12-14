@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { FileText, Trash2 } from "lucide-react";
-import { PartyStatementDialog } from "@/components/PartyStatement";
 import { ReferrerTag } from "@/components/ReferrerPicker";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -108,7 +108,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const [reason, setReason] = useState<(typeof LOST_REASONS)[number] | "">("");
   const [reasonNote, setReasonNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showStatement, setShowStatement] = useState(false);
+  const navigate = useNavigate();
 
   if (!customer) return null;
   const stage = customer.stage ?? "lead";
@@ -175,12 +175,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
 
   return (
     <>
-    {/* The statement replaces this window while it is open (one dialog at a time), then this comes back. */}
-    <PartyStatementDialog
-      party={showStatement ? { kind: "customer", id: customer.id } : null}
-      onClose={() => setShowStatement(false)}
-    />
-    <Dialog open={!!id && !showStatement} onOpenChange={(v) => !v && onClose()}>
+    <Dialog open={!!id} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
@@ -200,7 +195,10 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
               variant="outline"
               className="h-7"
               data-open-statement
-              onClick={() => setShowStatement(true)}
+              onClick={() => {
+                onClose();
+                void navigate({ to: "/statement/$kind/$id", params: { kind: "customer", id: customer.id } });
+              }}
             >
               <FileText className="h-3.5 w-3.5 me-1" /> {t("printStatement")}
             </Button>

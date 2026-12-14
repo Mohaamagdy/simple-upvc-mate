@@ -4,7 +4,6 @@ import { Plus, Trash2, Edit2, FileText, Receipt } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useT } from "@/lib/i18n";
-import { PartyStatementDialog, type StatementParty } from "@/components/PartyStatement";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
@@ -33,7 +32,6 @@ function Suppliers() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
-  const [statementOf, setStatementOf] = useState<StatementParty>(null);
 
   const filtered = useMemo(
     () =>
@@ -119,9 +117,11 @@ function Suppliers() {
                       title={t("supplierStatement")}
                       aria-label={t("supplierStatement")}
                       data-open-statement={c.name}
-                      onClick={() => setStatementOf({ kind: "supplier", id: c.id })}
+                      asChild
                     >
-                      <FileText className="h-4 w-4" />
+                      <Link to="/statement/$kind/$id" params={{ kind: "supplier", id: c.id }}>
+                        <FileText className="h-4 w-4" />
+                      </Link>
                     </Button>
                     <Button
                       variant="ghost"
@@ -172,7 +172,6 @@ function Suppliers() {
       )}
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
-      <PartyStatementDialog party={statementOf} onClose={() => setStatementOf(null)} />
     </div>
   );
 }

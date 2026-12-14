@@ -36,6 +36,7 @@ import { Route as BillsIdRouteImport } from './routes/bills_.$id'
 import { Route as BillsNewRouteImport } from './routes/bills_.new'
 import { Route as QuotationsIdRouteImport } from './routes/quotations_.$id'
 import { Route as QuotationsNewRouteImport } from './routes/quotations_.new'
+import { Route as StatementKindIdRouteImport } from './routes/statement.$kind.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -172,6 +173,11 @@ const QuotationsNewRoute = QuotationsNewRouteImport.update({
   path: '/quotations/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StatementKindIdRoute = StatementKindIdRouteImport.update({
+  id: '/statement/$kind/$id',
+  path: '/statement/$kind/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -201,6 +207,7 @@ export interface FileRoutesByFullPath {
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
+  '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -230,6 +237,7 @@ export interface FileRoutesByTo {
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
+  '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -260,6 +268,7 @@ export interface FileRoutesById {
   '/bills_/new': typeof BillsNewRoute
   '/quotations_/$id': typeof QuotationsIdRoute
   '/quotations_/new': typeof QuotationsNewRoute
+  '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -291,6 +300,7 @@ export interface FileRouteTypes {
     | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
+    | '/statement/$kind/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -320,6 +330,7 @@ export interface FileRouteTypes {
     | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
+    | '/statement/$kind/$id'
   id:
     | '__root__'
     | '/'
@@ -349,6 +360,7 @@ export interface FileRouteTypes {
     | '/bills_/new'
     | '/quotations_/$id'
     | '/quotations_/new'
+    | '/statement/$kind/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -379,6 +391,7 @@ export interface RootRouteChildren {
   BillsNewRoute: typeof BillsNewRoute
   QuotationsIdRoute: typeof QuotationsIdRoute
   QuotationsNewRoute: typeof QuotationsNewRoute
+  StatementKindIdRoute: typeof StatementKindIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -572,6 +585,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof QuotationsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/statement/$kind/$id': {
+      id: '/statement/$kind/$id'
+      path: '/statement/$kind/$id'
+      fullPath: '/statement/$kind/$id'
+      preLoaderRoute: typeof StatementKindIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -603,6 +623,7 @@ const rootRouteChildren: RootRouteChildren = {
   BillsNewRoute: BillsNewRoute,
   QuotationsIdRoute: QuotationsIdRoute,
   QuotationsNewRoute: QuotationsNewRoute,
+  StatementKindIdRoute: StatementKindIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
