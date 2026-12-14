@@ -5,7 +5,7 @@ import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { linkPurchaseLine } from "@/lib/db";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { pendingJobLines, pendingLinesFor, type PendingJobLine } from "@/lib/finance";
+import { pendingLinesFor } from "@/lib/finance";
 import type { Customer, Order, Purchase, PurchaseItem } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui-bits";
@@ -112,13 +112,13 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
           return (
             <li
               key={it.id ?? i}
-              className={`text-sm max-md:rounded-lg max-md:border max-md:p-3 ${pending ? "bg-warning/5" : "md:even:bg-muted/25"}`}
+              className="text-sm max-md:rounded-lg max-md:border max-md:p-3 md:even:bg-muted/25"
               data-bill-line={it.id ?? i}
             >
               <div className={`grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 md:gap-0 ${BILL_GRID}`}>
                 <span className={`${cell} hidden text-center font-semibold text-muted-foreground md:block`}>{i + 1}</span>
                 <span className={`${cell} font-medium`}>{it.itemId ? (itemName(it.itemId) ?? "—") : it.description || dest(it)}</span>
-                <span className={`${cell} text-xs max-md:col-start-1 max-md:row-start-2 md:text-sm ${pending ? "text-warning" : "text-muted-foreground"}`}>
+                <span className={`${cell} text-xs text-muted-foreground max-md:col-start-1 max-md:row-start-2 md:text-sm`}>
                   {it.itemId ? t("destStock") : dest(it)}
                 </span>
                 <span className={`${cell} tabular-nums max-md:hidden`}>{it.quantity}</span>
@@ -169,46 +169,6 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
         </div>
       </div>
     </Section>
-  );
-}
-
-/**
- * «تكاليف مستنية ربط»: bill lines for jobs not registered yet. They already
- * count as job cost in the profit; linking puts them on their order.
- */
-export function PendingCosts({ lines: given }: { lines?: PendingJobLine[] }) {
-  const t = useT();
-  const purchases = useStore((s) => s.purchases);
-  const suppliers = useStore((s) => s.suppliers);
-  const lines = useMemo(() => given ?? pendingJobLines({ purchases }), [given, purchases]);
-  if (lines.length === 0) return null;
-  const total = lines.reduce((a, l) => a + l.cost, 0);
-  return (
-    <div className="card-surface mb-4 border-warning/40 p-4" data-pending-costs>
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{t("pendingCosts")}</h2>
-        <span className="text-sm font-semibold" data-pending-total>
-          {fmtMoney(total)}
-        </span>
-      </div>
-      <p className="mb-3 text-xs text-muted-foreground">{t("pendingCostsHint")}</p>
-      <ul className="space-y-2">
-        {lines.map((l) => (
-          <li key={l.lineId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-sm" data-pending-line={l.jobNote}>
-            <div className="min-w-0">
-              <div className="font-medium">{l.jobNote}</div>
-              <div className="text-xs text-muted-foreground">
-                {fmtDate(l.date)} · {suppliers.find((x) => x.id === l.supplierId)?.name ?? "—"} · {l.description}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-semibold">{fmtMoney(l.cost)}</span>
-              <LinkLine lineId={l.lineId} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 

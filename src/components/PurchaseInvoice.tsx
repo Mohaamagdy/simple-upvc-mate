@@ -207,13 +207,14 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
 
   const isService = suppliers.find((s) => s.id === supplierId)?.kind === "service";
   /** A service supplier sells no goods: its lines are job costs or overhead, never stock. */
-  const defaultDest = isService ? PENDING : STOCK;
+  /** Most trips are no one's job: overhead first, a job only when chosen. */
+  const defaultDest = isService ? OVERHEAD : STOCK;
   const chooseSupplier = (id: string) => {
     setSupplierId(id);
     const service = suppliers.find((s) => s.id === id)?.kind === "service";
-    if (service) setRows((cur) => cur.map((r) => (r.dest === STOCK ? { ...r, dest: PENDING, itemId: "", newItem: undefined } : r)));
+    if (service) setRows((cur) => cur.map((r) => (r.dest === STOCK ? { ...r, dest: OVERHEAD, itemId: "", newItem: undefined } : r)));
     // Back to a goods supplier: lines nothing was typed in go back to stock.
-    else setRows((cur) => cur.map((r) => (r.dest === PENDING && !r.jobNote.trim() && !r.text.trim() ? { ...r, dest: STOCK } : r)));
+    else setRows((cur) => cur.map((r) => ((r.dest === PENDING || r.dest === OVERHEAD) && !r.jobNote.trim() && !r.text.trim() && !r.category ? { ...r, dest: STOCK } : r)));
   };
 
   /** A line counts once it says something. */

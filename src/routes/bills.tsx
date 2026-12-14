@@ -5,7 +5,7 @@ import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
-import { PendingCosts } from "@/components/PurchaseLines";
+import { pendingJobLines } from "@/lib/finance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -18,6 +18,8 @@ interface BillsSearch {
   from?: string;
   to?: string;
   q?: string;
+  /** Only bills with a line waiting for its job. */
+  pending?: boolean;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -33,6 +35,7 @@ export const Route = createFileRoute("/bills")({
     if (isDate(s.from)) out.from = isDate(s.from);
     if (isDate(s.to)) out.to = isDate(s.to);
     if (str(s.q)) out.q = str(s.q);
+    if (s.pending === true || s.pending === "1" || s.pending === "true") out.pending = true;
     return out;
   },
   component: Bills,
@@ -53,11 +56,16 @@ function Bills() {
   const kindOf = (id: string): Kind => (suppliers.find((s) => s.id === id)?.kind === "service" ? "service" : "materials");
   const nameOf = (id: string) => suppliers.find((s) => s.id === id)?.name ?? "—";
 
+  // Lines charged to a job not registered yet: linking them is optional, so only a filter shows them.
+  const waiting = useMemo(() => pendingJobLines({ purchases }), [purchases]);
+  const waitingBills = useMemo(() => new Set(waiting.map((l) => l.purchaseId)), [waiting]);
+
   const rows = useMemo(() => {
     const q = (search.q ?? "").trim().toLowerCase();
     return purchases
       .filter((p) => {
         if (search.supplier && p.supplierId !== search.supplier) return false;
+        if (search.pending && !waitingBills.has(p.id)) return false;
         if (search.kind && kindOf(p.supplierId) !== search.kind) return false;
         const left = p.total - p.paid;
         if (search.status === "open" && left <= 0.005) return false;
@@ -69,7 +77,7 @@ function Bills() {
       })
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.createdAt < b.createdAt ? 1 : -1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [purchases, suppliers, search]);
+  }, [purchases, suppliers, search, waitingBills]);
 
   const total = rows.reduce((a, p) => a + p.total, 0);
   const paid = rows.reduce((a, p) => a + p.paid, 0);
@@ -90,8 +98,6 @@ function Bills() {
           </Button>
         }
       />
-
-      <PendingCosts />
 
       <div className="card-surface mb-4 flex flex-wrap items-end gap-2 p-3" data-bills-filters>
         <select className={selectCls} value={search.supplier ?? ""} data-filter="supplier" onChange={(e) => set({ supplier: e.target.value || undefined })}>
@@ -130,6 +136,17 @@ function Bills() {
           data-filter="q"
           onChange={(e) => set({ q: e.target.value || undefined })}
         />
+        {(waiting.length > 0 || search.pending) && (
+          <Button
+            size="sm"
+            variant={search.pending ? "default" : "outline"}
+            data-filter="pending"
+            title={t("pendingCostsHint")}
+            onClick={() => set({ pending: search.pending ? undefined : true })}
+          >
+            {t("waitingLink")} ({waiting.length})
+          </Button>
+        )}
         {filtered && (
           <Button size="sm" variant="ghost" data-filter="clear" onClick={() => void navigate({ search: {}, replace: true })}>
             {t("clearFilters")}
@@ -182,6 +199,11 @@ function Bills() {
                       {nameOf(p.supplierId)}
                       {kindOf(p.supplierId) === "service" && (
                         <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{t("serviceTag")}</span>
+                      )}
+                      {waitingBills.has(p.id) && (
+                        <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" data-waiting-tag>
+                          {t("waitingLink")}
+                        </span>
                       )}
                       {p.isOpening && (
                         <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{t("openingBalanceTag")}</span>
