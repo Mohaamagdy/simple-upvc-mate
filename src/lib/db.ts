@@ -617,6 +617,8 @@ export async function refreshAll(): Promise<void> {
     isOpening: !!r.is_opening,
     notes: r.notes,
     invoiceNo: r.invoice_no ?? "",
+    discount: Number(r.discount ?? 0),
+    vat: Number(r.vat ?? 0),
     createdAt: r.created_at,
     attachments: pAttsByPurchase.get(r.id) ?? [],
   }));
@@ -1295,12 +1297,15 @@ export interface NewPurchase {
   notes: string;
   /** The supplier's invoice number (0044). */
   invoiceNo?: string;
+  /** On the whole invoice (0047). */
+  discount?: number;
+  vat?: number;
   /** Stock lines carry itemId; job lines carry orderId + description. */
   items: PurchaseItem[];
 }
 
 export async function addPurchase(p: NewPurchase): Promise<string> {
-  // Purchase, its lines and the stock increase happen in ONE transaction (0018).
+  // Purchase, its lines, discount/VAT and the stock increase happen in ONE transaction (0018, 0047).
   const { data, error } = await supabase.rpc("add_purchase", {
     p_supplier: p.supplierId,
     p_date: p.date,
@@ -1315,13 +1320,13 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
       quantity: it.quantity,
       price: it.price,
     })),
+    p_extra: {
+      invoice_no: (p.invoiceNo ?? "").trim(),
+      discount: p.discount ?? 0,
+      vat: p.vat ?? 0,
+    },
   });
   fail(error);
-  const no = (p.invoiceNo ?? "").trim();
-  if (no) {
-    const up = await supabase.from("purchases").update({ invoice_no: no }).eq("id", data as string);
-    fail(up.error);
-  }
   await refreshAll();
   return data as string;
 }

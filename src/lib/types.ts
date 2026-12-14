@@ -372,6 +372,9 @@ export interface Purchase {
   notes: string;
   /** The supplier's own invoice number (0044), "" when unknown. */
   invoiceNo?: string;
+  /** Discount on the whole invoice and VAT (14% on a tax invoice), 0047. Lines keep printed prices. */
+  discount?: number;
+  vat?: number;
   createdAt: string;
   attachments?: PurchaseAttachment[];
 }

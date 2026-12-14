@@ -1,0 +1,659 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FileText, Plus, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { getState, useStore } from "@/lib/store";
+import {
+  addInventoryItemReturning,
+  addPurchase,
+  addPurchaseAttachment,
+  addSupplierPayment,
+  refreshAll,
+} from "@/lib/db";
+import { useT } from "@/lib/i18n";
+import { fmtMoney, todayISO } from "@/lib/format";
+import { BAR, GENERAL, UNITS, barMetres, isBar, metresAsBars, suggestCode, unitFor } from "@/lib/stock";
+import { PENDING, STOCK, blankRow, effective, invoiceTotals, searchItems, type LineRow } from "@/lib/purchase-invoice";
+import type { InventoryItem, PurchaseItem } from "@/lib/types";
+import { AccountSelect } from "@/components/AccountSelect";
+import { jobChoices } from "@/components/PurchaseLines";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx"];
+const isSupported = (file: File) => {
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  return ext !== undefined && ACCEPTED_EXTENSIONS.includes(ext);
+};
+const fileSize = (size: number) => `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
+
+const LAST_SUPPLIER = "purchase.lastSupplier";
+
+/** Focus a cell once it is on screen (a new line renders a moment later). */
+const focusCell = (id: string, tries = 10) =>
+  setTimeout(() => {
+    const el = document.querySelector<HTMLInputElement>(`[data-cell="${id}"]`);
+    if (!el) return void (tries > 0 && focusCell(id, tries - 1));
+    el.focus();
+    el.select?.();
+  }, 16);
+
+const selectCls = "block h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
+
+/** Search the stock by code or name; the last choice adds what was typed as a new item. */
+function ItemCell({
+  row,
+  idx,
+  items,
+  onPick,
+  onText,
+  onNew,
+}: {
+  row: LineRow;
+  idx: number;
+  items: InventoryItem[];
+  onPick: (id: string) => void;
+  onText: (text: string) => void;
+  onNew: (name: string) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const picked = items.find((i) => i.id === row.itemId);
+  const matches = useMemo(() => searchItems(items, row.text), [items, row.text]);
+  const canNew = row.text.trim().length > 0;
+  const options = matches.length + (canNew ? 1 : 0);
+
+  const choose = (n: number) => {
+    setOpen(false);
+    if (n < matches.length) onPick(matches[n].id);
+    else if (canNew) onNew(row.text.trim());
+  };
+
+  return (
+    <div className="relative">
+      <Input
+        value={open || !picked ? row.text : `${picked.itemCode ? `${picked.itemCode} · ` : ""}${picked.name}`}
+        data-cell={`${idx}-item`}
+        placeholder={t("searchCodeOrName")}
+        className={picked ? "" : "border-dashed"}
+        onFocus={() => {
+          setOpen(true);
+          setHi(0);
+        }}
+        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        onChange={(e) => {
+          onText(e.target.value);
+          setOpen(true);
+          setHi(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setHi((h) => Math.min(options - 1, h + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setHi((h) => Math.max(0, h - 1));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (open && options > 0) choose(hi);
+            else if (picked) focusCell(`${idx}-qty`);
+          } else if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      />
+      {open && options > 0 && (
+        <ul className="absolute z-50 mt-1 max-h-64 w-full min-w-[16rem] overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-md" data-item-menu>
+          {matches.map((i, n) => (
+            <li
+              key={i.id}
+              data-item-option={i.name}
+              className={`cursor-pointer rounded px-2 py-1.5 ${n === hi ? "bg-accent" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(n);
+              }}
+            >
+              {i.itemCode && <span className="me-2 font-mono text-xs text-muted-foreground">{i.itemCode}</span>}
+              {i.name}
+              {i.unit && <span className="ms-2 text-xs text-muted-foreground">{i.unit}</span>}
+            </li>
+          ))}
+          {canNew && (
+            <li
+              data-item-new
+              className={`cursor-pointer rounded px-2 py-1.5 text-primary ${hi === matches.length ? "bg-accent" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(matches.length);
+              }}
+            >
+              <Plus className="me-1 inline h-3.5 w-3.5" />
+              {t("newItemNamed").replace("{name}", row.text.trim())}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A supplier invoice as a table: every line goes to stock (the usual case),
+ * a registered job, or a job not registered yet. Discount and 14% VAT (tax
+ * invoice only) sit under the table; the supplier is remembered.
+ */
+export function NewPurchaseDialog({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
+  const t = useT();
+  const allSuppliers = useStore((s) => s.suppliers);
+  const suppliers = useMemo(() => allSuppliers.filter((x) => x.kind !== "service"), [allSuppliers]);
+  const inventory = useStore((s) => s.inventory);
+  const categories = useStore((s) => s.inventoryCategories);
+  const accounts = useStore((s) => s.accounts);
+  const orders = useStore((s) => s.orders);
+  const customers = useStore((s) => s.customers);
+  const jobs = useMemo(() => jobChoices(orders, customers), [orders, customers]);
+
+  const [supplierId, setSupplierId] = useState("");
+  const [date, setDate] = useState(todayISO());
+  const [invoiceNo, setInvoiceNo] = useState("");
+  const [rows, setRows] = useState<LineRow[]>([blankRow()]);
+  const [discount, setDiscount] = useState(0);
+  const [taxInvoice, setTaxInvoice] = useState(false);
+  const [manualTotal, setManualTotal] = useState(0);
+  const [paid, setPaid] = useState(0);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [notes, setNotes] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const itemOf = (id: string) => inventory.find((i) => i.id === id);
+
+  useEffect(() => {
+    if (!open) return;
+    const last = typeof localStorage !== "undefined" ? localStorage.getItem(LAST_SUPPLIER) : null;
+    setSupplierId(suppliers.some((x) => x.id === last) ? last! : (suppliers[0]?.id ?? ""));
+    setDate(todayISO());
+    setInvoiceNo("");
+    setRows([blankRow()]);
+    setDiscount(0);
+    setTaxInvoice(false);
+    setManualTotal(0);
+    setPaid(0);
+    setNotes("");
+    setFiles([]);
+    // Only when the dialog opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /** A line counts once it says something. */
+  const used = (r: LineRow) => r.quantity > 0 && (r.dest === STOCK ? !!r.itemId : !!(r.text.trim() || r.jobNote.trim()) || r.price > 0);
+  const usedRows = rows.filter(used);
+  const sub = usedRows.reduce((a, r) => {
+    const e = effective(r, itemOf(r.itemId));
+    return a + e.quantity * e.price;
+  }, 0);
+  const totals = invoiceTotals(sub, discount, taxInvoice);
+  const total = usedRows.length > 0 ? totals.total : manualTotal;
+
+  const setRow = (idx: number, patch: Partial<LineRow>) => setRows((cur) => cur.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const addRow = (focus = true) => {
+    setRows((cur) => [...cur, blankRow()]);
+    if (focus) focusCell(`${rows.length}-item`);
+  };
+  /** Enter on the last cell of a line: the next line (a new one at the end). */
+  const nextLine = (idx: number) => {
+    if (idx === rows.length - 1) addRow(false);
+    focusCell(`${idx + 1}-item`);
+  };
+
+  const saveNewItem = async (idx: number) => {
+    const r = rows[idx];
+    const n = r.newItem;
+    if (!n || !n.name.trim()) return;
+    try {
+      const codes = getState().inventory.map((i) => i.itemCode);
+      const id = await addInventoryItemReturning({
+        name: n.name.trim(),
+        category: n.category,
+        quantity: 0,
+        purchasePrice: 0,
+        minStock: 0,
+        itemCode: suggestCode(codes, GENERAL, n.category),
+        profile: GENERAL,
+        unit: n.unit,
+        length: n.unit === BAR && n.length > 0 ? n.length : undefined,
+      });
+      await refreshAll();
+      setRow(idx, { itemId: id, text: "", newItem: undefined });
+      focusCell(`${idx}-qty`);
+      toast.success(t("itemAdded"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    const selected = Array.from(list);
+    if (selected.some((f) => !isSupported(f))) return void toast.error(t("onlyPdfXls"));
+    if (selected.some((f) => f.size > MAX_FILE_SIZE)) return void toast.error(t("max10mb"));
+    setFiles((cur) => [...cur, ...selected]);
+    if (inputRef.current) inputRef.current.value = "";
+  };
+
+  const submit = async () => {
+    if (!supplierId || total <= 0) return void toast.error(t("chooseSupplierAndTotal"));
+    if (paid > 0 && !accountId && accounts.length > 0) return void toast.error(t("chooseAccount"));
+    const half = rows.find((r) => r.dest === STOCK && !r.itemId && (r.text.trim() || r.price > 0));
+    if (half) return void toast.error(t("lineNeedsItem"));
+    if (usedRows.some((r) => r.dest === PENDING && !r.jobNote.trim())) return void toast.error(t("pendingNeedsName"));
+    if (usedRows.some((r) => r.dest !== STOCK && r.dest !== PENDING && !r.text.trim())) return void toast.error(t("jobLineNeedsDescription"));
+
+    const items: PurchaseItem[] = usedRows.map((r) => {
+      const e = effective(r, itemOf(r.itemId));
+      if (r.dest === STOCK) return { itemId: r.itemId, quantity: e.quantity, price: e.price };
+      if (r.dest === PENDING)
+        return { itemId: null, jobNote: r.jobNote.trim(), description: r.text.trim() || r.jobNote.trim(), quantity: r.quantity, price: r.price };
+      return { itemId: null, orderId: r.dest, description: r.text.trim(), quantity: r.quantity, price: r.price };
+    });
+    // Bars of another length than the item's usual one (6.5 m): noted on the invoice.
+    const odd = usedRows
+      .map((r) => ({ r, item: itemOf(r.itemId) }))
+      .filter(({ r, item }) => r.dest === STOCK && isBar(item) && r.len != null && r.len !== barMetres(item!))
+      .map(({ r, item }) => `${item!.name}: ${effective(r, item).quantity} ${BAR} × ${r.len} م`);
+    const allNotes = [notes.trim(), ...odd].filter(Boolean).join("\n");
+
+    setBusy(true);
+    try {
+      const purchaseId = await addPurchase({
+        supplierId,
+        date,
+        total,
+        notes: allNotes,
+        invoiceNo,
+        discount: items.length ? totals.discount : 0,
+        vat: items.length ? totals.vat : 0,
+        items,
+      });
+      try {
+        localStorage.setItem(LAST_SUPPLIER, supplierId);
+      } catch {
+        /* private mode */
+      }
+      if (paid > 0) await addSupplierPayment({ purchaseId, amount: paid, date, note: "", accountId });
+      for (const f of files) await addPurchaseAttachment(purchaseId, f);
+      setOpen(false);
+      toast.success(t("save"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto" data-purchase-invoice>
+        <DialogHeader>
+          <DialogTitle>{t("addPurchase")}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <Label>{t("supplier")}</Label>
+              <select className={`mt-1 ${selectCls}`} value={supplierId} data-f="supplier" onChange={(e) => setSupplierId(e.target.value)}>
+                <option value="">{t("supplier")}</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label>{t("date")}</Label>
+              <Input type="date" className="mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div>
+              <Label>{t("supplierInvoiceNo")}</Label>
+              <Input className="mt-1" value={invoiceNo} data-f="invoiceNo" placeholder={t("optional")} onChange={(e) => setInvoiceNo(e.target.value)} />
+            </div>
+          </div>
+
+          {/* The invoice table. */}
+          <div className="rounded-lg border">
+            <div className="hidden grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] gap-2 border-b bg-muted/50 px-2 py-2 text-xs text-muted-foreground md:grid">
+              <span>#</span>
+              <span>{t("itemCol")}</span>
+              <span>{t("chargeTo")}</span>
+              <span>{t("quantity")}</span>
+              <span>{t("unitCol")}</span>
+              <span>{t("price")}</span>
+              <span>{t("lineTotal")}</span>
+              <span />
+            </div>
+            <div className="divide-y">
+              {rows.map((r, idx) => {
+                const item = r.dest === STOCK ? itemOf(r.itemId) : undefined;
+                const bar = isBar(item);
+                const len = bar ? (r.len ?? barMetres(item!)) : 0;
+                const eff = effective(r, item);
+                const asBars = bar && r.inM ? metresAsBars(r.quantity, len) : null;
+                const lineTotal = eff.quantity * eff.price;
+                return (
+                  <div key={r.key} className="space-y-2 p-2" data-pline={idx}>
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] md:items-center">
+                      <span className="hidden text-xs text-muted-foreground md:block">{idx + 1}</span>
+                      <div className="col-span-2 md:col-span-1">
+                        {r.dest === STOCK ? (
+                          <ItemCell
+                            row={r}
+                            idx={idx}
+                            items={inventory}
+                            onPick={(id) => {
+                              const it = itemOf(id);
+                              setRow(idx, { itemId: id, text: "", newItem: undefined, ...(r.price === 0 && it && !isBar(it) && it.purchasePrice > 0 ? { price: it.purchasePrice } : {}) });
+                              focusCell(`${idx}-qty`);
+                            }}
+                            onText={(text) => setRow(idx, { text, itemId: "" })}
+                            onNew={(name) => {
+                              const cat = categories[0] ?? "";
+                              const u = unitFor(cat);
+                              setRow(idx, { newItem: { name, category: cat, unit: u.unit, length: u.length ?? 0 } });
+                            }}
+                          />
+                        ) : (
+                          <Input
+                            value={r.text}
+                            data-cell={`${idx}-item`}
+                            placeholder={t("jobLinePlaceholder")}
+                            onChange={(e) => setRow(idx, { text: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                focusCell(`${idx}-qty`);
+                              }
+                            }}
+                          />
+                        )}
+                      </div>
+                      <select
+                        className={selectCls}
+                        value={r.dest}
+                        data-f="dest"
+                        aria-label={t("chargeTo")}
+                        onChange={(e) => setRow(idx, { dest: e.target.value })}
+                      >
+                        <option value={STOCK}>{t("destStock")}</option>
+                        <option value={PENDING}>{t("destPendingJob")}</option>
+                        {jobs.length > 0 && (
+                          <optgroup label={t("destJob")}>
+                            {jobs.map((j) => (
+                              <option key={j.id} value={j.id}>
+                                {j.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="any"
+                        data-cell={`${idx}-qty`}
+                        data-f="qty"
+                        value={r.quantity || ""}
+                        aria-label={t("quantity")}
+                        placeholder={t("quantity")}
+                        onChange={(e) => setRow(idx, { quantity: Number(e.target.value) })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            focusCell(`${idx}-price`);
+                          }
+                        }}
+                      />
+                      <span className="self-center text-xs text-muted-foreground" data-unit>
+                        {bar ? (r.inM ? t("metresWord") : BAR) : (item?.unit ?? "")}
+                      </span>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="any"
+                        data-cell={`${idx}-price`}
+                        data-f={bar ? "ppm" : "price"}
+                        value={(bar ? r.ppm : r.price) || ""}
+                        placeholder={bar ? t("pricePerMetre") : t("price")}
+                        aria-label={bar ? t("pricePerMetre") : t("price")}
+                        onChange={(e) => setRow(idx, bar ? { ppm: Number(e.target.value) } : { price: Number(e.target.value) })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            nextLine(idx);
+                          }
+                        }}
+                      />
+                      <span className="self-center text-sm font-medium" data-line-total>
+                        {fmtMoney(lineTotal)}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("delete")}
+                        onClick={() => setRows((cur) => (cur.length > 1 ? cur.filter((_, i) => i !== idx) : [blankRow()]))}
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
+
+                    {r.dest === PENDING && (
+                      <div className="md:ms-10">
+                        <Input
+                          value={r.jobNote}
+                          data-f="jobNote"
+                          className="max-w-sm"
+                          placeholder={t("pendingJobPh")}
+                          onChange={(e) => setRow(idx, { jobNote: e.target.value })}
+                        />
+                      </div>
+                    )}
+
+                    {r.newItem && (
+                      <div className="flex flex-wrap items-end gap-2 rounded-md border border-dashed p-2 md:ms-10" data-new-item>
+                        <div className="min-w-[10rem] flex-1">
+                          <Label className="text-xs">{t("itemName")}</Label>
+                          <Input value={r.newItem.name} data-f="newName" onChange={(e) => setRow(idx, { newItem: { ...r.newItem!, name: e.target.value } })} />
+                        </div>
+                        <div>
+                          <Label className="text-xs">{t("category")}</Label>
+                          <select
+                            className={selectCls}
+                            value={r.newItem.category}
+                            data-f="newCategory"
+                            onChange={(e) => {
+                              const u = unitFor(e.target.value);
+                              setRow(idx, { newItem: { ...r.newItem!, category: e.target.value, unit: u.unit, length: u.length ?? r.newItem!.length } });
+                            }}
+                          >
+                            {categories.length === 0 && <option value="">—</option>}
+                            {categories.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <Label className="text-xs">{t("unitCol")}</Label>
+                          <select className={selectCls} value={r.newItem.unit} data-f="newUnit" onChange={(e) => setRow(idx, { newItem: { ...r.newItem!, unit: e.target.value } })}>
+                            {UNITS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {r.newItem.unit === BAR && (
+                          <div className="w-24">
+                            <Label className="text-xs">{t("barLengthMm")}</Label>
+                            <Input type="number" value={r.newItem.length || ""} data-f="newLength" onChange={(e) => setRow(idx, { newItem: { ...r.newItem!, length: Number(e.target.value) } })} />
+                          </div>
+                        )}
+                        <Button size="sm" data-new-item-save onClick={() => void saveNewItem(idx)}>
+                          {t("addToStock")}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setRow(idx, { newItem: undefined })}>
+                          {t("cancel")}
+                        </Button>
+                      </div>
+                    )}
+
+                    {bar && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs md:ms-10" data-bar-line>
+                        <span className="text-muted-foreground">{t("qtyIn")}</span>
+                        <div className="flex overflow-hidden rounded-md border">
+                          {[false, true].map((m) => (
+                            <button
+                              key={String(m)}
+                              type="button"
+                              data-qty-mode={m ? "m" : "bars"}
+                              className={`px-2 py-1 ${!!r.inM === m ? "bg-primary text-primary-foreground" : "bg-background"}`}
+                              onClick={() => setRow(idx, { inM: m })}
+                            >
+                              {m ? t("metresWord") : BAR}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="text-muted-foreground">{t("barLenM")}</span>
+                        <Input type="number" step="0.5" data-f="len" className="h-7 w-20" value={len} onChange={(e) => setRow(idx, { len: Number(e.target.value) })} />
+                        <span className="text-muted-foreground" data-bar-total>
+                          {t("barLineTotal")
+                            .replace("{bars}", String(Math.round(eff.quantity * 1000) / 1000))
+                            .replace("{len}", String(len))
+                            .replace("{ppm}", fmtMoney(r.ppm ?? 0))
+                            .replace("{total}", fmtMoney(lineTotal))}
+                        </span>
+                        {asBars && !asBars.whole && r.quantity > 0 && (
+                          <span className="w-full text-warning" data-not-whole>
+                            {t("notWholeBars").replace("{m}", String(r.quantity)).replace("{a}", String(asBars.lower)).replace("{b}", String(asBars.upper))}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
+              <Button size="sm" variant="outline" data-add-line onClick={() => addRow()}>
+                <Plus className="me-1 h-3.5 w-3.5" /> {t("addItem")}
+              </Button>
+              <span className="text-xs text-muted-foreground">{t("enterForNextLine")}</span>
+            </div>
+          </div>
+
+          {/* Under the table: sub-total, discount, VAT, total. */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>{t("paid")}</Label>
+                  <Input type="number" min="0" step="0.01" value={paid || ""} onChange={(e) => setPaid(Number(e.target.value))} />
+                </div>
+                <AccountSelect label={t("paidFrom")} value={accountId} onChange={setAccountId} />
+              </div>
+              <div>
+                <Label>{t("notes")}</Label>
+                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+              </div>
+            </div>
+            <div className="order-first space-y-2 rounded-lg bg-muted/40 p-3 text-sm md:order-none" data-invoice-totals>
+              {usedRows.length > 0 ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span>{t("subtotal")}</span>
+                    <span data-subtotal>{fmtMoney(totals.sub)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="pi-discount">{t("discount")}</Label>
+                    <Input
+                      id="pi-discount"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="h-8 w-32"
+                      data-f="discount"
+                      value={discount || ""}
+                      onChange={(e) => setDiscount(Number(e.target.value))}
+                    />
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <input type="checkbox" checked={taxInvoice} data-f="taxInvoice" onChange={(e) => setTaxInvoice(e.target.checked)} />
+                      {t("taxInvoice")}
+                    </span>
+                    <span data-vat>{taxInvoice ? fmtMoney(totals.vat) : "—"}</span>
+                  </label>
+                </>
+              ) : (
+                <div>
+                  <Label>{t("totalAmount")}</Label>
+                  <Input type="number" min="0" step="0.01" data-f="total" value={manualTotal || ""} onChange={(e) => setManualTotal(Number(e.target.value))} />
+                  <p className="mt-1 text-xs text-muted-foreground">{t("totalWithoutLinesHint")}</p>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t pt-2 text-base font-bold">
+                <span>{t("total")}</span>
+                <span data-total>{fmtMoney(total)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* The supplier's own file, when there is one. */}
+          <div className="rounded-lg border border-dashed border-border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <Label>{t("breakdown")}</Label>
+                <p className="mt-1 text-xs text-muted-foreground">{t("breakdownHint")}</p>
+              </div>
+              <input ref={inputRef} className="hidden" type="file" accept=".pdf,.xls,.xlsx" multiple onChange={(e) => addFiles(e.target.files)} />
+              <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+                <Upload className="me-1 h-4 w-4" /> {t("attach")}
+              </Button>
+            </div>
+            {files.length > 0 && (
+              <ul className="mt-3 space-y-2">
+                {files.map((f, i) => (
+                  <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm">
+                    <span className="min-w-0 truncate">
+                      <FileText className="me-2 inline h-4 w-4" />
+                      {f.name} <span className="text-muted-foreground">· {fileSize(f.size)}</span>
+                    </span>
+                    <Button type="button" size="icon" variant="ghost" onClick={() => setFiles(files.filter((_, x) => x !== i))}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t("cancel")}
+          </Button>
+          <Button disabled={busy} data-purchase-save onClick={submit}>
+            {t("save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

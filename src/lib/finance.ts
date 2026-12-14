@@ -1,4 +1,4 @@
-import type { AppState, Expense, Order, Stocktake } from "./types";
+import type { AppState, Expense, Order, Purchase, Stocktake } from "./types";
 import { accountBalances, totalPosition } from "./treasury";
 import { outstandingAdvances, payrollNet } from "./advances";
 
@@ -58,10 +58,23 @@ export interface JobPurchaseLine {
   cost: number;
 }
 
+/**
+ * What one printed line price really cost on this invoice: the discount and
+ * VAT (0047) spread over the lines in proportion. 1 when there are neither.
+ */
+export function purchaseCostFactor(p: Pick<Purchase, "items" | "discount" | "vat">): number {
+  const disc = p.discount ?? 0;
+  const vat = p.vat ?? 0;
+  if (!disc && !vat) return 1;
+  const sub = p.items.reduce((a, it) => a + it.quantity * it.price, 0);
+  return sub > 0 ? (sub - disc + vat) / sub : 1;
+}
+
 /** Every purchase line charged straight to a job, with its invoice date. */
 export function jobPurchaseLines(s: AppState, orderId?: string): (JobPurchaseLine & { orderId: string })[] {
   const out: (JobPurchaseLine & { orderId: string })[] = [];
   for (const p of s.purchases) {
+    const f = purchaseCostFactor(p);
     for (const it of p.items) {
       if (!it.orderId || (orderId && it.orderId !== orderId)) continue;
       out.push({
@@ -72,7 +85,7 @@ export function jobPurchaseLines(s: AppState, orderId?: string): (JobPurchaseLin
         description: it.description ?? "",
         quantity: it.quantity,
         price: it.price,
-        cost: it.quantity * it.price,
+        cost: it.quantity * it.price * f,
       });
     }
   }
@@ -96,6 +109,7 @@ export interface PendingJobLine {
 export function pendingJobLines(s: Pick<AppState, "purchases">): PendingJobLine[] {
   const out: PendingJobLine[] = [];
   for (const p of s.purchases) {
+    const f = purchaseCostFactor(p);
     for (const it of p.items) {
       if (it.orderId || it.itemId || !(it.jobNote ?? "").trim()) continue;
       out.push({
@@ -105,7 +119,7 @@ export function pendingJobLines(s: Pick<AppState, "purchases">): PendingJobLine[
         date: p.date,
         jobNote: (it.jobNote ?? "").trim(),
         description: it.description ?? "",
-        cost: it.quantity * it.price,
+        cost: it.quantity * it.price * f,
       });
     }
   }
@@ -141,6 +155,7 @@ export function overheadLines(s: Pick<AppState, "purchases" | "suppliers">): Exp
   const out: Expense[] = [];
   for (const p of s.purchases) {
     const sup = s.suppliers.find((x) => x.id === p.supplierId)?.name ?? "";
+    const f = purchaseCostFactor(p);
     p.items.forEach((it, i) => {
       const cat = (it.expenseCategory ?? "").trim();
       if (!cat || it.orderId || it.itemId) return;
@@ -148,7 +163,7 @@ export function overheadLines(s: Pick<AppState, "purchases" | "suppliers">): Exp
         id: `pl:${it.id ?? `${p.id}:${i}`}`,
         date: p.date,
         category: cat,
-        amount: it.quantity * it.price,
+        amount: it.quantity * it.price * f,
         description: [sup, it.description].filter(Boolean).join(" — "),
         orderId: null,
       });

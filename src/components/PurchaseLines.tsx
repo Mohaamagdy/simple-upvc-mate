@@ -120,6 +120,26 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
           );
         })}
       </ul>
+      {((purchase.discount ?? 0) > 0 || (purchase.vat ?? 0) > 0) && (
+        <div className="mt-2 space-y-1 rounded-lg bg-muted/40 p-3 text-sm" data-bill-adjust>
+          <div className="flex justify-between">
+            <span>{t("subtotal")}</span>
+            <span>{fmtMoney(purchase.items.reduce((a, it) => a + it.quantity * it.price, 0))}</span>
+          </div>
+          {(purchase.discount ?? 0) > 0 && (
+            <div className="flex justify-between">
+              <span>{t("discount")}</span>
+              <span>− {fmtMoney(purchase.discount ?? 0)}</span>
+            </div>
+          )}
+          {(purchase.vat ?? 0) > 0 && (
+            <div className="flex justify-between">
+              <span>{t("taxInvoice")}</span>
+              <span>+ {fmtMoney(purchase.vat ?? 0)}</span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
