@@ -4,6 +4,7 @@ import { translateDbError } from "./i18n";
 import { accountBalances } from "./treasury";
 import { quoteInMm } from "./quote";
 import type {
+  Referrer,
   Account,
   AccountTransfer,
   AttendanceDay,
@@ -59,6 +60,17 @@ const mapCustomer = (r: any): Customer => ({
   nextActionType: (r.next_action_type ?? null) as NextActionType | null,
   nextActionDate: r.next_action_date ?? null,
   stageChangedAt: r.stage_changed_at ?? null,
+  referrerId: r.referrer_id ?? null,
+});
+
+const mapReferrer = (r: any): Referrer => ({
+  id: r.id,
+  name: r.name,
+  kind: r.kind === "office" ? "office" : "engineer",
+  phone: r.phone ?? "",
+  notes: r.notes ?? "",
+  active: r.active !== false,
+  createdAt: r.created_at,
 });
 
 const mapCashCount = (r: any): CashCount => ({
@@ -438,6 +450,7 @@ async function refreshForTechnician(): Promise<void> {
     advances: [],
     advanceRepayments: [],
     fixedObligations: [],
+    referrers: [],
     materialReservations: [],
     attendanceDays: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
@@ -471,7 +484,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays,
+    advs, advPays, obls, ress, attDays, refs,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -504,9 +517,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("material_reservations", "created_at"),
     // The fingerprint days of the last 13 months (older months keep their payroll totals).
     selectAll("attendance_days", "date", attendanceSince()),
+    selectAll("referrers", "name"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -659,6 +673,7 @@ export async function refreshAll(): Promise<void> {
     advances: (advs.data ?? []).map(mapAdvance),
     advanceRepayments: (advPays.data ?? []).map(mapAdvanceRepayment),
     fixedObligations: (obls.data ?? []).map(mapObligation),
+    referrers: (refs.data ?? []).map(mapReferrer),
     materialReservations: (ress.data ?? []).map(mapReservation),
     attendanceDays: (attDays.data ?? []).map(mapAttendanceDay),
     expenseCategories:
@@ -688,11 +703,12 @@ function fail(error: { message: string } | null): void {
 
 // ---------- customers ----------
 
-export type NewCustomer = Pick<Customer, "name" | "mobile" | "address" | "notes">;
+export type NewCustomer = Pick<Customer, "name" | "mobile" | "address" | "notes" | "referrerId">;
 
 export async function addCustomer(c: NewCustomer): Promise<string> {
   const { data, error } = await supabase.from("customers").insert({
     name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
+    ...(c.referrerId ? { referrer_id: c.referrerId } : {}),
   }).select("id").single();
   fail(error);
   await refreshAll();
@@ -702,7 +718,38 @@ export async function addCustomer(c: NewCustomer): Promise<string> {
 export async function updateCustomer(id: string, c: Partial<Customer>) {
   const { error } = await supabase.from("customers").update({
     name: c.name, mobile: c.mobile, address: c.address, notes: c.notes,
+    // undefined = leave it; null = no engineer/office.
+    ...(c.referrerId !== undefined ? { referrer_id: c.referrerId } : {}),
   }).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- engineers & design offices (0045) ----------
+
+export async function addReferrer(r: Pick<Referrer, "name" | "kind" | "phone" | "notes">): Promise<string> {
+  const { data, error } = await supabase.from("referrers").insert({
+    name: r.name.trim(), kind: r.kind, phone: r.phone.trim(), notes: r.notes,
+  }).select("id").single();
+  fail(error);
+  await refreshAll();
+  return (data as { id: string }).id;
+}
+
+export async function updateReferrer(id: string, r: Partial<Pick<Referrer, "name" | "kind" | "phone" | "notes" | "active">>) {
+  const patch: Record<string, unknown> = {};
+  if (r.name !== undefined) patch.name = r.name.trim();
+  if (r.kind !== undefined) patch.kind = r.kind;
+  if (r.phone !== undefined) patch.phone = r.phone.trim();
+  if (r.notes !== undefined) patch.notes = r.notes;
+  if (r.active !== undefined) patch.active = r.active;
+  const { error } = await supabase.from("referrers").update(patch).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteReferrer(id: string) {
+  const { error } = await supabase.from("referrers").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

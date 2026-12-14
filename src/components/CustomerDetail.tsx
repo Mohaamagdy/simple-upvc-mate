@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { PartyStatementDialog } from "@/components/PartyStatement";
+import { ReferrerTag } from "@/components/ReferrerPicker";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useLang, useT, type TKey } from "@/lib/i18n";
@@ -188,7 +189,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
                 #{customer.customerNo}
               </span>
             )}
-            {customer.name} <StageBadge stage={stage} />
+            {customer.name} <StageBadge stage={stage} /> <ReferrerTag referrerId={customer.referrerId} />
           </DialogTitle>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">

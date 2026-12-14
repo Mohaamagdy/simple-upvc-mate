@@ -4,7 +4,9 @@ import { Bot, Plus, Trash2, Edit2 } from "lucide-react";
 import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { referrerLabel } from "@/lib/referrers";
+import { ReferrerPicker, ReferrerTag } from "@/components/ReferrerPicker";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
@@ -34,6 +36,8 @@ import { toast } from "sonner";
 import type { Customer, CustomerStage } from "@/lib/types";
 
 export const Route = createFileRoute("/customers")({
+  // ?ref=<referrer id>: the customers of one engineer / office.
+  validateSearch: (s: Record<string, unknown>): { ref?: string } => (typeof s.ref === "string" && s.ref ? { ref: s.ref } : {}),
   component: Customers,
 });
 
@@ -42,6 +46,7 @@ const NONE = "__none__";
 
 function Customers() {
   const t = useT();
+  const lang = useLang();
   const { profile } = useAuth();
   const aiOn = canUseAi(profile);
   const isPartner = profile?.role === "partner";
@@ -49,6 +54,11 @@ function Customers() {
   const customers = useStore((s) => s.customers);
   const orders = useStore((s) => s.orders);
   const users = useStore((s) => s.users);
+  const referrers = useStore((s) => s.referrers);
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const refFilter = search.ref ?? ALL;
+  const setRefFilter = (v: string) => navigate({ search: v === ALL ? {} : { ref: v }, replace: true });
   const [q, setQ] = useState("");
   const [stageFilter, setStageFilter] = useState<string>(ALL);
   const [ownerFilter, setOwnerFilter] = useState<string>(ALL);
@@ -65,10 +75,11 @@ function Customers() {
         (c) =>
           [c.customerNo, c.name, c.mobile, c.address].join(" ").toLowerCase().includes(q.trim().toLowerCase()) &&
           (stageFilter === ALL || (c.stage ?? "lead") === stageFilter) &&
+          (refFilter === ALL || (refFilter === NONE ? !c.referrerId : c.referrerId === refFilter)) &&
           (ownerFilter === ALL ||
             (ownerFilter === NONE ? !c.assignedTo : c.assignedTo === ownerFilter)),
       ),
-    [customers, q, stageFilter, ownerFilter],
+    [customers, q, stageFilter, ownerFilter, refFilter],
   );
 
   const stats = (id: string) => {
@@ -128,6 +139,20 @@ function Customers() {
             </SelectContent>
           </Select>
         </div>
+        {referrers.length > 0 && (
+          <div className="w-48">
+            <Select value={refFilter} onValueChange={setRefFilter}>
+              <SelectTrigger data-filter-referrer><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t("allSources")}</SelectItem>
+                <SelectItem value={NONE}>{t("directCustomer")}</SelectItem>
+                {referrers.map((r) => (
+                  <SelectItem key={r.id} value={r.id}>{referrerLabel(r, lang)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {isMoneyUser && (
           <div className="w-44">
             <Select value={ownerFilter} onValueChange={setOwnerFilter}>
@@ -172,6 +197,7 @@ function Customers() {
                       )}
                       <span className="font-semibold truncate">{c.name}</span>
                       <StageBadge stage={stage} />
+                      <ReferrerTag referrerId={c.referrerId} />
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
                       {[c.mobile, c.address].filter(Boolean).join(" • ")}
@@ -268,6 +294,7 @@ function CustomerDialog({
     mobile: "",
     address: "",
     notes: "",
+    referrerId: null,
   });
 
   useMemo(() => {
@@ -277,8 +304,9 @@ function CustomerDialog({
         mobile: editing.mobile,
         address: editing.address,
         notes: editing.notes,
+        referrerId: editing.referrerId ?? null,
       });
-    else setForm({ name: "", mobile: "", address: "", notes: "" });
+    else setForm({ name: "", mobile: "", address: "", notes: "", referrerId: null });
   }, [editing, open]);
 
   const submit = async () => {
@@ -327,6 +355,7 @@ function CustomerDialog({
               onChange={(e) => setForm({ ...form, address: e.target.value })}
             />
           </div>
+          <ReferrerPicker value={form.referrerId ?? null} onChange={(referrerId) => setForm({ ...form, referrerId })} />
           <div>
             <Label>{t("notes")}</Label>
             <Textarea

@@ -26,6 +26,7 @@ import { Route as PriceListsRouteImport } from './routes/price-lists'
 import { Route as ProductionRouteImport } from './routes/production'
 import { Route as PurchasesRouteImport } from './routes/purchases'
 import { Route as QuotationsRouteImport } from './routes/quotations'
+import { Route as ReferrersRouteImport } from './routes/referrers'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
@@ -118,6 +119,11 @@ const QuotationsRoute = QuotationsRouteImport.update({
   path: '/quotations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReferrersRoute = ReferrersRouteImport.update({
+  id: '/referrers',
+  path: '/referrers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReportsRoute = ReportsRouteImport.update({
   id: '/reports',
   path: '/reports',
@@ -167,6 +173,7 @@ export interface FileRoutesByFullPath {
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
+  '/referrers': typeof ReferrersRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
@@ -192,6 +199,7 @@ export interface FileRoutesByTo {
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
+  '/referrers': typeof ReferrersRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
@@ -218,6 +226,7 @@ export interface FileRoutesById {
   '/production': typeof ProductionRoute
   '/purchases': typeof PurchasesRoute
   '/quotations': typeof QuotationsRoute
+  '/referrers': typeof ReferrersRoute
   '/reports': typeof ReportsRoute
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
@@ -245,6 +254,7 @@ export interface FileRouteTypes {
     | '/production'
     | '/purchases'
     | '/quotations'
+    | '/referrers'
     | '/reports'
     | '/settings'
     | '/suppliers'
@@ -270,6 +280,7 @@ export interface FileRouteTypes {
     | '/production'
     | '/purchases'
     | '/quotations'
+    | '/referrers'
     | '/reports'
     | '/settings'
     | '/suppliers'
@@ -295,6 +306,7 @@ export interface FileRouteTypes {
     | '/production'
     | '/purchases'
     | '/quotations'
+    | '/referrers'
     | '/reports'
     | '/settings'
     | '/suppliers'
@@ -321,6 +333,7 @@ export interface RootRouteChildren {
   ProductionRoute: typeof ProductionRoute
   PurchasesRoute: typeof PurchasesRoute
   QuotationsRoute: typeof QuotationsRoute
+  ReferrersRoute: typeof ReferrersRoute
   ReportsRoute: typeof ReportsRoute
   SettingsRoute: typeof SettingsRoute
   SuppliersRoute: typeof SuppliersRoute
@@ -450,6 +463,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof QuotationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/referrers': {
+      id: '/referrers'
+      path: '/referrers'
+      fullPath: '/referrers'
+      preLoaderRoute: typeof ReferrersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reports': {
       id: '/reports'
       path: '/reports'
@@ -513,6 +533,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProductionRoute: ProductionRoute,
   PurchasesRoute: PurchasesRoute,
   QuotationsRoute: QuotationsRoute,
+  ReferrersRoute: ReferrersRoute,
   ReportsRoute: ReportsRoute,
   SettingsRoute: SettingsRoute,
   SuppliersRoute: SuppliersRoute,

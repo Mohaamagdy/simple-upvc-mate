@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
+  HardHat,
   LayoutDashboard,
   ShoppingCart,
   FileText,
@@ -45,6 +46,7 @@ type NavKey =
   | "quotations"
   | "orders"
   | "customers"
+  | "referrers"
   | "suppliers"
   | "purchases"
   | "production"
@@ -86,6 +88,7 @@ const navGroups: NavGroup[] = [
       { to: "/art-bot", key: "artBot", icon: Bot },
       { to: "/measure-trials", key: "measureTrials", icon: Ruler },
       { to: "/customers", key: "customers", icon: Users },
+      { to: "/referrers", key: "referrers", icon: HardHat },
       { to: "/quotations", key: "quotations", icon: FileText },
       { to: "/orders", key: "orders", icon: ShoppingCart },
     ],
@@ -131,7 +134,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production", "/installation"];
-const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/art-bot", "/measure-trials"];
+const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/referrers", "/art-bot", "/measure-trials"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();

@@ -31,6 +31,7 @@ const defaultState: AppState = {
   advances: [],
   advanceRepayments: [],
   fixedObligations: [],
+  referrers: [],
   materialReservations: [],
   attendanceDays: [],
   expenseCategories: [

@@ -25,6 +25,8 @@ export interface Customer {
   lostReason?: string;
   nextActionType?: NextActionType | null;
   nextActionDate?: string | null;
+  /** The engineer / design office this customer came through (0045). */
+  referrerId?: string | null;
   /** When the customer reached its current stage (0022). */
   stageChangedAt?: string | null;
 }
@@ -40,6 +42,17 @@ export interface CustomerActivity {
   note: string;
   at: string;
   createdBy: string | null;
+}
+
+/** An engineer or design office who brings us customers (0045). No commission. */
+export interface Referrer {
+  id: string;
+  name: string;
+  kind: "engineer" | "office";
+  phone: string;
+  notes: string;
+  active: boolean;
+  createdAt: string;
 }
 
 export interface Supplier {
@@ -564,6 +577,7 @@ export interface AppState {
   advances: EmployeeAdvance[];
   advanceRepayments: AdvanceRepayment[];
   fixedObligations: FixedObligation[];
+  referrers: Referrer[];
   materialReservations: MaterialReservation[];
   attendanceDays: AttendanceDay[];
   expenseCategories: string[];

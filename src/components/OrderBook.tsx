@@ -1,3 +1,4 @@
+import { ReferrerTag } from "@/components/ReferrerPicker";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Bot, Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
@@ -286,6 +287,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                       {customer?.customerNo ? (
                         <span className="ms-1 text-xs text-muted-foreground">#{customer.customerNo}</span>
                       ) : null}
+                      <ReferrerTag referrerId={customer?.referrerId} className="ms-1" />
                     </td>
                     <td className="p-3 text-muted-foreground">{customer?.mobile || "—"}</td>
                     <td className="p-3 text-muted-foreground">
@@ -977,7 +979,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         </div>
 
         <div className="grid gap-3 text-sm sm:grid-cols-2">
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("customer")}</div><div className="mt-1 font-semibold">{customer?.name ?? "—"}</div><div className="mt-1 text-muted-foreground">{customer?.mobile || t("noMobile")}</div><div className="text-muted-foreground">{customer?.address}</div></div>
+          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("customer")}</div><div className="mt-1 font-semibold">{customer?.name ?? "—"} <ReferrerTag referrerId={customer?.referrerId} /></div><div className="mt-1 text-muted-foreground">{customer?.mobile || t("noMobile")}</div><div className="text-muted-foreground">{customer?.address}</div></div>
           <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("orderDate")}</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.expectedDate && <div className="mt-1 text-xs text-muted-foreground">{t("expectedDate")}: {fmtDate(order.expectedDate)}</div>}{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
         </div>
 
