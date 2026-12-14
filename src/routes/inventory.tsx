@@ -859,7 +859,7 @@ const FIELD_ALIASES: Record<string, string[]> = {
   name: ["name", "item name", "الاسم", "اسم الصنف", "الصنف"],
   category: ["category", "التصنيف", "الفئة", "تصنيف"],
   quantity: ["quantity", "qty", "الكمية"],
-  purchasePrice: ["purchase price", "price", "سعر الشراء", "السعر"],
+  purchasePrice: ["purchase price", "average cost", "price", "سعر الشراء", "متوسط التكلفة", "التكلفة", "السعر"],
   minStock: ["min stock", "minimum", "min", "الحد الأدنى"],
   itemCode: ["item code", "code", "sku", "كود الصنف", "الكود", "كود"],
   brand: ["brand", "الماركة", "ماركة", "العلامة التجارية"],
