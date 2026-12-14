@@ -26,7 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { PageHeader } from "@/components/ui-bits";
+import { PageHeader, Section } from "@/components/ui-bits";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx", "jpg", "jpeg", "png", "webp"];
@@ -49,6 +49,13 @@ const focusCell = (id: string, tries = 10) =>
   }, 16);
 
 const selectCls = "block h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
+/** The invoice table's columns (md and up). */
+export const LINE_GRID = "md:grid-cols-[2.75rem_minmax(14rem,1fr)_10rem_6rem_5rem_7.5rem_8rem_2.75rem]";
+/** One grid cell: a line between columns, room to breathe. */
+const cell = "md:flex md:min-h-12 md:items-center md:border-s md:border-border md:px-1.5 md:py-1.5 md:first:border-s-0";
+/** A field inside a grid cell: no box of its own until it has focus, like a spreadsheet. */
+export const inCell = "md:h-9 md:border-transparent md:bg-transparent md:shadow-none md:hover:border-input md:focus-visible:border-primary md:focus-visible:ring-primary/40";
+
 
 /** Search the stock by code or name; the last choice adds what was typed as a new item. */
 function ItemCell({
@@ -86,7 +93,7 @@ function ItemCell({
         value={open || !picked ? row.text : `${picked.itemCode ? `${picked.itemCode} · ` : ""}${picked.name}`}
         data-cell={`${idx}-item`}
         placeholder={t("searchCodeOrName")}
-        className={picked ? "" : "border-dashed"}
+        className={`${inCell} ${picked ? "" : "border-dashed md:border-transparent"}`}
         onFocus={() => {
           setOpen(true);
           setHi(0);
@@ -376,6 +383,29 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
         }
       />
         <div className="space-y-4">
+          <Section
+            title={t("invoiceDetails")}
+            data-sec="details"
+            action={
+              canUseAi(profile) && (
+                <>
+                  <input
+                    ref={photoRef}
+                    className="hidden"
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    data-photo-input
+                    onChange={(e) => void readPhotos(e.target.files)}
+                  />
+                  <Button type="button" size="sm" variant="outline" disabled={reading} data-read-photo title={t("readFromPhotoHint")} onClick={() => photoRef.current?.click()}>
+                    {reading ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : <Camera className="me-1 h-4 w-4" />}
+                    {reading ? t("photoReading") : t("readFromPhoto")}
+                  </Button>
+                </>
+              )
+            }
+          >
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <Label>{t("supplier")}</Label>
@@ -400,27 +430,10 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
             </div>
           </div>
 
-          {canUseAi(profile) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3">
-              <input
-                ref={photoRef}
-                className="hidden"
-                type="file"
-                accept="image/*,application/pdf"
-                multiple
-                data-photo-input
-                onChange={(e) => void readPhotos(e.target.files)}
-              />
-              <Button type="button" variant="outline" disabled={reading} data-read-photo onClick={() => photoRef.current?.click()}>
-                {reading ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : <Camera className="me-1 h-4 w-4" />}
-                {reading ? t("photoReading") : t("readFromPhoto")}
-              </Button>
-              <span className="text-xs text-muted-foreground">{t("readFromPhotoHint")}</span>
-            </div>
-          )}
+          {canUseAi(profile) && !read && <p className="mt-3 text-xs text-muted-foreground">{t("readFromPhotoHint")}</p>}
 
           {read && (
-            <div className="space-y-1 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" data-read-summary>
+            <div className="mt-3 space-y-1 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm" data-read-summary>
               <div>
                 {t("photoReadSummary")
                   .replace("{n}", String(read.lines))
@@ -444,20 +457,18 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
               )}
             </div>
           )}
+          </Section>
 
-          {/* The invoice table. */}
-          <div className="rounded-lg border">
-            <div className="hidden grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] gap-2 border-b bg-muted/50 px-2 py-2 text-xs text-muted-foreground md:grid">
-              <span>#</span>
-              <span>{t("itemCol")}</span>
-              <span>{t("chargeTo")}</span>
-              <span>{t("quantity")}</span>
-              <span>{t("unitCol")}</span>
-              <span>{t("price")}</span>
-              <span>{t("lineTotal")}</span>
-              <span />
+          {/* The invoice table: a grid, like the spreadsheet it replaces. */}
+          <Section title={t("invoiceLines")} flush data-sec="lines">
+            <div className={`hidden border-b bg-muted text-xs font-semibold text-muted-foreground md:grid ${LINE_GRID}`} data-grid-head>
+              {["#", t("itemCol"), t("chargeTo"), t("quantity"), t("unitCol"), t("price"), t("lineTotal"), ""].map((h, i) => (
+                <span key={i} className={`px-3 py-2.5 md:border-s md:first:border-s-0 ${i === 0 ? "text-center" : ""}`}>
+                  {h}
+                </span>
+              ))}
             </div>
-            <div className="divide-y">
+            <div className="divide-y max-md:space-y-2 max-md:divide-y-0 max-md:p-2">
               {rows.map((r, idx) => {
                 const item = r.dest === STOCK ? itemOf(r.itemId) : undefined;
                 const bar = isBar(item);
@@ -468,13 +479,13 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 return (
                   <div
                     key={r.key}
-                    className={`space-y-2 p-2 ${r.ai && r.dest === STOCK && (!r.itemId || r.ai.how === "guess") ? "bg-warning/10" : ""}`}
+                    className={`max-md:rounded-lg max-md:border max-md:p-3 ${r.ai && r.dest === STOCK && (!r.itemId || r.ai.how === "guess") ? "bg-warning/10" : "md:even:bg-muted/25"}`}
                     data-pline={idx}
                     data-ai-match={r.ai?.how}
                   >
-                    <div className="grid grid-cols-2 gap-2 md:grid-cols-[2rem_minmax(14rem,1fr)_10rem_5.5rem_4.5rem_6.5rem_7rem_2.25rem] md:items-center">
-                      <span className="hidden text-xs text-muted-foreground md:block">{idx + 1}</span>
-                      <div className="col-span-2 md:col-span-1">
+                    <div className={`grid grid-cols-2 gap-2 md:gap-0 ${LINE_GRID}`}>
+                      <span className={`${cell} hidden justify-center text-sm font-semibold text-muted-foreground md:flex`}>{idx + 1}</span>
+                      <div className={`${cell} col-span-2 md:col-span-1 [&>div]:w-full`}>
                         {r.dest === STOCK ? (
                           <ItemCell
                             row={r}
@@ -498,6 +509,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                         ) : (
                           <Input
                             value={r.text}
+                            className={inCell}
                             data-cell={`${idx}-item`}
                             placeholder={t("jobLinePlaceholder")}
                             onChange={(e) => setRow(idx, { text: e.target.value })}
@@ -510,8 +522,9 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                           />
                         )}
                       </div>
+                      <div className={cell}>
                       <select
-                        className={selectCls}
+                        className={`${selectCls} ${inCell}`}
                         value={r.dest}
                         data-f="dest"
                         aria-label={t("chargeTo")}
@@ -530,10 +543,13 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                           </optgroup>
                         )}
                       </select>
+                      </div>
+                      <div className={cell}>
                       <Input
                         type="number"
                         min="0"
                         step="any"
+                        className={`tabular-nums ${inCell}`}
                         data-cell={`${idx}-qty`}
                         data-f="qty"
                         value={r.quantity || ""}
@@ -547,13 +563,16 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                           }
                         }}
                       />
-                      <span className="self-center text-xs text-muted-foreground" data-unit>
+                      </div>
+                      <span className={`${cell} self-center text-sm text-muted-foreground md:px-3`} data-unit>
                         {bar ? (r.inM ? t("metresWord") : BAR) : (item?.unit ?? "")}
                       </span>
+                      <div className={cell}>
                       <Input
                         type="number"
                         min="0"
                         step="any"
+                        className={`tabular-nums ${inCell}`}
                         data-cell={`${idx}-price`}
                         data-f={bar ? "ppm" : "price"}
                         value={(bar ? r.ppm : r.price) || ""}
@@ -567,9 +586,11 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                           }
                         }}
                       />
-                      <span className="self-center text-sm font-medium" data-line-total>
+                      </div>
+                      <span className={`${cell} self-center text-sm font-semibold tabular-nums md:px-3`} data-line-total>
                         {fmtMoney(lineTotal)}
                       </span>
+                      <div className={`${cell} justify-center`}>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -578,17 +599,21 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
+                      </div>
                     </div>
 
+                    {/* What belongs to this line but not in a column. */}
+                    <div className="space-y-2 empty:hidden max-md:mt-2 md:border-t md:border-dashed md:px-3 md:py-2 md:ps-14">
+
                     {r.ai && (r.ai.how === "guess" || r.ai.how === "none" || !r.itemId) && (
-                      <div className="text-xs text-muted-foreground md:ms-10" data-ai-printed>
+                      <div className="text-xs text-muted-foreground" data-ai-printed>
                         {r.ai.how === "guess" && r.itemId ? t("photoGuessCheck") : t("photoNoMatch")} — {t("photoPrinted")}:{" "}
                         <bdi>{[r.ai.code, r.ai.name, r.ai.unit].filter(Boolean).join(" · ")}</bdi>
                       </div>
                     )}
 
                     {r.dest === PENDING && (
-                      <div className="md:ms-10">
+                      <div >
                         <Input
                           value={r.jobNote}
                           data-f="jobNote"
@@ -600,7 +625,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                     )}
 
                     {r.dest === OVERHEAD && (
-                      <div className="md:ms-10">
+                      <div >
                         <select
                           className={`${selectCls} max-w-sm`}
                           value={r.category}
@@ -618,7 +643,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                     )}
 
                     {r.newItem && (
-                      <div className="flex flex-wrap items-end gap-2 rounded-md border border-dashed p-2 md:ms-10" data-new-item>
+                      <div className="flex flex-wrap items-end gap-2 rounded-md border border-dashed p-2" data-new-item>
                         <div className="min-w-[10rem] flex-1">
                           <Label className="text-xs">{t("itemName")}</Label>
                           <Input value={r.newItem.name} data-f="newName" onChange={(e) => setRow(idx, { newItem: { ...r.newItem!, name: e.target.value } })} />
@@ -668,7 +693,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                     )}
 
                     {bar && (
-                      <div className="flex flex-wrap items-center gap-2 text-xs md:ms-10" data-bar-line>
+                      <div className="flex flex-wrap items-center gap-2 text-xs" data-bar-line>
                         <span className="text-muted-foreground">{t("qtyIn")}</span>
                         <div className="flex overflow-hidden rounded-md border">
                           {[false, true].map((m) => (
@@ -699,20 +724,33 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
                 );
               })}
+              {/* A short invoice still looks like a table. */}
+              {rows.length < 3 &&
+                Array.from({ length: 3 - rows.length }, (_, i) => (
+                  <div key={`filler-${i}`} aria-hidden className={`hidden ${LINE_GRID} md:grid md:even:bg-muted/25`} data-filler-row>
+                    {Array.from({ length: 8 }, (_, c) => (
+                      <span key={c} className={`${cell} justify-center text-sm text-muted-foreground/40`}>
+                        {c === 0 ? rows.length + i + 1 : ""}
+                      </span>
+                    ))}
+                  </div>
+                ))}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-lg border-t bg-muted/20 px-3 py-2">
               <Button size="sm" variant="outline" data-add-line onClick={() => addRow()}>
                 <Plus className="me-1 h-3.5 w-3.5" /> {t("addItem")}
               </Button>
               <span className="text-xs text-muted-foreground">{t("enterForNextLine")}</span>
             </div>
-          </div>
+          </Section>
 
-          {/* Under the table: sub-total, discount, VAT, total. */}
-          <div className="grid gap-4 md:grid-cols-2">
+          {/* Under the table: payment and notes, and the invoice summary. */}
+          <div className="grid items-start gap-4 md:grid-cols-2">
+            <Section title={t("paymentAndNotes")} data-sec="payment">
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -726,12 +764,15 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
               </div>
             </div>
-            <div className="order-first space-y-2 rounded-lg bg-muted/40 p-3 text-sm md:order-none" data-invoice-totals>
+            </Section>
+            <div className="order-first md:order-none">
+            <Section title={t("invoiceSummary")} data-sec="summary">
+            <div className="divide-y text-sm [&>*]:py-2.5 [&>*:first-child]:pt-0" data-invoice-totals>
               {usedRows.length > 0 ? (
                 <>
                   <div className="flex items-center justify-between">
                     <span>{t("subtotal")}</span>
-                    <span data-subtotal>{fmtMoney(totals.sub)}</span>
+                    <span className="tabular-nums" data-subtotal>{fmtMoney(totals.sub)}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="pi-discount">{t("discount")}</Label>
@@ -751,7 +792,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                       <input type="checkbox" checked={taxInvoice} data-f="taxInvoice" onChange={(e) => setTaxInvoice(e.target.checked)} />
                       {t("taxInvoice")}
                     </span>
-                    <span data-vat>{taxInvoice ? fmtMoney(totals.vat) : "—"}</span>
+                    <span className="tabular-nums" data-vat>{taxInvoice ? fmtMoney(totals.vat) : "—"}</span>
                   </label>
                 </>
               ) : (
@@ -761,27 +802,33 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                   <p className="mt-1 text-xs text-muted-foreground">{t("totalWithoutLinesHint")}</p>
                 </div>
               )}
-              <div className="flex items-center justify-between border-t pt-2 text-base font-bold">
+              <div className="flex items-center justify-between !border-t-2 !border-foreground/20 !pt-3 text-xl font-bold">
                 <span>{t("total")}</span>
-                <span data-total>{fmtMoney(total)}</span>
+                <span className="tabular-nums" data-total>{fmtMoney(total)}</span>
               </div>
+            </div>
+            </Section>
             </div>
           </div>
 
           {/* The supplier's own file, when there is one. */}
-          <div className="rounded-lg border border-dashed border-border p-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <Label>{t("breakdown")}</Label>
-                <p className="mt-1 text-xs text-muted-foreground">{t("breakdownHint")}</p>
-              </div>
-              <input ref={inputRef} className="hidden" type="file" accept=".pdf,.xls,.xlsx,image/*" multiple onChange={(e) => addFiles(e.target.files)} />
-              <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
-                <Upload className="me-1 h-4 w-4" /> {t("attach")}
-              </Button>
-            </div>
-            {files.length > 0 && (
-              <ul className="mt-3 space-y-2">
+          <Section
+            title={t("breakdown")}
+            hint={t("breakdownHint")}
+            data-sec="files"
+            action={
+              <>
+                <input ref={inputRef} className="hidden" type="file" accept=".pdf,.xls,.xlsx,image/*" multiple onChange={(e) => addFiles(e.target.files)} />
+                <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+                  <Upload className="me-1 h-4 w-4" /> {t("attach")}
+                </Button>
+              </>
+            }
+          >
+            {files.length === 0 ? (
+              <p className="text-center text-xs text-muted-foreground">{t("noFilesYet")}</p>
+            ) : (
+              <ul className="space-y-2">
                 {files.map((f, i) => (
                   <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm">
                     <span className="min-w-0 truncate">
@@ -795,11 +842,11 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 ))}
               </ul>
             )}
-          </div>
+          </Section>
         </div>
-        <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center justify-between gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
+        <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center justify-between gap-3 border-t-2 border-border bg-card px-4 py-3 shadow-[0_-6px_16px_-8px_rgba(0,0,0,0.15)]">
           <div className="text-sm">
-            {t("total")}: <span className="text-lg font-bold">{fmtMoney(total)}</span>
+            {t("total")}: <span className="text-xl font-bold tabular-nums">{fmtMoney(total)}</span>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" asChild>

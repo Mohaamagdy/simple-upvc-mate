@@ -8,6 +8,9 @@ import { fmtDate, fmtMoney } from "@/lib/format";
 import { pendingJobLines, pendingLinesFor, type PendingJobLine } from "@/lib/finance";
 import type { Customer, Order, Purchase, PurchaseItem } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui-bits";
+
+const BILL_GRID = "md:grid-cols-[2.75rem_minmax(12rem,1fr)_12rem_6rem_8rem_9rem]";
 
 /** Jobs a cost can go on: everything not cancelled or rejected, newest first. */
 export function jobChoices(orders: Order[], customers: Customer[]) {
@@ -91,30 +94,46 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
   const inventory = useStore((s) => s.inventory);
   const itemName = (id: string) => inventory.find((i) => i.id === id)?.name;
   if (purchase.items.length === 0) return null;
+  const sub = purchase.items.reduce((a, it) => a + it.quantity * it.price, 0);
+  const adjusted = (purchase.discount ?? 0) > 0 || (purchase.vat ?? 0) > 0;
+  const cell = "md:border-s md:border-border md:px-3 md:py-3 md:first:border-s-0";
   return (
-    <div className="mt-4" data-purchase-lines>
-      <h2 className="mb-2 font-semibold">{t("billLines")}</h2>
-      <ul className="space-y-2">
+    <Section title={t("invoiceLines")} flush data-purchase-lines>
+      <div className={`hidden border-b bg-muted text-xs font-semibold text-muted-foreground md:grid ${BILL_GRID}`}>
+        {["#", t("itemCol"), t("chargeTo"), t("quantity"), t("price"), t("lineTotal")].map((h, i) => (
+          <span key={i} className={`${cell} !py-2.5 ${i === 0 ? "text-center" : ""}`}>
+            {h}
+          </span>
+        ))}
+      </div>
+      <ul className="divide-y max-md:space-y-2 max-md:divide-y-0 max-md:p-2">
         {purchase.items.map((it, i) => {
           const pending = !it.itemId && !it.orderId && !!(it.jobNote ?? "").trim();
           return (
-            <li key={it.id ?? i} className="rounded-lg border p-3 text-sm" data-bill-line={it.id ?? i}>
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-medium">{it.itemId ? (itemName(it.itemId) ?? "—") : it.description || dest(it)}</div>
-                  <div className={`text-xs ${pending ? "text-warning" : "text-muted-foreground"}`}>{it.itemId ? t("destStock") : dest(it)}</div>
-                </div>
-                <div className="text-end">
-                  <div className="font-semibold">{fmtMoney(it.quantity * it.price)}</div>
+            <li
+              key={it.id ?? i}
+              className={`text-sm max-md:rounded-lg max-md:border max-md:p-3 ${pending ? "bg-warning/5" : "md:even:bg-muted/25"}`}
+              data-bill-line={it.id ?? i}
+            >
+              <div className={`grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 md:gap-0 ${BILL_GRID}`}>
+                <span className={`${cell} hidden text-center font-semibold text-muted-foreground md:block`}>{i + 1}</span>
+                <span className={`${cell} font-medium`}>{it.itemId ? (itemName(it.itemId) ?? "—") : it.description || dest(it)}</span>
+                <span className={`${cell} text-xs max-md:col-start-1 max-md:row-start-2 md:text-sm ${pending ? "text-warning" : "text-muted-foreground"}`}>
+                  {it.itemId ? t("destStock") : dest(it)}
+                </span>
+                <span className={`${cell} tabular-nums max-md:hidden`}>{it.quantity}</span>
+                <span className={`${cell} tabular-nums max-md:hidden`}>{fmtMoney(it.price)}</span>
+                <span className={`${cell} text-end font-semibold tabular-nums max-md:col-start-2 max-md:row-start-1 md:text-start`}>
+                  {fmtMoney(it.quantity * it.price)}
                   {it.quantity !== 1 && (
-                    <div className="text-xs text-muted-foreground">
+                    <span className="block text-xs font-normal text-muted-foreground md:hidden">
                       {it.quantity} × {fmtMoney(it.price)}
-                    </div>
+                    </span>
                   )}
-                </div>
+                </span>
               </div>
               {pending && it.id && (
-                <div className="mt-2">
+                <div className="mt-2 md:mt-0 md:border-t md:border-dashed md:px-3 md:py-2 md:ps-14">
                   <LinkLine lineId={it.id} />
                 </div>
               )}
@@ -122,27 +141,34 @@ export function PurchaseLines({ purchase }: { purchase: Purchase }) {
           );
         })}
       </ul>
-      {((purchase.discount ?? 0) > 0 || (purchase.vat ?? 0) > 0) && (
-        <div className="mt-2 space-y-1 rounded-lg bg-muted/40 p-3 text-sm" data-bill-adjust>
+      {/* Like the foot of a printed invoice. */}
+      <div className="flex justify-end rounded-b-lg border-t bg-muted/20 p-4">
+        <div className="w-full max-w-sm divide-y text-sm [&>*]:py-2" data-bill-adjust={adjusted ? "" : undefined}>
           <div className="flex justify-between">
             <span>{t("subtotal")}</span>
-            <span>{fmtMoney(purchase.items.reduce((a, it) => a + it.quantity * it.price, 0))}</span>
+            <span className="tabular-nums">{fmtMoney(sub)}</span>
           </div>
           {(purchase.discount ?? 0) > 0 && (
             <div className="flex justify-between">
               <span>{t("discount")}</span>
-              <span>− {fmtMoney(purchase.discount ?? 0)}</span>
+              <span className="tabular-nums">− {fmtMoney(purchase.discount ?? 0)}</span>
             </div>
           )}
           {(purchase.vat ?? 0) > 0 && (
             <div className="flex justify-between">
               <span>{t("taxInvoice")}</span>
-              <span>+ {fmtMoney(purchase.vat ?? 0)}</span>
+              <span className="tabular-nums">+ {fmtMoney(purchase.vat ?? 0)}</span>
             </div>
           )}
+          <div className="flex justify-between !border-t-2 !border-foreground/20 text-lg font-bold">
+            <span>{t("total")}</span>
+            <span className="tabular-nums" data-bill-lines-total>
+              {fmtMoney(purchase.total)}
+            </span>
+          </div>
         </div>
-      )}
-    </div>
+      </div>
+    </Section>
   );
 }
 

@@ -99,3 +99,19 @@ export function StatCard({
     </div>
   );
 }
+
+/** A titled card: one part of the invoice. */
+export function Section({ title, hint, action, flush = false, children, ...rest }: { title: string; hint?: string; action?: ReactNode; flush?: boolean; children: ReactNode } & Record<`data-${string}`, unknown>) {
+  return (
+    <section className="card-surface" {...rest}>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg border-b bg-muted/40 px-4 py-2.5">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      <div className={flush ? "" : "p-4"}>{children}</div>
+    </section>
+  );
+}
