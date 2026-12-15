@@ -19,8 +19,9 @@ export function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** YYYY-MM of a local date (not UTC: in Cairo, local midnight is still the previous day in UTC). */
 export function monthISO(d = new Date()): string {
-  return d.toISOString().slice(0, 7);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
 export function startOfWeek(d = new Date()): Date {

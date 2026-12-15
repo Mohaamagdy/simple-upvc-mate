@@ -1,6 +1,7 @@
 import type { AppState, Expense, Order, Purchase, Stocktake } from "./types";
 import { accountBalances, buildLedger, totalPosition } from "./treasury";
 import { outstandingAdvances, payrollNet } from "./advances";
+import { assetObligationIds, assetsInPeriod, assetsPosition } from "./fixed-assets";
 
 /**
  * Honest numbers (Phase 2).
@@ -221,6 +222,12 @@ export interface ProfitAndLoss {
   cashShortage: number;
   /** Fees paid on transfers between accounts (bank / wallet charges). */
   transferFees: number;
+  /** Fixed assets losing value this period (0050). */
+  depreciation: number;
+  /** Interest part of installments paid on assets. */
+  financeCost: number;
+  /** Assets sold or scrapped: price − book value (negative = a loss). */
+  assetDisposalGain: number;
   netProfit: number;
   /** Money bought in this period — cash-flow context, NOT a cost of sales. */
   purchases: number;
@@ -252,8 +259,12 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
 
   // Overhead only: an expense charged to a job is already in cogs above.
   // Supplier bill lines charged to an expense item count here too.
+  // Installments paying for an asset repay a loan: they are not an expense.
+  const assetObl = assetObligationIds(s);
   const expenses =
-    s.expenses.filter((e) => !e.orderId && inPeriod(e.date, p)).reduce((a, e) => a + e.amount, 0) +
+    s.expenses
+      .filter((e) => !e.orderId && !(e.obligationId && assetObl.has(e.obligationId)) && inPeriod(e.date, p))
+      .reduce((a, e) => a + e.amount, 0) +
     overheadLines(s).filter((e) => inPeriod(e.date, p)).reduce((a, e) => a + e.amount, 0);
 
   // Salaries are a cost of the month they belong to, paid or not. A payroll
@@ -282,6 +293,7 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
   const transferFees = s.transfers
     .filter((tr) => tr.fee > 0 && inPeriod(tr.date, p))
     .reduce((a, tr) => a + tr.fee, 0);
+  const fa = assetsInPeriod(s, p);
 
   return {
     revenue,
@@ -295,7 +307,12 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     stockLoss: loss,
     cashShortage,
     transferFees,
-    netProfit: grossProfit - expenses - payroll - loss - cashShortage - transferFees,
+    depreciation: fa.depreciation,
+    financeCost: fa.financeCost,
+    assetDisposalGain: fa.disposalGain,
+    netProfit:
+      grossProfit - expenses - payroll - loss - cashShortage - transferFees -
+      fa.depreciation - fa.financeCost + fa.disposalGain,
     purchases,
     collected,
   };
@@ -346,9 +363,13 @@ export interface Equity {
   /** Contract value of jobs signed and not delivered yet (information, not on the balance). */
   backlog: number;
   employeeAdvances: number; // advances employees still owe (0033)
+  /** Machines, vehicles, tools at book value (0050). */
+  fixedAssets: number;
   assets: number;
   payables: number; // we owe suppliers
   unpaidSalaries: number;
+  /** Still owed on assets bought on installments. */
+  assetLoans: number;
   liabilities: number;
   equity: number;
   capitalIn: number;
@@ -395,8 +416,9 @@ export function equitySnapshot(s: AppState): Equity {
     .filter((c) => c.direction === "out")
     .reduce((a, c) => a + c.amount, 0);
 
-  const assets = cash + inventoryValue + wip + receivables + employeeAdvances;
-  const liabilities = payables + unpaidSalaries + customerAdvances;
+  const fixed = assetsPosition(s);
+  const assets = cash + inventoryValue + wip + receivables + employeeAdvances + fixed.value;
+  const liabilities = payables + unpaidSalaries + customerAdvances + fixed.loans;
 
   return {
     cash,
@@ -406,9 +428,11 @@ export function equitySnapshot(s: AppState): Equity {
     customerAdvances,
     backlog,
     employeeAdvances,
+    fixedAssets: fixed.value,
     assets,
     payables,
     unpaidSalaries,
+    assetLoans: fixed.loans,
     liabilities,
     equity: assets - liabilities,
     capitalIn,
@@ -434,6 +458,8 @@ export interface EquityReconciliation {
   openingCustomerPaid: number;
   /** Advances employees owed on day one. */
   openingAdvances: number;
+  /** Machines and vehicles owned before the system (no money moved). */
+  openingAssets: number;
   capitalIn: number;
   drawings: number;
   /** Net profit from the first record to today. */
@@ -462,9 +488,13 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
   const openingPayables = s.purchases.filter((p) => p.isOpening).reduce((a, p) => a + p.total, 0);
   const openingCustomerPaid = s.orders.reduce((a, o) => a + (o.openingPaid ?? 0), 0);
   const openingAdvances = s.advances.filter((a) => a.isOpening).reduce((t, a) => t + a.amount, 0);
+  const openingAssets = (s.fixedAssets ?? []).filter((a) => a.funding === "opening").reduce((t, a) => t + a.cost, 0);
 
   const all = { start: new Date(0), end: new Date(8.64e15) };
-  const profitToDate = profitAndLoss(s, all).netProfit;
+  // Depreciation only up to today: the months still to come are not lost yet.
+  const futureDepreciation =
+    assetsInPeriod(s, all).depreciation - assetsInPeriod(s, { start: all.start, end: new Date() }).depreciation;
+  const profitToDate = profitAndLoss(s, all).netProfit + futureDepreciation;
 
   // Stock that bills explain: bought (after discount, with VAT), less issued to jobs, less stocktake losses.
   let bought = 0;
@@ -502,7 +532,7 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
   const inactiveAccounts = s.accounts.filter((a) => !a.active).reduce((t, a) => t + (balances.get(a.id)?.balance ?? 0), 0);
 
   const expected =
-    openingCash - openingPayables - openingCustomerPaid + openingAdvances +
+    openingCash - openingPayables - openingCustomerPaid + openingAdvances + openingAssets +
     eq.capitalIn - eq.drawings + profitToDate +
     stockByHand - billsWithoutLines - billLineGap - noAccountNet - inactiveAccounts;
 
@@ -511,6 +541,7 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
     openingPayables: r2(openingPayables),
     openingCustomerPaid: r2(openingCustomerPaid),
     openingAdvances: r2(openingAdvances),
+    openingAssets: r2(openingAssets),
     capitalIn: r2(eq.capitalIn),
     drawings: r2(eq.drawings),
     profitToDate: r2(profitToDate),

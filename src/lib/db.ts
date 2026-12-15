@@ -34,6 +34,7 @@ import type {
   Employee,
   PayrollEntry,
   EmployeeAdvance,
+  FixedAsset,
   FixedObligation,
   MaterialReservation,
   AdvanceRepayment,
@@ -240,6 +241,24 @@ const mapAttendanceDay = (r: any): AttendanceDay => ({
   status: r.status,
 });
 
+const mapFixedAsset = (r: any): FixedAsset => ({
+  id: r.id,
+  name: r.name,
+  category: r.category,
+  purchaseDate: r.purchase_date,
+  cost: Number(r.cost),
+  salvage: Number(r.salvage ?? 0),
+  lifeMonths: Number(r.life_months),
+  funding: r.funding,
+  accountId: r.account_id ?? null,
+  obligationId: r.obligation_id ?? null,
+  downPayment: Number(r.down_payment ?? 0),
+  disposedAt: r.disposed_at ?? null,
+  disposalAmount: r.disposal_amount != null ? Number(r.disposal_amount) : null,
+  disposalAccountId: r.disposal_account_id ?? null,
+  notes: r.notes ?? "",
+});
+
 const mapObligation = (r: any): FixedObligation => ({
   id: r.id,
   name: r.name,
@@ -441,6 +460,7 @@ async function refreshForTechnician(): Promise<void> {
     accounts: [],
     cashCounts: [],
     closedMonths: [],
+    fixedAssets: [],
     transfers: [],
     capitalMovements: [],
     inventory: [],
@@ -486,7 +506,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed,
+    advs, advPays, obls, ress, attDays, refs, closed, assets,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -521,9 +541,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("attendance_days", "date", attendanceSince()),
     selectAll("referrers", "name"),
     selectAll("closed_months", "month"),
+    selectAll("fixed_assets", "purchase_date"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -670,6 +691,7 @@ export async function refreshAll(): Promise<void> {
     paymentRequests,
     accounts: (accs.data ?? []).map(mapAccount),
     cashCounts: (cnts.data ?? []).map(mapCashCount).reverse(), // newest first
+    fixedAssets: (assets.data ?? []).map(mapFixedAsset),
     closedMonths: (closed.data ?? []).map((r: any) => ({ month: r.month, closedAt: r.closed_at, closedBy: r.closed_by ?? null })),
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
@@ -801,6 +823,65 @@ export async function addCashCount(c: { accountId: string; counted: number; note
 
 export async function deleteCashCount(id: string) {
   const { error } = await supabase.from("cash_counts").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- fixed assets (0050) ----------
+
+export type NewFixedAsset = Pick<
+  FixedAsset,
+  "name" | "category" | "purchaseDate" | "cost" | "salvage" | "lifeMonths" | "funding" | "accountId" | "obligationId" | "downPayment" | "notes"
+>;
+
+const assetRow = (a: NewFixedAsset) => ({
+  name: a.name.trim(),
+  category: a.category,
+  purchase_date: a.purchaseDate,
+  cost: a.cost,
+  salvage: a.salvage,
+  life_months: a.lifeMonths,
+  funding: a.funding,
+  // Only what this way of paying uses (the database checks the same).
+  account_id: a.funding === "opening" || (a.funding === "installment" && !a.downPayment) ? null : a.accountId,
+  obligation_id: a.funding === "installment" ? a.obligationId : null,
+  down_payment: a.funding === "installment" ? a.downPayment : 0,
+  notes: a.notes,
+});
+
+export async function addFixedAsset(a: NewFixedAsset) {
+  const { error } = await supabase.from("fixed_assets").insert(assetRow(a));
+  fail(error);
+  await refreshAll();
+}
+
+export async function updateFixedAsset(id: string, a: NewFixedAsset) {
+  const { error } = await supabase.from("fixed_assets").update(assetRow(a)).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Sold or scrapped: the date, what came in (0 = scrapped) and into which account. */
+export async function disposeFixedAsset(id: string, d: { date: string; amount: number; accountId: string | null }) {
+  const { error } = await supabase
+    .from("fixed_assets")
+    .update({ disposed_at: d.date, disposal_amount: d.amount, disposal_account_id: d.amount > 0 ? d.accountId : null })
+    .eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function undoAssetDisposal(id: string) {
+  const { error } = await supabase
+    .from("fixed_assets")
+    .update({ disposed_at: null, disposal_amount: null, disposal_account_id: null })
+    .eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteFixedAsset(id: string) {
+  const { error } = await supabase.from("fixed_assets").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

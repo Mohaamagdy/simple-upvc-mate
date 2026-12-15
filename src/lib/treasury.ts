@@ -21,7 +21,9 @@ export type LedgerKind =
   | "drawing" // partner took money out
   | "count_adjustment" // a cash count found more or less than recorded
   | "advance" // advance handed to an employee
-  | "advance_repayment"; // employee paid an advance back in cash
+  | "advance_repayment" // employee paid an advance back in cash
+  | "asset_purchase" // a machine / vehicle bought (or its down payment)
+  | "asset_sale"; // an asset sold
 
 export interface LedgerEntry {
   id: string;
@@ -191,6 +193,35 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       label: `${a ? (employees.get(a.employeeId)?.name ?? "—") : "—"}${a ? ` · #${a.advanceNo}` : ""}`,
       note: r.note,
     });
+  }
+
+  // Fixed assets (0050): paid in full, or the down payment; a sale brings money in.
+  for (const a of s.fixedAssets ?? []) {
+    const out = a.funding === "account" ? a.cost : a.funding === "installment" ? a.downPayment : 0;
+    if (out > 0) {
+      entries.push({
+        id: `asset-${a.id}`,
+        date: a.purchaseDate,
+        kind: "asset_purchase",
+        direction: "out",
+        amount: out,
+        accountId: a.accountId,
+        label: a.name,
+        note: a.notes,
+      });
+    }
+    if (a.disposedAt && (a.disposalAmount ?? 0) > 0) {
+      entries.push({
+        id: `asset-sale-${a.id}`,
+        date: a.disposedAt,
+        kind: "asset_sale",
+        direction: "in",
+        amount: a.disposalAmount ?? 0,
+        accountId: a.disposalAccountId,
+        label: a.name,
+        note: a.notes,
+      });
+    }
   }
 
   // A count makes the account agree with what was physically there: the

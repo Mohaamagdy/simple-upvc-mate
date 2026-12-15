@@ -21,6 +21,7 @@ const defaultState: AppState = {
   accounts: [],
   cashCounts: [],
   closedMonths: [],
+  fixedAssets: [],
   transfers: [],
   capitalMovements: [],
   inventory: [],

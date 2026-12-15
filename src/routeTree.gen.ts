@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdvancesRouteImport } from './routes/advances'
 import { Route as ArtBotRouteImport } from './routes/art-bot'
+import { Route as AssetsRouteImport } from './routes/assets'
 import { Route as BillsRouteImport } from './routes/bills'
 import { Route as CustomersRouteImport } from './routes/customers'
 import { Route as ExpensesRouteImport } from './routes/expenses'
@@ -51,6 +52,11 @@ const AdvancesRoute = AdvancesRouteImport.update({
 const ArtBotRoute = ArtBotRouteImport.update({
   id: '/art-bot',
   path: '/art-bot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AssetsRoute = AssetsRouteImport.update({
+  id: '/assets',
+  path: '/assets',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BillsRoute = BillsRouteImport.update({
@@ -183,6 +189,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/assets': typeof AssetsRoute
   '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
@@ -213,6 +220,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/assets': typeof AssetsRoute
   '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
@@ -244,6 +252,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/advances': typeof AdvancesRoute
   '/art-bot': typeof ArtBotRoute
+  '/assets': typeof AssetsRoute
   '/bills': typeof BillsRoute
   '/customers': typeof CustomersRoute
   '/expenses': typeof ExpensesRoute
@@ -276,6 +285,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/assets'
     | '/bills'
     | '/customers'
     | '/expenses'
@@ -306,6 +316,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/assets'
     | '/bills'
     | '/customers'
     | '/expenses'
@@ -336,6 +347,7 @@ export interface FileRouteTypes {
     | '/'
     | '/advances'
     | '/art-bot'
+    | '/assets'
     | '/bills'
     | '/customers'
     | '/expenses'
@@ -367,6 +379,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdvancesRoute: typeof AdvancesRoute
   ArtBotRoute: typeof ArtBotRoute
+  AssetsRoute: typeof AssetsRoute
   BillsRoute: typeof BillsRoute
   CustomersRoute: typeof CustomersRoute
   ExpensesRoute: typeof ExpensesRoute
@@ -415,6 +428,13 @@ declare module '@tanstack/react-router' {
       path: '/art-bot'
       fullPath: '/art-bot'
       preLoaderRoute: typeof ArtBotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/assets': {
+      id: '/assets'
+      path: '/assets'
+      fullPath: '/assets'
+      preLoaderRoute: typeof AssetsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bills': {
@@ -599,6 +619,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdvancesRoute: AdvancesRoute,
   ArtBotRoute: ArtBotRoute,
+  AssetsRoute: AssetsRoute,
   BillsRoute: BillsRoute,
   CustomersRoute: CustomersRoute,
   ExpensesRoute: ExpensesRoute,

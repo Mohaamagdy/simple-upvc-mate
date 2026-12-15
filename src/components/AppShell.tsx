@@ -23,6 +23,7 @@ import {
   Ruler,
   CalendarClock,
   ShoppingBag,
+  Hammer,
   Languages,
   LogOut,
   KeyRound,
@@ -63,6 +64,7 @@ type NavKey =
   | "measureTrials"
   | "moneyBot"
   | "obligations"
+  | "fixedAssets"
   | "settings";
 
 type NavItem = {
@@ -118,6 +120,7 @@ const navGroups: NavGroup[] = [
       { to: "/expenses", key: "expenses", icon: Receipt },
       { to: "/payroll", key: "payroll", icon: Wallet },
       { to: "/advances", key: "advances", icon: PiggyBank },
+      { to: "/assets", key: "fixedAssets", icon: Hammer },
     ],
   },
   {

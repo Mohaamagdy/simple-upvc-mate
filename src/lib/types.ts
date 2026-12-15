@@ -563,6 +563,31 @@ export interface AppUser {
   aiEnabled: boolean;
 }
 
+export type AssetCategory = "machines" | "vehicles" | "tools" | "furniture";
+export type AssetFunding = "account" | "installment" | "opening";
+
+/** A machine, vehicle, tool or piece of furniture kept for years (0050). */
+export interface FixedAsset {
+  id: string;
+  name: string;
+  category: AssetCategory;
+  purchaseDate: string;
+  cost: number;
+  /** What it should still fetch at the end of its life. */
+  salvage: number;
+  lifeMonths: number;
+  funding: AssetFunding;
+  /** Paid from (account) / down payment from (installment). */
+  accountId: string | null;
+  /** The fixed obligation whose installments pay for it. */
+  obligationId: string | null;
+  downPayment: number;
+  disposedAt: string | null;
+  disposalAmount: number | null;
+  disposalAccountId: string | null;
+  notes: string;
+}
+
 export interface ClosedMonth {
   month: string;
   closedAt: string;
@@ -588,6 +613,7 @@ export interface AppState {
   cashCounts: CashCount[];
   /** Months whose books are closed (YYYY-MM): nothing dated inside them can change. */
   closedMonths: ClosedMonth[];
+  fixedAssets: FixedAsset[];
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];
   inventory: InventoryItem[];

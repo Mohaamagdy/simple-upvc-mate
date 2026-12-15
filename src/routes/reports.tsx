@@ -94,6 +94,7 @@ function Reports() {
     [t("recOpeningPayables"), -rec.openingPayables],
     [t("recOpeningCustomerPaid"), -rec.openingCustomerPaid],
     [t("recOpeningAdvances"), rec.openingAdvances],
+    [t("recOpeningAssets"), rec.openingAssets],
     [t("capitalIn"), rec.capitalIn],
     [t("drawing"), -rec.drawings],
     [t("recProfitToDate"), rec.profitToDate],
@@ -163,6 +164,9 @@ function Reports() {
     ];
     if (pl.cashShortage !== 0) pnl.push([t("cashShortage"), pl.cashShortage]);
     if (pl.transferFees !== 0) pnl.push([t("transferFees"), pl.transferFees]);
+    if (pl.depreciation !== 0) pnl.push([t("depreciation"), pl.depreciation]);
+    if (pl.financeCost !== 0) pnl.push([t("financeCost"), pl.financeCost]);
+    if (pl.assetDisposalGain !== 0) pnl.push([t("assetDisposalGain"), pl.assetDisposalGain]);
     pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("contracted"), pl.contracted], [t("pipelineValue"), pl.pipeline]);
     m.sections.push({ title: t("netProfitReport"), kv: pnl, note: t("revenueRuleNote") });
     m.sections.push({
@@ -222,10 +226,12 @@ function Reports() {
         [t("workInProgress"), eq.workInProgress],
         [t("receivablesDelivered"), eq.receivables],
         [t("employeeAdvances"), eq.employeeAdvances],
+        [t("fixedAssetsBook"), eq.fixedAssets],
         [t("assets"), eq.assets],
         [t("payables"), eq.payables],
         [t("unpaidSalaries"), eq.unpaidSalaries],
         [t("customerAdvances"), eq.customerAdvances],
+        [t("assetLoans"), eq.assetLoans],
         [t("liabilities"), eq.liabilities],
         [t("signedBacklog"), eq.backlog],
         [t("capitalIn"), eq.capitalIn],
@@ -465,6 +471,15 @@ function Reports() {
           />
         )}
         {pl.transferFees !== 0 && <StatCard label={t("transferFees")} value={fmtMoney(pl.transferFees)} tone="warning" />}
+        {pl.depreciation !== 0 && <StatCard label={t("depreciation")} value={fmtMoney(pl.depreciation)} tone="info" />}
+        {pl.financeCost !== 0 && <StatCard label={t("financeCost")} value={fmtMoney(pl.financeCost)} tone="warning" />}
+        {pl.assetDisposalGain !== 0 && (
+          <StatCard
+            label={t("assetDisposalGain")}
+            value={fmtMoney(pl.assetDisposalGain)}
+            tone={pl.assetDisposalGain > 0 ? "success" : "destructive"}
+          />
+        )}
         <StatCard
           label={t("netProfit")}
           value={fmtMoney(pl.netProfit)}
@@ -700,6 +715,7 @@ function Reports() {
           <Line label={t("workInProgress")} value={eq.workInProgress} />
           <Line label={t("receivablesDelivered")} value={eq.receivables} />
           {eq.employeeAdvances > 0 && <Line label={t("employeeAdvances")} value={eq.employeeAdvances} />}
+          {eq.fixedAssets > 0 && <Line label={t("fixedAssetsBook")} value={eq.fixedAssets} />}
           <Total label={t("assets")} value={eq.assets} />
         </div>
         <div className="card-surface p-4">
@@ -707,6 +723,7 @@ function Reports() {
           <Line label={t("payables")} value={eq.payables} />
           <Line label={t("unpaidSalaries")} value={eq.unpaidSalaries} />
           <Line label={t("customerAdvances")} value={eq.customerAdvances} />
+          {eq.assetLoans > 0 && <Line label={t("assetLoans")} value={eq.assetLoans} />}
           <Total label={t("liabilities")} value={eq.liabilities} />
           <div className="mt-3 border-t pt-2 text-xs text-muted-foreground" data-backlog>
             <Line label={t("signedBacklog")} value={eq.backlog} />
