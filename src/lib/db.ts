@@ -3,6 +3,7 @@ import { replaceState, getState } from "./store";
 import { translateDbError } from "./i18n";
 import { accountBalances } from "./treasury";
 import { quoteInMm } from "./quote";
+import { todayISO } from "./format";
 import type {
   Referrer,
   Account,
@@ -253,6 +254,8 @@ const mapFixedAsset = (r: any): FixedAsset => ({
   accountId: r.account_id ?? null,
   obligationId: r.obligation_id ?? null,
   downPayment: Number(r.down_payment ?? 0),
+  supplierId: r.supplier_id ?? null,
+  purchaseId: r.purchase_id ?? null,
   disposedAt: r.disposed_at ?? null,
   disposalAmount: r.disposal_amount != null ? Number(r.disposal_amount) : null,
   disposalAccountId: r.disposal_account_id ?? null,
@@ -831,7 +834,7 @@ export async function deleteCashCount(id: string) {
 
 export type NewFixedAsset = Pick<
   FixedAsset,
-  "name" | "category" | "purchaseDate" | "cost" | "salvage" | "lifeMonths" | "funding" | "accountId" | "obligationId" | "downPayment" | "notes"
+  "name" | "category" | "purchaseDate" | "cost" | "salvage" | "lifeMonths" | "funding" | "accountId" | "obligationId" | "downPayment" | "supplierId" | "notes"
 >;
 
 const assetRow = (a: NewFixedAsset) => ({
@@ -843,9 +846,11 @@ const assetRow = (a: NewFixedAsset) => ({
   life_months: a.lifeMonths,
   funding: a.funding,
   // Only what this way of paying uses (the database checks the same).
-  account_id: a.funding === "opening" || (a.funding === "installment" && !a.downPayment) ? null : a.accountId,
+  account_id: a.funding === "account" || (a.funding === "installment" && a.downPayment) ? a.accountId : null,
   obligation_id: a.funding === "installment" ? a.obligationId : null,
   down_payment: a.funding === "installment" ? a.downPayment : 0,
+  // On credit: the database makes and keeps the supplier's bill (0052).
+  supplier_id: a.funding === "supplier" ? a.supplierId : null,
   notes: a.notes,
 });
 
@@ -1962,7 +1967,7 @@ export async function custodyAccountFor(person: string): Promise<string> {
     .from("accounts")
     .insert({
       name: `عهدة ${name}`, kind: "custody", holder: name, opening_balance: 0,
-      opening_date: new Date().toISOString().slice(0, 10), active: true, notes: "",
+      opening_date: todayISO(), active: true, notes: "",
     })
     .select("id")
     .single();

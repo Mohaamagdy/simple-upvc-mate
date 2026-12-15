@@ -970,7 +970,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
               <div className="text-xs text-muted-foreground mb-2">{t("timeline")}</div>
               <ul className="space-y-1 text-xs">
                 {[...order.statusHistory]
-                  .sort((a, b) => (a.at < b.at ? 1 : -1))
+                  .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
                   .map((h, i) => (
                     <li key={`${h.at}-${i}`} className="flex items-center gap-2">
                       <StatusBadge status={h.status} />

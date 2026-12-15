@@ -11,7 +11,7 @@ import { arabicAmountWords, englishAmountWords } from "./amount-words";
 import { payrollNet } from "./advances";
 import { custodyAccountOf, custodyBalance, orderLabel, type MoneyKind } from "./money-bot";
 import { brandName } from "./brand";
-import { fmtDate, fmtMoney, todayISO } from "./format";
+import { addDaysISO, cairoDay, fmtDate, fmtMoney, todayISO } from "./format";
 
 type Lang = "ar" | "en";
 
@@ -380,7 +380,7 @@ function salaryRow(s: AppState, id: string, lang: Lang): DocRow | null {
   const r = s.payroll.find((x) => x.id === id);
   if (!r?.paidAt) return null;
   const e = s.employees.find((x) => x.id === r.employeeId);
-  return { date: r.paidAt.slice(0, 10), label: `${D[lang].salary} ${r.voucherNo ?? ""} · ${e?.name ?? "—"} · ${r.month}`, amount: Math.max(0, payrollNet(r)), dir: "out", ref: { doc: "salary", ids: [r.id] } };
+  return { date: cairoDay(r.paidAt), label: `${D[lang].salary} ${r.voucherNo ?? ""} · ${e?.name ?? "—"} · ${r.month}`, amount: Math.max(0, payrollNet(r)), dir: "out", ref: { doc: "salary", ids: [r.id] } };
 }
 
 function advanceRow(s: AppState, id: string, lang: Lang): DocRow | null {
@@ -456,9 +456,7 @@ export interface Shortcut {
 
 /** The movements typed most in the last 60 days, as one-tap buttons. */
 export function frequentShortcuts(s: AppState, lang: Lang, today = todayISO()): Shortcut[] {
-  const since = new Date(`${today}T00:00:00`);
-  since.setDate(since.getDate() - 60);
-  const sinceISO = since.toISOString().slice(0, 10);
+  const sinceISO = addDaysISO(today, -60);
   const custody = new Set(s.accounts.filter((a) => a.kind === "custody").map((a) => a.id));
   const cats = new Map<string, number>();
   for (const e of s.expenses) {

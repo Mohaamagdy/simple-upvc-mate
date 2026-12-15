@@ -564,7 +564,7 @@ export interface AppUser {
 }
 
 export type AssetCategory = "machines" | "vehicles" | "tools" | "furniture";
-export type AssetFunding = "account" | "installment" | "opening";
+export type AssetFunding = "account" | "installment" | "opening" | "supplier";
 
 /** A machine, vehicle, tool or piece of furniture kept for years (0050). */
 export interface FixedAsset {
@@ -582,6 +582,9 @@ export interface FixedAsset {
   /** The fixed obligation whose installments pay for it. */
   obligationId: string | null;
   downPayment: number;
+  /** Bought on credit (0052): the supplier, and the bill the database keeps for it. */
+  supplierId: string | null;
+  purchaseId: string | null;
   disposedAt: string | null;
   disposalAmount: number | null;
   disposalAccountId: string | null;

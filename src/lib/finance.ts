@@ -500,8 +500,10 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
   let bought = 0;
   let billsWithoutLines = 0;
   let billLineGap = 0;
+  // A fixed asset's bill (0052/0053) has no lines on purpose: what it bought is the asset, not stock or cost.
+  const assetBills = new Set((s.fixedAssets ?? []).map((a) => a.purchaseId).filter(Boolean));
   for (const p of s.purchases) {
-    if (p.isOpening) continue;
+    if (p.isOpening || assetBills.has(p.id)) continue;
     if (p.items.length === 0) {
       billsWithoutLines += p.total;
       continue;

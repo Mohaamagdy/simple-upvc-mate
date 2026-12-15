@@ -33,7 +33,8 @@ function firstReached(o: Order, statuses: OrderStatus[]): string | null {
   const at = o.statusHistory
     .filter((h) => statuses.includes(h.status))
     .map((h) => h.at)
-    .sort();
+    // By the moment, not the text: stamps can carry different offsets (Z, +02:00, +03:00).
+    .sort((x, y) => new Date(x).getTime() - new Date(y).getTime());
   return at[0] ?? null;
 }
 

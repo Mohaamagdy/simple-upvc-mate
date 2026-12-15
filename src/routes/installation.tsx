@@ -218,7 +218,7 @@ function InstalledList({ showMoney }: { showMoney: boolean }) {
     () =>
       s.orders
         .filter((o) => o.installedAt)
-        .sort((a, b) => ((a.installedAt ?? "") < (b.installedAt ?? "") ? 1 : -1))
+        .sort((a, b) => new Date(b.installedAt ?? 0).getTime() - new Date(a.installedAt ?? 0).getTime())
         .slice(0, 10),
     [s.orders],
   );

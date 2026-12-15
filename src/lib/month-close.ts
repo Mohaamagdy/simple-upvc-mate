@@ -8,7 +8,7 @@ import type { AppState } from "./types";
 import type { TKey } from "./i18n";
 import type { ReportModel } from "./report-export";
 import { buildLedger, type LedgerKind } from "./treasury";
-import { equitySnapshot, overheadLines, profitAndLoss } from "./finance";
+import { equityReconciliation, equitySnapshot, overheadLines, profitAndLoss } from "./finance";
 import { dueRows, salariesLeft } from "./obligations";
 import { payrollTotals } from "./payroll-report";
 import { hoursText } from "./payroll-split";
@@ -53,6 +53,61 @@ export function monthBounds(month: string) {
     start: new Date(y, m - 1, 1),
     end: new Date(y, m - 1, last, 23, 59, 59, 999),
   };
+}
+
+/** One account in the check before closing: was it counted in the month, and did the count match? */
+export interface PreCloseAccount {
+  id: string;
+  name: string;
+  /** Balance the app expects at the end of the month. */
+  balance: number;
+  /** The month's last count, or null if none was made. */
+  count: { date: string; diff: number } | null;
+}
+
+export interface PreCloseCheck {
+  /** Equity reconciliation gap (0 = every pound is explained). */
+  reconDiff: number;
+  accounts: PreCloseAccount[];
+  /** Accounts never counted in the month, or counted with a shortage or surplus. */
+  issues: number;
+  ok: boolean;
+}
+
+/**
+ * What to look at before locking a month (it warns, it doesn't block).
+ * An account is checked if it is active, was open by the month's end and
+ * either moved in the month or held money at its end.
+ */
+export function preCloseChecks(s: AppState, month: string): PreCloseCheck {
+  const { first, last } = monthBounds(month);
+  const ledger = buildLedger(s);
+  const accounts: PreCloseAccount[] = [];
+  for (const a of s.accounts) {
+    if (!a.active || (a.openingDate && a.openingDate > last)) continue;
+    let balance = a.openingBalance;
+    let moved = false;
+    for (const e of ledger) {
+      if (e.accountId !== a.id) continue;
+      const d = e.date.slice(0, 10);
+      if (d > last) continue;
+      balance += e.direction === "in" ? e.amount : -e.amount;
+      if (d >= first) moved = true;
+    }
+    if (!moved && Math.abs(balance) < 0.005) continue;
+    const c = s.cashCounts
+      .filter((x) => x.accountId === a.id && x.date.slice(0, 10) >= first && x.date.slice(0, 10) <= last)
+      .sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0))[0];
+    accounts.push({
+      id: a.id,
+      name: a.name,
+      balance: r2(balance),
+      count: c ? { date: c.date.slice(0, 10), diff: r2(c.counted - c.systemBalance) } : null,
+    });
+  }
+  const reconDiff = r2(equityReconciliation(s).difference);
+  const issues = accounts.filter((a) => !a.count || Math.abs(a.count.diff) >= 0.005).length;
+  return { reconDiff, accounts, issues, ok: issues === 0 && Math.abs(reconDiff) < 1 };
 }
 
 export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthClose {

@@ -5,7 +5,7 @@ import { accountBalances } from "./treasury";
 import { outstandingAdvances, payrollNet, installmentFor, suggestedAdvanceDeduction } from "./advances";
 import { findSerial, latinDigits, maskPhones, type AiError } from "./quote-ai";
 import { supabase } from "./supabase";
-import { monthISO, todayISO } from "./format";
+import { addDaysISO, monthISO, todayISO } from "./format";
 import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } from "./obligations";
 import { linePlan } from "./materials";
 
@@ -624,9 +624,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   d.amount = kind === "stage" || kind === "materials" || kind === "issue" || kind === "salary" ? 0 : amount;
   d.accountId = pickAccount(s, text);
   if (/(^|\s)(امبارح|امس|البارح)(\s|$)/.test(t)) {
-    const y = new Date();
-    y.setDate(y.getDate() - 1);
-    d.date = y.toISOString().slice(0, 10);
+    d.date = addDaysISO(todayISO(), -1);
   }
   d.stage = hint === "stage" ? (has(t, RE_END) ? "ready_for_installation" : "in_production") : stage;
   const ambiguous: string[] = [];

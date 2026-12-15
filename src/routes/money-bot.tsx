@@ -1529,7 +1529,7 @@ function PositionCard({ p, tm }: { p: Position; tm: (k: MoneyTKey) => string }) 
       )}
       {p.pendingRequests > 0 && <p className={warnCls}>{fill(tm("pendingReq"), { n: p.pendingRequests })}</p>}
       <p className="text-[11px] text-muted-foreground">
-        {tm("localNote")} {fmtDate(p.at.slice(0, 10))}
+        {tm("localNote")} {fmtDate(p.at)}
       </p>
     </div>
   );

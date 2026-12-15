@@ -4,7 +4,7 @@ import { useStore } from "@/lib/store";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
-import { ChevronDown, FileSpreadsheet, Lock, LockOpen, Printer } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, FileSpreadsheet, Lock, LockOpen, Printer } from "lucide-react";
 import { closeMonth, reopenMonth, updateCompany } from "@/lib/db";
 import { jobOperatingCost, manualOperatingRate, operatingRate } from "@/lib/operating-cost";
 import { AGING_BUCKETS, receivablesAging, type AgingBucket } from "@/lib/aging";
@@ -14,7 +14,8 @@ import { toast } from "sonner";
 import { fmtDate, fmtMoney, monthISO, startOfMonth, startOfWeek } from "@/lib/format";
 import { payrollMonths, payrollRowsIn, payrollTotals, topHours } from "@/lib/payroll-report";
 import { hoursText } from "@/lib/payroll-split";
-import { monthClose } from "@/lib/month-close";
+import { monthClose, preCloseChecks, type PreCloseCheck } from "@/lib/month-close";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MonthSelect } from "@/components/MonthSelect";
 import { addMonths } from "@/lib/obligations";
 import {
@@ -58,13 +59,22 @@ function Reports() {
   const canClose = isPartner || profile?.role === "accountant";
   const monthEnded = closeOf < monthISO();
   const [locking, setLocking] = useState(false);
+  // Closing goes through a check first (reconciliation gap, cash counts): it warns, it doesn't block.
+  const [check, setCheck] = useState<PreCloseCheck | null>(null);
   const toggleLock = async () => {
-    if (!(await confirmDialog(t(closedRow ? "reopenMonthConfirm" : "closeMonthConfirm")))) return;
+    if (!closedRow) {
+      setCheck(preCloseChecks(s, closeOf));
+      return;
+    }
+    if (!(await confirmDialog(t("reopenMonthConfirm")))) return;
+    await lockAction(() => reopenMonth(closeOf), "monthReopenedToast");
+  };
+  const lockAction = async (run: () => Promise<unknown>, done: TKey) => {
     setLocking(true);
     try {
-      if (closedRow) await reopenMonth(closeOf);
-      else await closeMonth(closeOf);
-      toast.success(t(closedRow ? "monthReopenedToast" : "monthClosedToast"));
+      await run();
+      toast.success(t(done));
+      setCheck(null);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -455,6 +465,79 @@ function Reports() {
             <LockOpen className="h-4 w-4 me-1" /> {t("reopenMonthBtn")}
           </Button>
         )}
+        <Dialog open={!!check} onOpenChange={(v) => !v && setCheck(null)}>
+          <DialogContent className="max-w-md" data-pre-close={check?.ok ? "ok" : "issues"}>
+            <DialogHeader>
+              <DialogTitle>
+                {t("preCloseTitle")} — {closeOf}
+              </DialogTitle>
+            </DialogHeader>
+            {check && (
+              <div className="space-y-3 text-sm">
+                <div className="flex items-center justify-between rounded-md border p-2" data-pre-close-recon={check.reconDiff}>
+                  <span>{t("preCloseRecon")}</span>
+                  {Math.abs(check.reconDiff) < 1 ? (
+                    <span className="inline-flex items-center gap-1 text-success">
+                      <CheckCircle2 className="h-4 w-4" /> {t("preCloseReconOk")}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-destructive">
+                      <AlertTriangle className="h-4 w-4" /> {t("preCloseReconOff")}: {fmtMoney(check.reconDiff)}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-1 font-medium">{t("preCloseCounts")}</div>
+                  {check.accounts.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">{t("preCloseNoAccounts")}</p>
+                  ) : (
+                    <ul className="divide-y rounded-md border">
+                      {check.accounts.map((a) => {
+                        const d = a.count?.diff ?? 0;
+                        const good = !!a.count && Math.abs(d) < 0.005;
+                        return (
+                          <li key={a.id} className="flex items-center justify-between gap-2 p-2" data-pre-close-account={a.name} data-state={!a.count ? "none" : good ? "ok" : "diff"}>
+                            <span className="truncate">{a.name}</span>
+                            <span className={`inline-flex shrink-0 items-center gap-1 text-xs ${good ? "text-success" : !a.count ? "text-warning" : "text-destructive"}`}>
+                              {good ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                              {!a.count
+                                ? t("preCloseNoCount")
+                                : good
+                                  ? `${t("preCloseCountOk")} · ${a.count.date}`
+                                  : `${t(d < 0 ? "preCloseShortage" : "preCloseSurplus")} ${fmtMoney(Math.abs(d))} · ${a.count.date}`}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {check.accounts.some((a) => !a.count) && (
+                    <Link to="/treasury" className="mt-1 inline-block text-xs text-primary underline" data-pre-close-treasury>
+                      {t("preCloseGoTreasury")}
+                    </Link>
+                  )}
+                </div>
+                <p className={`rounded-md p-2 text-xs ${check.ok ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
+                  {check.ok ? t("preCloseAllGood") : t("preCloseIssues")}
+                </p>
+                <p className="text-xs text-muted-foreground">{t("closeMonthConfirm")}</p>
+              </div>
+            )}
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => setCheck(null)} data-pre-close-back>
+                {t("preCloseBack")}
+              </Button>
+              <Button
+                variant={check?.ok ? "default" : "destructive"}
+                disabled={locking}
+                onClick={() => void lockAction(() => closeMonth(closeOf), "monthClosedToast")}
+                data-pre-close-confirm
+              >
+                <Lock className="h-4 w-4 me-1" /> {t(check?.ok ? "closeMonthBtn" : "preCloseAnyway")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <div className="basis-full text-xs" data-month-lock={closedRow ? "closed" : "open"}>
           {closedRow ? (
             <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-2 py-1 text-success">

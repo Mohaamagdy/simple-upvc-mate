@@ -9,18 +9,41 @@ export function fmtMoney(n: number): string {
   return `${v} ${cur}`.trim();
 }
 
-export function fmtDate(d: string | Date): string {
+/** The workshop's calendar: every "today" and every day of a stamp is read in Cairo, whatever the device says. */
+export const APP_TZ = "Africa/Cairo";
+const cairoParts = new Intl.DateTimeFormat("en-US", { timeZone: APP_TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** YYYY-MM-DD of a moment on the Cairo calendar. A plain date (YYYY-MM-DD) is already a day and is kept as is. */
+export function cairoDay(d: string | Date = new Date()): string {
+  if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
   const dt = typeof d === "string" ? new Date(d) : d;
   if (isNaN(dt.getTime())) return "";
-  return dt.toISOString().slice(0, 10);
+  const get = (t: string) => cairoParts.formatToParts(dt).find((x) => x.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+/** A YYYY-MM-DD moved by whole days (no time zone involved). */
+export function addDaysISO(iso: string, n: number): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function fmtDate(d: string | Date): string {
+  return cairoDay(d);
+}
+
+/** Today in Cairo (between midnight and 2 am, UTC is still on yesterday). */
 export function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return cairoDay(new Date());
 }
 
-/** YYYY-MM of a local date (not UTC: in Cairo, local midnight is still the previous day in UTC). */
-export function monthISO(d = new Date()): string {
+/**
+ * YYYY-MM. With no argument: this month in Cairo. A Date the caller built
+ * (new Date(y, m, 1), "…T00:00:00") is read on the device calendar it was built on.
+ */
+export function monthISO(d?: Date): string {
+  if (!d) return todayISO().slice(0, 7);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 

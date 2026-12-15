@@ -1,4 +1,5 @@
 import type { AppState } from "./types";
+import { cairoDay } from "./format";
 import { payrollNet } from "./advances";
 
 /**
@@ -108,7 +109,7 @@ export function buildLedger(s: AppState): LedgerEntry[] {
     if (net <= 0) continue;
     entries.push({
       id: `sal-${r.id}`,
-      date: r.paidAt.slice(0, 10),
+      date: cairoDay(r.paidAt),
       kind: "salary",
       direction: "out",
       amount: net,

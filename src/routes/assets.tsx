@@ -37,11 +37,12 @@ export const Route = createFileRoute("/assets")({
   component: Assets,
 });
 
-const FUNDINGS: AssetFunding[] = ["account", "installment", "opening"];
+const FUNDINGS: AssetFunding[] = ["account", "installment", "supplier", "opening"];
 const FUNDING_LABEL: Record<AssetFunding, TKey> = {
   account: "fundAccount",
   installment: "fundInstallment",
   opening: "fundOpening",
+  supplier: "fundSupplier",
 };
 const catLabel = (c: AssetCategory) => `assetCat_${c}` as TKey;
 const selCls = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
@@ -57,6 +58,7 @@ const emptyForm = (): NewFixedAsset => ({
   accountId: null,
   obligationId: null,
   downPayment: 0,
+  supplierId: null,
   notes: "",
 });
 
@@ -73,6 +75,11 @@ function Assets() {
   const [selling, setSelling] = useState<{ id: string; date: string; amount: number; accountId: string | null } | null>(null);
 
   const pos = useMemo(() => assetsPosition(s), [s]);
+  /** What is still owed on an asset bought on credit. */
+  const billLeft = (a: FixedAsset) => {
+    const bill = s.purchases.find((p) => p.id === a.purchaseId);
+    return bill ? Math.max(0, bill.total - bill.paid) : 0;
+  };
   const owned = s.fixedAssets.filter((a) => !a.disposedAt);
   const monthlyNow = owned.reduce((t2, a) => t2 + (bookValue(a) > a.salvage + 0.005 ? monthlyDepreciation(a) : 0), 0);
   const list = [...s.fixedAssets].sort(
@@ -87,7 +94,7 @@ function Assets() {
   const preview = useMemo(
     () =>
       form.funding === "installment" && form.obligationId
-        ? assetLoan(s, { ...form, id: editing ?? "new", disposedAt: null, disposalAmount: null, disposalAccountId: null })
+        ? assetLoan(s, { ...form, id: editing ?? "new", purchaseId: null, disposedAt: null, disposalAmount: null, disposalAccountId: null })
         : null,
     [s, form, editing],
   );
@@ -105,6 +112,7 @@ function Assets() {
     if (!(form.lifeMonths >= 1)) return t("lifeMustBePositive");
     if (form.salvage < 0 || form.salvage >= form.cost) return t("salvageBelowCost");
     if (form.funding === "account" && !form.accountId) return t("chooseAccount");
+    if (form.funding === "supplier" && !form.supplierId) return t("chooseAssetSupplier");
     if (form.funding === "installment") {
       if (!form.obligationId) return t("choosePlan");
       if (form.downPayment > form.cost) return t("downAboveCost");
@@ -215,6 +223,11 @@ function Assets() {
                       <div className="text-xs text-muted-foreground">
                         {t(catLabel(a.category))} · {t(FUNDING_LABEL[a.funding])} · {a.lifeMonths} {t("assetMonths")}
                       </div>
+                      {a.funding === "supplier" && (
+                        <div className="text-xs text-amber-700 dark:text-amber-400" data-asset-bill>
+                          {s.suppliers.find((x) => x.id === a.supplierId)?.name ?? "—"} · {t("assetBillLeft")}: {fmtMoney(billLeft(a))}
+                        </div>
+                      )}
                       {loan && (
                         <div className="text-xs text-amber-700 dark:text-amber-400" data-asset-loan>
                           {t("assetLoanLeft")}: {fmtMoney(loan.remaining)}
@@ -351,6 +364,27 @@ function Assets() {
             {form.funding === "account" && (
               <div className="col-span-2">
                 <AccountSelect value={form.accountId} onChange={(v) => setForm({ ...form, accountId: v })} label={t("assetPaidFrom")} />
+              </div>
+            )}
+            {form.funding === "supplier" && (
+              <div className="col-span-2">
+                <Label>{t("supplier")}</Label>
+                <select
+                  data-a="supplier"
+                  className={selCls}
+                  value={form.supplierId ?? ""}
+                  onChange={(e) => setForm({ ...form, supplierId: e.target.value || null })}
+                >
+                  <option value="">—</option>
+                  {[...s.suppliers]
+                    .sort((x, y) => x.name.localeCompare(y.name, "ar"))
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">{t("assetSupplierHint")}</p>
               </div>
             )}
             {form.funding === "installment" && (

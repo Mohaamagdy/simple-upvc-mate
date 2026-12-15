@@ -4,6 +4,7 @@
  * print dialog (where it can be saved as PDF) — same approach as the payroll
  * report, no dependencies.
  */
+import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment } from "./types";
 import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
 import { MESH_KEY, QUOTE_T } from "./i18n-quote";
@@ -161,7 +162,7 @@ function statement(
       <td class="n">${l.credit ? esc(money(l.credit, lang)) : ""}</td>
       <td class="n">${esc(money(l.running, lang))}</td>
     </tr>`).join("");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const period = opts.from || opts.to
     ? `${opts.from ? day(opts.from, lang) : "…"} — ${day(opts.to || today, lang)}`
     : "";
