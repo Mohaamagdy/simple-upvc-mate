@@ -1,12 +1,13 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Fragment, useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
-import { useLang, useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
 import { ChevronDown, FileSpreadsheet, Lock, LockOpen, Printer } from "lucide-react";
 import { closeMonth, reopenMonth, updateCompany } from "@/lib/db";
 import { jobOperatingCost, manualOperatingRate, operatingRate } from "@/lib/operating-cost";
+import { AGING_BUCKETS, receivablesAging, type AgingBucket } from "@/lib/aging";
 import { confirmDialog } from "@/lib/confirm";
 import { expensesByCategory, payrollByEmployee } from "@/lib/expense-report";
 import { toast } from "sonner";
@@ -108,6 +109,10 @@ function Reports() {
   const balanced = Math.abs(rec.difference) < 1;
   const fc = useMemo(() => cashForecast(s), [s]);
   const op = useMemo(() => operatingRate(s), [s]);
+  // What customers owe and how late, by the jobs' payment parts.
+  const aging = useMemo(() => receivablesAging(s), [s]);
+  const [openAging, setOpenAging] = useState<string | null>(null);
+  const BUCKET_LABEL: Record<AgingBucket, TKey> = { b0: "agingB0", b30: "agingB30", b60: "agingB60", b90: "agingB90" };
   // Each job with its share of the workshop's running cost (m² × rate per m²).
   const jobs = useMemo(
     () => orderProfitability(s, period).map((j) => ({ ...j, op: jobOperatingCost(j.order, op.rate, j.grossProfit) })),
@@ -279,6 +284,20 @@ function Reports() {
           r.unbudgeted ? "—" : r.materialToSpend,
           r.netExpected,
         ]),
+      },
+    });
+    m.sections.push({
+      title: t("receivablesAging"),
+      table: {
+        headers: [t("customer"), t("agingDue"), ...AGING_BUCKETS.map((b) => t(BUCKET_LABEL[b])), `${t("oldestLate")} (${t("daysUnit")})`, t("lastPaid")],
+        rows: aging.rows.map((r) => [
+          custName(r.customerId),
+          r.total,
+          ...AGING_BUCKETS.map((b) => r.buckets[b]),
+          r.oldestDays,
+          r.lastPaymentDate ?? t("neverPaid"),
+        ]),
+        footer: [t("total"), aging.total, ...AGING_BUCKETS.map((b) => aging.buckets[b]), "", ""],
       },
     });
     m.sections.push({
@@ -867,6 +886,91 @@ function Reports() {
                 </tr>
               ))}
             </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ---- Receivables aging: what fell due on each job and is still unpaid ---- */}
+      <h2 className="mt-8 mb-1 font-semibold">{t("receivablesAging")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("agingHint")}</p>
+      {aging.rows.length === 0 ? (
+        <div className="card-surface p-4 text-sm text-muted-foreground" data-aging-empty>{t("noLateReceivables")}</div>
+      ) : (
+        <div className="card-surface overflow-x-auto" data-aging>
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th className="p-3 text-start">{t("customer")}</th>
+                <th className="p-3 text-start">{t("agingDue")}</th>
+                {AGING_BUCKETS.map((b) => (
+                  <th key={b} className="p-3 text-start whitespace-nowrap">{t(BUCKET_LABEL[b])}</th>
+                ))}
+                <th className="p-3 text-start">{t("oldestLate")}</th>
+                <th className="p-3 text-start">{t("lastPaid")}</th>
+                <th className="p-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {aging.rows.map((r) => {
+                const isOpen = openAging === r.customerId;
+                return (
+                  <Fragment key={r.customerId}>
+                    <tr
+                      className="border-t border-border cursor-pointer hover:bg-muted/30"
+                      onClick={() => setOpenAging(isOpen ? null : r.customerId)}
+                      data-aging-row={custName(r.customerId)}
+                    >
+                      <td className="p-3 font-medium">
+                        <ChevronDown className={`inline h-3.5 w-3.5 me-1 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                        {custName(r.customerId)}
+                      </td>
+                      <td className="p-3 font-semibold whitespace-nowrap">{fmtMoney(r.total)}</td>
+                      {AGING_BUCKETS.map((b) => (
+                        <td
+                          key={b}
+                          className={`p-3 whitespace-nowrap ${r.buckets[b] > 0 ? (b === "b0" ? "" : b === "b30" ? "text-amber-700 dark:text-amber-400" : "font-semibold text-destructive") : "text-muted-foreground"}`}
+                        >
+                          {r.buckets[b] > 0 ? fmtMoney(r.buckets[b]) : "—"}
+                        </td>
+                      ))}
+                      <td className={`p-3 whitespace-nowrap ${r.oldestDays > 60 ? "font-semibold text-destructive" : r.oldestDays > 30 ? "text-amber-700 dark:text-amber-400" : ""}`}>
+                        {r.oldestDays} {t("daysUnit")}
+                      </td>
+                      <td className="p-3 whitespace-nowrap text-muted-foreground">{r.lastPaymentDate ? fmtDate(r.lastPaymentDate) : t("neverPaid")}</td>
+                      <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                        <Link
+                          to="/statement/$kind/$id"
+                          params={{ kind: "customer", id: r.customerId }}
+                          className="text-xs text-primary whitespace-nowrap"
+                        >
+                          {t("printStatement")} →
+                        </Link>
+                      </td>
+                    </tr>
+                    {isOpen &&
+                      r.parts.map((p, i) => (
+                        <tr key={`${p.order.id}-${p.milestone}`} className="bg-muted/20 text-xs" data-aging-part={i}>
+                          <td className="p-2 ps-8">{p.order.number} · {t(`milestone_${p.milestone}` as TKey)}</td>
+                          <td className="p-2">{fmtMoney(p.amount)}</td>
+                          <td className="p-2 text-muted-foreground" colSpan={4}>{fmtDate(p.dueAt)}</td>
+                          <td className="p-2">{p.days} {t("daysUnit")}</td>
+                          <td className="p-2" colSpan={2} />
+                        </tr>
+                      ))}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+            <tfoot className="border-t-2 border-border font-semibold">
+              <tr data-aging-total>
+                <td className="p-3">{t("total")}</td>
+                <td className="p-3 whitespace-nowrap">{fmtMoney(aging.total)}</td>
+                {AGING_BUCKETS.map((b) => (
+                  <td key={b} className="p-3 whitespace-nowrap">{fmtMoney(aging.buckets[b])}</td>
+                ))}
+                <td className="p-3" colSpan={3} />
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

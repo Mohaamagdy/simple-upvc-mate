@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { receivablesAging } from "@/lib/aging";
 import { useMemo } from "react";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
@@ -35,6 +36,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
   const pl = useMemo(() => profitAndLoss(s, period), [s, period]);
   const eq = useMemo(() => equitySnapshot(s), [s]);
   const fc = useMemo(() => cashForecast(s), [s]);
+  const aging = useMemo(() => receivablesAging(s), [s]);
 
   const ordersInProduction = s.orders.filter(
     (o) => o.status === "in_production",
@@ -100,6 +102,14 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
           hint={eq.customerAdvances > 0 ? `${fmtMoney(eq.customerAdvances)} ${t("customerAdvances")}` : undefined}
           tone="warning"
         />
+        <Link to="/reports" className="block" data-late-card>
+          <StatCard
+            label={t("lateOver30")}
+            value={fmtMoney(aging.over30)}
+            hint={aging.over30Customers > 0 ? `${aging.over30Customers} ${t("lateCustomers")}` : t("noLateReceivables")}
+            tone={aging.over30 > 0 ? "destructive" : "success"}
+          />
+        </Link>
         <StatCard
           label={t("ordersInProduction")}
           value={String(ordersInProduction)}

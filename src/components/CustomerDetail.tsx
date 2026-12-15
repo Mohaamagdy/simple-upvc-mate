@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { lateParts } from "@/lib/aging";
+import { quoteConfig } from "@/lib/quote";
 import { useNavigate } from "@tanstack/react-router";
 import { FileText, Trash2 } from "lucide-react";
 import { ReferrerTag } from "@/components/ReferrerPicker";
@@ -92,6 +94,15 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
     [allActivities, id],
   );
   const orders = useMemo(() => allOrders.filter((o) => o.customerId === id), [allOrders, id]);
+  // Overdue on this customer's jobs (money users only: sales do not load payments).
+  const company = useStore((s) => s.company);
+  const isMoneyUser = isPartner || profile?.role === "accountant";
+  const late = useMemo(() => {
+    if (!isMoneyUser) return null;
+    const split = quoteConfig(company).defaultSplit;
+    const parts = orders.flatMap((o) => lateParts(o, split));
+    return parts.length ? { amount: parts.reduce((a, p) => a + p.amount, 0), days: Math.max(...parts.map((p) => p.days)) } : null;
+  }, [isMoneyUser, orders, company]);
   const assignable = useMemo(
     // Deactivated logins can't take new customers (0031).
     () => users.filter((u) => u.active && (u.role === "sales" || u.role === "partner")),
@@ -190,6 +201,14 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
             <p className="text-xs text-muted-foreground">
               {[customer.mobile, customer.address].filter(Boolean).join(" • ")}
             </p>
+            {late && (
+              <span
+                className={`rounded-md px-2 py-0.5 text-xs ${late.days > 30 ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"}`}
+                data-customer-late
+              >
+                {t("customerLate")} {fmtMoney(late.amount)} · {t("oldestSince")} {late.days} {t("daysUnit")}
+              </span>
+            )}
             <Button
               size="sm"
               variant="outline"
