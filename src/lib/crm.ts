@@ -1,4 +1,5 @@
 import type { Customer, CustomerActivity, CustomerStage } from "./types";
+import { todayISO } from "./format";
 
 /** Stages where the deal is still being worked. */
 export const OPEN_STAGES: CustomerStage[] = ["lead", "inspection", "quoted", "negotiating"];
@@ -7,7 +8,12 @@ export const ALL_STAGES: CustomerStage[] = [...OPEN_STAGES, "won", "lost"];
 export const isOpen = (c: Customer) => OPEN_STAGES.includes(c.stage ?? "lead");
 
 /** Local calendar date as YYYY-MM-DD (the user's day, not UTC's). */
-export function localDay(d = new Date()): string {
+/**
+ * YYYY-MM-DD. With no argument: today in Cairo (the workshop's calendar, whatever
+ * the phone says). A Date the caller built is read on the calendar it was built on.
+ */
+export function localDay(d?: Date): string {
+  if (!d) return todayISO();
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");

@@ -1,4 +1,5 @@
-import type { AppState, ObligationKind, Order } from "./types";
+import type { AppState, AssetCategory, ObligationKind, Order } from "./types";
+import { ASSET_MIN_COST } from "./fixed-assets";
 import { isOpen, isSold } from "./finance";
 import { wholeFor } from "./stock";
 import { accountBalances } from "./treasury";
@@ -8,6 +9,7 @@ import { supabase } from "./supabase";
 import { addDaysISO, monthISO, todayISO } from "./format";
 import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } from "./obligations";
 import { linePlan } from "./materials";
+import { receivablesAging } from "./aging";
 
 /**
  * The money assistant's brain, all of it local: a message such as
@@ -32,8 +34,10 @@ export type MoneyKind =
   | "payrollAdj"
   | "purchase"
   | "materials"
-  | "issue";
-export type Stage = "in_production" | "ready_for_installation";
+  | "issue"
+  | "asset";
+/** completed = installed and handed over: revenue and the last payment fall due then. */
+export type Stage = "in_production" | "ready_for_installation" | "completed";
 
 /** One line of an invoice (purchase) or of a job's materials list. */
 export interface Line {
@@ -78,6 +82,10 @@ export interface MoneyDraft {
   lines: Line[];
   /** purchase: paid to the supplier now */
   paidNow: number;
+  /** asset: what it is, its kind and how it is paid (installments are set up on the assets page). */
+  assetName: string;
+  assetCategory: AssetCategory;
+  assetPay: "account" | "supplier" | "installment";
   /** Names that matched more than one record: the card asks which. */
   ambiguous?: string[];
 }
@@ -91,6 +99,10 @@ export interface Position {
   recv: number;
   recvTop: { name: string; amount: number }[];
   recvCount: number;
+  /** Of what customers owe: late more than 30 days (receivables aging). */
+  late30: number;
+  late30Count: number;
+  lateTop: { name: string; amount: number; days: number }[];
   pay: number;
   payTop: { name: string; amount: number }[];
   payCount: number;
@@ -291,6 +303,16 @@ const has = (t: string, re: RegExp) => re.test(t);
 
 const RE_START = /(بدا|بدانا|بدينا|ابتدينا|هنبدا|نبدا|ابدا|دخل|دخلنا|نزلنا|نزل)\S*\s+(?:\S+\s+){0,3}?(تصنيع|التصنيع|انتاج|الانتاج|الورشه|المصنع)|(تصنيع|انتاج)\s+\S*\s*(بدا|اتبدا)/;
 const RE_END = /(خلص|خلصنا|خلصت|انتهينا|انتهي|اتقفل|قفلنا)\S*\s+(?:\S+\s+){0,3}?(تصنيع|التصنيع|انتاج|الانتاج)|جاهز\S*\s+(?:لل)?تركيب|(تصنيع|انتاج)\s+\S*\s*(خلص|اتقفل)/;
+/** "خلصنا تركيب عند أحمد" / "اتركب عند أحمد": the job is installed and handed over. */
+const RE_INSTALLED = /(خلص|خلصنا|خلصت|انتهينا|كملنا|تم)\S*\s+(?:\S+\s+){0,2}?(تركيب|التركيب)(\s|$)|(^|\s)(اتركب|اتركبت|ركبنا|ركبناله|ركبنالها|سلمنا الشغل|اتسلم الشغل)(\s|$)/;
+/** Buying equipment: a machine, a car, tools, furniture or a computer. */
+const RE_ASSET_WORD = /(^|\s)[وبل]?(ال)?(مكنه|ماكينه|مكينه|ماكينات|مكن|عربيه|سياره|تروسيكل|ونش|موتوسيكل|فان|ميكروباص|كمبروسر|كمبريسور|مولد|شنيور|صاروخ|معدات|ميزان|تكييف|كمبيوتر|لابتوب|طابعه|دولاب|ترابيزه|كراسي|اثاث|جهاز)(\s|$)/;
+const RE_BUY = /(^|\s)(اشترينا|اشترنا|اشتريت|اشتري|شرينا|شرا|شراء|جبنا|جبت)(\s|$)/;
+/** Spending on equipment we already have is an expense, not a new asset. */
+const RE_NOT_ASSET = /(صيانه|تصليح|اصلاح|عطل|غيار|بنزين|سولار|وقود|زيت|كاوتش|ترخيص|تامين|ايجار|نقل|نقله|مشوار|غسيل|(^|\s)[وب]?(ال)?(قسط|اقساط)(\s|$))/;
+const RE_ON_CREDIT = /(اجل|بالاجل|علي الحساب|عالحساب|مدفعناش|مادفعناش|من غير ما ندفع|(^|\s)دين(\s|$))/;
+const RE_INSTALLMENTS = /(تقسيط|بالقسط|(^|\s)[وب]?(ال)?(قسط|اقساط)(\s|$))/;
+
 const RE_ADVANCE = /(^|\s)[وفب]?(سلفه|سلف|سلفيه|السلفه)(\s|$)/;
 const RE_COLLECT = /(حصلنا|حصلت|تحصيل|حصلنا|استلمنا|استلمت|قبضنا|قبضت|اتحصل|عربون|دفعلنا|دفع لنا|دفعولنا|ادانا|ادالنا|جالنا|وصلنا من|دفعه من|قسط من|حول لنا|حولنا من)/;
 const RE_THEY_PAID = /(^|\s)(دفع|دفعوا|حول|حولوا|سدد|سددوا)(\s|$)/;
@@ -343,7 +365,13 @@ export const owingOrders = (s: AppState, customerId: string) =>
 /** Jobs that can move to `stage` (approved → in production → ready). */
 export const stageOrders = (s: AppState, customerId: string | null, stage: Stage) =>
   s.orders
-    .filter((o) => (!customerId || o.customerId === customerId) && o.status === (stage === "in_production" ? "approved" : "in_production"))
+    .filter(
+      (o) =>
+        (!customerId || o.customerId === customerId) &&
+        (stage === "completed"
+          ? o.status === "ready_for_installation" || o.status === "installing"
+          : o.status === (stage === "in_production" ? "approved" : "in_production")),
+    )
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
 /** Jobs materials are reserved/issued for: approved or in production. */
@@ -417,6 +445,9 @@ export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
     allEmployees: false,
     lines: [],
     paidNow: 0,
+    assetName: "",
+    assetCategory: "machines",
+    assetPay: "account",
   };
 }
 
@@ -592,16 +623,22 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
     const q = findQuery(t, text, s);
     if (q) return { type: "query", query: q };
   }
+  const assetWord = amount >= ASSET_MIN_COST && has(t, RE_ASSET_WORD) && !has(t, RE_MONTHLY);
+  const buysAsset = assetWord && has(t, RE_BUY) && !has(t, /(صيانه|تصليح|اصلاح|غيار)/);
   if (hint) kind = hint;
   else if (has(t, RE_END)) {
     kind = "stage";
     stage = "ready_for_installation";
+  } else if (has(t, RE_INSTALLED)) {
+    kind = "stage";
+    stage = "completed";
   } else if (has(t, RE_START)) kind = "stage";
   else if (has(t, RE_ISSUE)) kind = "issue";
   else if (has(t, RE_MATERIALS) && (hasLines || /\n/.test(text)) && !supplier.id) kind = "materials";
   else if (amount > 0 && has(t, RE_CUSTODY)) {
     kind = has(t, RE_CUSTODY_BACK) ? "custodyBack" : has(t, /(من|في)\s+(ال)?عهد/) && has(t, RE_CUSTODY_SPEND) ? "custodySpend" : "custodyOut";
-  } else if (amount > 0 && has(t, RE_MONTHLY) && !has(t, RE_ADVANCE) && !has(t, RE_SALARY)) kind = "obligationAdd";
+  } else if (buysAsset) kind = "asset";
+  else if (amount > 0 && has(t, RE_MONTHLY) && !has(t, RE_ADVANCE) && !has(t, RE_SALARY)) kind = "obligationAdd";
   else if ((obligation.id || obligation.ambiguous.length) && (has(t, RE_PAY) || amount <= 0)) kind = "obligationPay";
   else if (has(t, RE_SALARY) && (has(t, RE_PAY) || /(قبضنا|قبض)/.test(t)) && !has(t, RE_BONUS)) kind = "salary";
   else if (amount > 0 && (has(t, RE_BONUS) || (has(t, RE_DEDUCT) && employee.id))) kind = "payrollAdj";
@@ -615,6 +652,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   else if (amount > 0 && has(t, RE_PAY)) kind = "expense";
   else if (amount <= 0 && has(t, RE_QUERY)) return { type: "position", sections: querySections(t) };
 
+  // Equipment of 5,000 or more is an asset (depreciated), not a month's expense or stock.
+  if ((kind === "expense" || kind === "purchase") && assetWord && (buysAsset || !has(t, RE_NOT_ASSET))) kind = "asset";
   if (!kind) return { type: "unknown", amount };
   // Saving the fingerprint sheet rewrites a month's bonus/deduction, so an
   // overtime or deduction typed here would be silently lost: point to the sheet.
@@ -626,7 +665,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   if (/(^|\s)(امبارح|امس|البارح)(\s|$)/.test(t)) {
     d.date = addDaysISO(todayISO(), -1);
   }
-  d.stage = hint === "stage" ? (has(t, RE_END) ? "ready_for_installation" : "in_production") : stage;
+  d.stage = hint === "stage" ? (has(t, RE_END) ? "ready_for_installation" : has(t, RE_INSTALLED) ? "completed" : "in_production") : stage;
   const ambiguous: string[] = [];
   const named = findMonth(text, "past");
 
@@ -704,6 +743,14 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       d.allEmployees = !employee.id && !employee.ambiguous.length;
       ambiguous.push(...employee.ambiguous);
       break;
+    case "asset": {
+      d.supplierId = supplier.id;
+      ambiguous.push(...supplier.ambiguous);
+      d.assetCategory = assetCategoryOf(t);
+      d.assetPay = has(t, RE_INSTALLMENTS) ? "installment" : has(t, RE_ON_CREDIT) ? "supplier" : "account";
+      d.assetName = assetNameOf(text, s, supplier.id);
+      break;
+    }
     case "purchase": {
       d.supplierId = supplier.id;
       ambiguous.push(...supplier.ambiguous);
@@ -718,6 +765,28 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   d.ambiguous = ambiguous.length ? ambiguous : undefined;
   d.note = text.trim().slice(0, 200);
   return { type: "draft", draft: d };
+}
+
+/** Which kind of fixed asset the words point to (machines when unsure). */
+export function assetCategoryOf(t: string): AssetCategory {
+  if (/(عربيه|سياره|تروسيكل|ونش|موتوسيكل|فان|ميكروباص|نص نقل|ربع نقل)/.test(t)) return "vehicles";
+  if (/(شنيور|صاروخ|عده|عدد|كمبروسر|كمبريسور|مولد|ميزان|سلم|ليزر)/.test(t)) return "tools";
+  if (/(تكييف|كمبيوتر|لابتوب|طابعه|دولاب|ترابيزه|كراسي|كرسي|مكتب|اثاث|شاشه|تلاجه|ثلاجه)/.test(t)) return "furniture";
+  return "machines";
+}
+
+/** The asset's name: the message without the amount, the buying/paying words, the supplier and the account. */
+function assetNameOf(text: string, s: AppState, supplierId: string | null): string {
+  let x = latinDigits(text);
+  const sup = s.suppliers.find((y) => y.id === supplierId)?.name;
+  if (sup) x = x.replace(sup, " ");
+  for (const a of s.accounts) if (a.name.trim().length >= 3) x = x.replace(a.name, " ");
+  x = x
+    .replace(/\d[\d,.]*\s*(?:ألف|الف|آلاف|الاف|ج\.?م|جنيه|ج)?/g, " ")
+    .replace(/(?<=^|\s)(?:اشترينا|اشترنا|اشتريت|اشترى|اشتري|شرينا|جبنا|جبت|بـ|ب|من|عند|على|علي|في|و|كاش|نقدي|نقداً|دفعنا|آجل|اجل|بالآجل|بالاجل|الحساب|حساب|بالتقسيط|تقسيط|بالقسط|أقساط|اقساط|المورد|مورد|بسعر|تمنها|تمنه|سعرها|سعره)(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return x.slice(0, 60);
 }
 
 /** The obligation's name: the message without the amount, the schedule and filler words. */
@@ -793,9 +862,12 @@ export type Missing =
   | "lines"
   | "lineItem"
   | "nothingReserved"
-  | "sameAccount";
+  | "sameAccount"
+  | "assetName"
+  | "assetMin"
+  | "assetInstallment";
 
-const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd"];
+const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset"];
 
 export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   const out: Missing[] = [];
@@ -836,6 +908,13 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   if (d.kind === "salary") {
     if (!d.allEmployees && !d.employeeId) out.push("employee");
     else if (!salaryRows(s, d).length) out.push("nobodyToPay");
+  }
+  if (d.kind === "asset") {
+    if (!d.assetName.trim()) out.push("assetName");
+    if (!(d.amount >= ASSET_MIN_COST)) out.push("assetMin");
+    if (d.assetPay === "installment") out.push("assetInstallment");
+    else if (d.assetPay === "supplier" && !d.supplierId) out.push("supplier");
+    else if (d.assetPay === "account" && !d.accountId && anyAccount) out.push("account");
   }
   if (d.kind === "obligationPay" && !d.obligationId) out.push("obligation");
   if (d.kind === "obligationAdd" && !d.oblName.trim()) out.push("oblName");
@@ -896,6 +975,12 @@ export function position(s: AppState, sections: Section[]): Position {
       .slice(0, 5)
       .map(([id, amount]) => ({ name: name(id), amount }));
 
+  const aging = receivablesAging(s);
+  const lateTop = aging.rows
+    .map((r) => ({ name: s.customers.find((c) => c.id === r.customerId)?.name ?? "—", amount: r.buckets.b30 + r.buckets.b60 + r.buckets.b90, days: r.oldestDays }))
+    .filter((r) => r.amount > 0.005)
+    .slice(0, 5);
+
   return {
     at: new Date().toISOString(),
     cash,
@@ -903,6 +988,9 @@ export function position(s: AppState, sections: Section[]): Position {
     recv: [...byCustomer.values()].reduce((a, x) => a + x, 0),
     recvTop: top(byCustomer, (id) => s.customers.find((c) => c.id === id)?.name ?? "—"),
     recvCount: byCustomer.size,
+    late30: aging.over30,
+    late30Count: aging.over30Customers,
+    lateTop,
     pay: [...bySupplier.values()].reduce((a, x) => a + x, 0),
     payTop: top(bySupplier, (id) => s.suppliers.find((c) => c.id === id)?.name ?? "—"),
     payCount: bySupplier.size,
@@ -1008,7 +1096,7 @@ export function fromAi(ai: AiMoney & { end: boolean }, text: string, s: AppState
   if (p.type !== "draft") return p;
   const d = p.draft;
   if (ai.intent === "stage") {
-    d.stage = ai.end ? "ready_for_installation" : "in_production";
+    d.stage = ai.end ? "ready_for_installation" : has(norm(text), RE_INSTALLED) ? "completed" : "in_production";
     if (d.customerId) {
       const list = stageOrders(s, d.customerId, d.stage);
       d.orderId = list.length === 1 ? list[0].id : null;

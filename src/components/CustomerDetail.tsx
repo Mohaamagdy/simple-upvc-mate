@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { assignCustomer, deleteActivity, logActivity, updateCustomerCrm } from "@/lib/db";
 import { ALL_STAGES, localDay } from "@/lib/crm";
 import { confirmDialog } from "@/lib/confirm";
-import { fmtDate, fmtMoney } from "@/lib/format";
+import { addDaysISO, fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import type { ActivityType, CustomerStage, NextActionType } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -40,9 +40,7 @@ const QUICK_DAYS: { days: number; key: TKey }[] = [
 
 /** Today + n days, as the local YYYY-MM-DD the date input uses. */
 function inDays(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return localDay(d);
+  return addDaysISO(todayISO(), n);
 }
 
 /** "الخميس 3 ديسمبر 2026" / "Thursday 3 December 2026". */

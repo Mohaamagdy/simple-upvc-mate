@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Printer, RotateCcw, SendHorizontal, Sun, Wallet, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
@@ -14,6 +14,7 @@ import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import {
   addAdvance,
   addExpense,
+  addFixedAsset,
   addInventoryItemReturning,
   addObligation,
   addPayment,
@@ -68,6 +69,8 @@ import {
   type Section,
 } from "@/lib/money-bot";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
+import { DEFAULT_LIFE_MONTHS } from "@/lib/fixed-assets";
+import type { AssetCategory } from "@/lib/types";
 import { orderText, shortages, waitingWithStock } from "@/lib/materials";
 import { BAR, GENERAL, barMetres, fmtQty, forJob, isBar, itemLabel, jobProfiles, otherProfile, suggestCode, wholeFor } from "@/lib/stock";
 import { productionReport, type ProductionReport } from "@/lib/production";
@@ -144,6 +147,7 @@ const KINDS: MoneyKind[] = [
   "materials",
   "issue",
   "stage",
+  "asset",
 ];
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
@@ -409,10 +413,34 @@ function MoneyBotPage() {
         const o = st.orders.find((x) => x.id === d.orderId);
         await advanceOrder(d.orderId!, d.stage);
         result = fill(tm("r_stage"), { order: o ? orderLabel(st, o) : "", stage: tm(`st_${d.stage}`) });
+        if (d.stage === "completed" && o && o.total - o.paid > 0.005) result += ` ${fill(tm("r_completedOwes"), { amount: fmtMoney(o.total - o.paid) })}`;
         if (d.stage === "in_production" && d.issueNow && st.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) {
           const n = await issueReserved(d.orderId!, d.date);
           result += ` ${fill(tm("r_issued"), { n })}`;
         }
+        break;
+      }
+      case "asset": {
+        await addFixedAsset({
+          name: d.assetName.trim(),
+          category: d.assetCategory,
+          purchaseDate: d.date,
+          cost: d.amount,
+          salvage: 0,
+          lifeMonths: DEFAULT_LIFE_MONTHS[d.assetCategory],
+          funding: d.assetPay === "supplier" ? "supplier" : "account",
+          accountId: d.assetPay === "account" ? d.accountId : null,
+          obligationId: null,
+          downPayment: 0,
+          supplierId: d.assetPay === "supplier" ? d.supplierId : null,
+          notes: d.note,
+        });
+        result = fill(tm(d.assetPay === "supplier" ? "r_assetCredit" : "r_asset"), {
+          name: d.assetName.trim(),
+          amount: fmtMoney(d.amount),
+          months: DEFAULT_LIFE_MONTHS[d.assetCategory],
+          supplier: name(st.suppliers, d.supplierId),
+        });
         break;
       }
       case "issue": {
@@ -888,6 +916,7 @@ function DraftCard({
   onConfirm: (d: MoneyDraft) => Promise<void>;
   onPrint: (ref: PrintRef) => void;
 }) {
+  const t = useT();
   const [saving, setSaving] = useState(false);
   const d = card.draft;
   const set = (patch: Partial<MoneyDraft>) => onChange({ ...d, ...patch });
@@ -913,7 +942,9 @@ function DraftCard({
                   ? name(s.fixedObligations, d.obligationId)
                   : d.kind === "obligationAdd"
                     ? d.oblName
-                    : name(s.customers, d.customerId);
+                    : d.kind === "asset"
+                      ? d.assetName
+                      : name(s.customers, d.customerId);
     const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
     return (
       <div data-money-card={card.undone ? "undone" : card.status} className="flex flex-wrap items-center gap-2">
@@ -958,7 +989,7 @@ function DraftCard({
   const order = s.orders.find((o) => o.id === d.orderId);
   const needsCustomer = d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue";
   const showAmount = !["stage", "materials", "issue", "salary", "purchase"].includes(d.kind);
-  const showAccount = !NO_ACCOUNT_KINDS.includes(d.kind) || d.kind === "obligationAdd";
+  const showAccount = d.kind === "asset" ? d.assetPay === "account" : !NO_ACCOUNT_KINDS.includes(d.kind) || d.kind === "obligationAdd";
   const custodyAcct = d.person ? custodyAccountOf(s, d.person) : null;
   const people = custodyPeople(s);
   const setLine = (i: number, patch: Partial<Line>) => set({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
@@ -1017,6 +1048,7 @@ function DraftCard({
           >
             <option value="in_production">{tm("st_in_production")}</option>
             <option value="ready_for_installation">{tm("st_ready_for_installation")}</option>
+            <option value="completed">{tm("st_completed")}</option>
           </select>
         </Field>
       )}
@@ -1030,7 +1062,9 @@ function DraftCard({
               {ordersFor(d.customerId).map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.number}
-                  {d.kind === "collect" ? ` — ${tm("outstanding")} ${fmtMoney(o.total - o.paid)}` : ` — ${fmtDate(o.date)}`}
+                  {d.kind === "collect" || (d.kind === "stage" && d.stage === "completed")
+                    ? ` — ${tm("outstanding")} ${fmtMoney(o.total - o.paid)}`
+                    : ` — ${fmtDate(o.date)}`}
                 </option>
               ))}
             </select>
@@ -1062,7 +1096,51 @@ function DraftCard({
         </div>
       )}
 
-      {(d.kind === "supplier" || d.kind === "purchase") && (
+      {d.kind === "stage" && d.stage === "completed" && order && (
+        <p className="text-xs text-muted-foreground" data-completed-owes>
+          {tm("completedHint")}
+          {order.total - order.paid > 0.005 ? ` ${tm("outstanding")}: ${fmtMoney(order.total - order.paid)}` : ""}
+        </p>
+      )}
+
+      {d.kind === "asset" && (
+        <>
+          <Field label={tm("assetName")}>
+            <input data-f="assetName" className={fieldCls} dir="auto" value={d.assetName} disabled={locked} onChange={(e) => set({ assetName: e.target.value })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label={tm("assetCategory")}>
+              <select data-f="assetCategory" className={fieldCls} value={d.assetCategory} disabled={locked} onChange={(e) => set({ assetCategory: e.target.value as AssetCategory })}>
+                {(["machines", "vehicles", "tools", "furniture"] as AssetCategory[]).map((c) => (
+                  <option key={c} value={c}>
+                    {t(`assetCat_${c}` as TKey)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={tm("assetPay")}>
+              <select data-f="assetPay" className={fieldCls} value={d.assetPay} disabled={locked} onChange={(e) => set({ assetPay: e.target.value as MoneyDraft["assetPay"] })}>
+                <option value="account">{t("fundAccount")}</option>
+                <option value="supplier">{t("fundSupplier")}</option>
+                <option value="installment">{t("fundInstallment")}</option>
+              </select>
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground" data-asset-hint>
+            {fill(tm("assetHint"), { months: DEFAULT_LIFE_MONTHS[d.assetCategory], monthly: fmtMoney(d.amount / DEFAULT_LIFE_MONTHS[d.assetCategory]) })}
+          </p>
+          {d.assetPay === "installment" && (
+            <p className={warnCls} data-asset-installment>
+              {tm("assetInstallmentHint")}{" "}
+              <Link to="/assets" className="underline">
+                {t("assets")}
+              </Link>
+            </p>
+          )}
+        </>
+      )}
+
+      {(d.kind === "supplier" || d.kind === "purchase" || (d.kind === "asset" && d.assetPay === "supplier")) && (
         <Field label={tm("supplier")}>
           <select data-f="supplier" className={fieldCls} value={d.supplierId ?? ""} disabled={locked} onChange={(e) => set({ supplierId: e.target.value || null, ambiguous: undefined })}>
             {!d.supplierId && <option value="">{tm("choose")}</option>}
@@ -1511,6 +1589,23 @@ function PositionCard({ p, tm }: { p: Position; tm: (k: MoneyTKey) => string }) 
         <div>
           {row(`${tm("recv")} · ${fill(tm("customersN"), { n: p.recvCount })}`, p.recv, true, "recv")}
           {list(p.recvTop)}
+          {p.late30 > 0.005 ? (
+            <div className="mt-2 rounded-md bg-destructive/10 p-2 text-destructive" data-pos-late>
+              {row(`${tm("late30")} · ${fill(tm("customersN"), { n: p.late30Count })}`, p.late30, true, "late30")}
+              <div className="mt-1 space-y-0.5 ps-3 text-xs">
+                {p.lateTop.map((x, i) => (
+                  <div key={i} className="flex justify-between gap-3">
+                    <span className="truncate">
+                      {x.name} · {fill(tm("lateDays"), { n: x.days })}
+                    </span>
+                    <span dir="ltr">{fmtMoney(x.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            p.recv > 0.005 && <p className="mt-1 text-xs text-success" data-pos-late="none">{tm("noLate30")}</p>
+          )}
         </div>
       )}
       {show("pay") && (
