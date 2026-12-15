@@ -5,7 +5,8 @@ import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { exportReportXlsx, isoDay, periodLabel, printReport, type ReportModel } from "@/lib/report-export";
 import { ChevronDown, FileSpreadsheet, Lock, LockOpen, Printer } from "lucide-react";
-import { closeMonth, reopenMonth } from "@/lib/db";
+import { closeMonth, reopenMonth, updateCompany } from "@/lib/db";
+import { jobOperatingCost, manualOperatingRate, operatingRate } from "@/lib/operating-cost";
 import { confirmDialog } from "@/lib/confirm";
 import { expensesByCategory, payrollByEmployee } from "@/lib/expense-report";
 import { toast } from "sonner";
@@ -106,7 +107,21 @@ function Reports() {
   ].filter(([, v]) => Math.abs(v as number) >= 0.005) as [string, number][];
   const balanced = Math.abs(rec.difference) < 1;
   const fc = useMemo(() => cashForecast(s), [s]);
-  const jobs = useMemo(() => orderProfitability(s, period), [s, period]);
+  const op = useMemo(() => operatingRate(s), [s]);
+  // Each job with its share of the workshop's running cost (m² × rate per m²).
+  const jobs = useMemo(
+    () => orderProfitability(s, period).map((j) => ({ ...j, op: jobOperatingCost(j.order, op.rate, j.grossProfit) })),
+    [s, period, op.rate],
+  );
+  const [manualRate, setManualRate] = useState(() => String(manualOperatingRate(s) || ""));
+  const saveManualRate = async () => {
+    try {
+      await updateCompany({ quoteConfig: { ...(s.company.quoteConfig ?? {}), operatingRatePerM2: Number(manualRate) || 0 } as typeof s.company.quoteConfig });
+      toast.success(t("done"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
   // Payroll split into base / overtime / lateness / other (0039).
   const payRows = useMemo(() => payrollRowsIn(s, period), [s, period]);
   const pay = useMemo(() => payrollTotals(payRows), [payRows]);
@@ -269,7 +284,7 @@ function Reports() {
     m.sections.push({
       title: t("jobProfitability"),
       table: {
-        headers: [t("orderNumber"), t("customer"), t("total"), t("costFromStock"), t("costDirectPurchases"), t("costJobExpenses"), t("grossProfit"), t("margin")],
+        headers: [t("orderNumber"), t("customer"), t("total"), t("costFromStock"), t("costDirectPurchases"), t("costJobExpenses"), t("grossProfit"), t("margin"), t("jobOperating"), t("jobNetProfit"), t("netMarginCol")],
         rows: jobs.map((j) => [
           j.order.number,
           custName(j.order.customerId),
@@ -279,6 +294,9 @@ function Reports() {
           j.expensesCost,
           j.grossProfit,
           j.spent === 0 ? t("noCostsYet") : `${(j.grossMargin * 100).toFixed(0)}%`,
+          j.op ? j.op.operating : "—",
+          j.op ? j.op.netProfit : "—",
+          j.op ? `${(j.op.netMargin * 100).toFixed(0)}%` : "—",
         ]),
         footer: [
           t("total"), "",
@@ -287,6 +305,9 @@ function Reports() {
           jobs.reduce((a, j) => a + j.directPurchasesCost, 0),
           jobs.reduce((a, j) => a + j.expensesCost, 0),
           jobs.reduce((a, j) => a + j.grossProfit, 0),
+          "",
+          jobs.reduce((a, j) => a + (j.op?.operating ?? 0), 0),
+          jobs.reduce((a, j) => a + (j.op?.netProfit ?? 0), 0),
           "",
         ],
       },
@@ -850,6 +871,57 @@ function Reports() {
         </div>
       )}
 
+      {/* ---- Operating cost per m²: the workshop's running cost shared over the metres delivered ---- */}
+      <h2 className="mt-8 mb-1 font-semibold">{t("operatingCost")}</h2>
+      <p className="mb-3 text-xs text-muted-foreground">{t("operatingCostHint")}</p>
+      <div className="card-surface p-4" data-operating-cost={op.source ?? "none"}>
+        {op.source !== "actual" && (
+          <p className="mb-3 rounded-md bg-amber-500/10 p-2 text-sm text-amber-700 dark:text-amber-400" data-op-nodata>
+            {op.source === "manual" ? t("opManualUsed") : t("opNoData")}
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard
+            label={t("operatingRate")}
+            value={op.rate != null ? fmtMoney(op.rate) : "—"}
+            tone="primary"
+          />
+          <StatCard
+            label={t("minPricePerM2")}
+            value={op.minPricePerM2 != null ? fmtMoney(op.minPricePerM2) : "—"}
+            hint={t("minPriceHint")}
+            tone="warning"
+          />
+          <StatCard label={t("avgPricePerM2")} value={op.pricePerM2 != null ? fmtMoney(op.pricePerM2) : "—"} />
+          <StatCard
+            label={t("breakevenM2")}
+            value={op.breakevenM2 != null ? `${Math.ceil(op.breakevenM2)} ${t("m2Unit")}` : "—"}
+            hint={t("breakevenHint")}
+            tone="info"
+          />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground" data-op-breakdown>
+          <span>{op.months[0]} → {op.months[op.months.length - 1]}</span>
+          <span>{t("opPayroll")}: {fmtMoney(op.payroll)}</span>
+          <span>{t("opOverhead")}: {fmtMoney(op.overhead)}</span>
+          <span>{t("depreciation")}: {fmtMoney(op.depreciation)}</span>
+          <span>{t("monthlyWorkshopCost")}: {fmtMoney(op.monthlyPool)}</span>
+          {op.directPerM2 != null && <span>{t("directPerM2")}: {fmtMoney(op.directPerM2)}</span>}
+          <span>{t("opDeliveredArea")}: {op.area.toFixed(1)} {t("m2Unit")} ({op.jobsCount} {t("opJobs")})</span>
+        </div>
+        {isPartner && op.source !== "actual" && (
+          <div className="mt-3 flex flex-wrap items-end gap-2" data-op-manual>
+            <div>
+              <Label>{t("opManualRate")}</Label>
+              <Input type="number" min={0} className="w-40" value={manualRate} onChange={(e) => setManualRate(e.target.value)} />
+            </div>
+            <Button size="sm" variant="outline" onClick={() => void saveManualRate()} data-op-manual-save>
+              {t("save")}
+            </Button>
+          </div>
+        )}
+      </div>
+
       {/* ---- Job profitability: full cost per job, worst margin first (0023) ---- */}
       <h2 className="mt-8 mb-1 font-semibold">{t("jobProfitability")}</h2>
       <p className="mb-3 text-xs text-muted-foreground">{t("jobProfitabilityHint")}</p>
@@ -868,6 +940,9 @@ function Reports() {
                 <th className="p-3 text-start">{t("costJobExpenses")}</th>
                 <th className="p-3 text-start">{t("grossProfit")}</th>
                 <th className="p-3 text-start">{t("margin")}</th>
+                <th className="p-3 text-start">{t("jobOperating")}</th>
+                <th className="p-3 text-start">{t("jobNetProfit")}</th>
+                <th className="p-3 text-start">{t("netMarginCol")}</th>
               </tr>
             </thead>
             <tbody>
@@ -885,6 +960,19 @@ function Reports() {
                   <td className={`p-3 ${j.spent === 0 ? "text-muted-foreground" : j.grossMargin < 0.15 ? "font-semibold text-destructive" : ""}`}>
                     {j.spent === 0 ? t("noCostsYet") : `${(j.grossMargin * 100).toFixed(0)}%`}
                   </td>
+                  {j.op ? (
+                    <>
+                      <td className="p-3 text-muted-foreground" data-job-op>{fmtMoney(j.op.operating)}</td>
+                      <td className={`p-3 font-semibold ${j.op.netProfit < 0 ? "text-destructive" : "text-success"}`} data-job-net>
+                        {fmtMoney(j.op.netProfit)}
+                      </td>
+                      <td className={`p-3 ${j.op.netMargin < 0.05 ? "font-semibold text-destructive" : ""}`}>{(j.op.netMargin * 100).toFixed(0)}%</td>
+                    </>
+                  ) : (
+                    <td className="p-3 text-xs text-muted-foreground" colSpan={3}>
+                      {op.rate == null ? "—" : t("noArea")}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

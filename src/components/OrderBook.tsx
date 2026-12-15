@@ -1,4 +1,5 @@
 import { ReferrerTag } from "@/components/ReferrerPicker";
+import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -672,6 +673,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     () => (id ? orderCost(s, id) : null),
     [s, id],
   );
+  // Its share of the workshop's running cost (wages, rent, depreciation) by m².
+  const opRate = useMemo(() => operatingRate(s).rate, [s]);
   const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
@@ -1156,6 +1159,27 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
               </div>
             </div>
           </div>
+
+          {(() => {
+            const op = jobOperatingCost(order, opRate, cost.grossProfit);
+            if (!op) return null;
+            return (
+              <div className="mb-3 grid grid-cols-2 gap-3 text-sm" data-order-op>
+                <div className="rounded-lg border p-2.5">
+                  <div className="text-xs text-muted-foreground">
+                    {t("jobOperating")} · {op.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(opRate ?? 0)}
+                  </div>
+                  <div className="font-semibold">{fmtMoney(op.operating)}</div>
+                </div>
+                <div className="rounded-lg border p-2.5">
+                  <div className="text-xs text-muted-foreground">{t("jobNetProfit")}</div>
+                  <div className={`font-semibold ${op.netProfit < 0 ? "text-destructive" : "text-success"}`}>
+                    {fmtMoney(op.netProfit)} · {(op.netMargin * 100).toFixed(0)}%
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Where the cost came from (0023). */}
           <div className="mb-3 grid gap-2 text-sm sm:grid-cols-3">
