@@ -31,6 +31,7 @@ const KIND_LABEL: Record<LedgerKind, TKey> = {
   advance_repayment: "kAdvanceRepayment",
   asset_purchase: "kAssetPurchase",
   asset_sale: "kAssetSale",
+  other_income: "kOtherIncome",
 };
 
 export interface MonthClose {
@@ -230,6 +231,7 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
           ...(pl.depreciation !== 0 ? [[t("depreciation"), r2(pl.depreciation)] as [string, number]] : []),
           ...(pl.financeCost !== 0 ? [[t("financeCost"), r2(pl.financeCost)] as [string, number]] : []),
           ...(pl.assetDisposalGain !== 0 ? [[t("assetDisposalGain"), r2(pl.assetDisposalGain)] as [string, number]] : []),
+          ...(pl.otherIncome !== 0 ? [[t("otherIncome"), r2(pl.otherIncome)] as [string, number]] : []),
           [t("netProfit"), pl.netProfit],
           [t("contracted"), pl.contracted],
         ],

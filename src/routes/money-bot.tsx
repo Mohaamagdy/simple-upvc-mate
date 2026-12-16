@@ -15,6 +15,7 @@ import {
   addAdvance,
   addExpense,
   addFixedAsset,
+  addOtherIncome,
   addInventoryItemReturning,
   addObligation,
   addPayment,
@@ -154,6 +155,7 @@ const KINDS: MoneyKind[] = [
   "issue",
   "stage",
   "asset",
+  "otherIncome",
 ];
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
@@ -474,6 +476,25 @@ function MoneyBotPage() {
           amount: fmtMoney(d.amount),
           months: DEFAULT_LIFE_MONTHS[d.assetCategory],
           supplier: name(st.suppliers, d.supplierId),
+        });
+        break;
+      }
+      case "otherIncome": {
+        const oid = await addOtherIncome({
+          date: d.date,
+          kind: d.oiKind,
+          amount: d.amount,
+          tons: d.oiKind === "scrap" && d.tons > 0 ? d.tons : undefined,
+          pricePerTon: d.oiKind === "scrap" && d.tons > 0 && d.pricePerTon > 0 ? d.pricePerTon : undefined,
+          accountId: d.accountId!,
+          note: d.note,
+        });
+        const row = getState().otherIncome.find((x) => x.id === oid);
+        result = fill(tm("r_otherIncome"), {
+          what: t(d.oiKind === "scrap" ? "oiScrap" : "oiOther"),
+          amount: fmtMoney(d.amount),
+          account: name(st.accounts, d.accountId),
+          no: row?.voucherNo ?? "—",
         });
         break;
       }
@@ -996,7 +1017,9 @@ function DraftCard({
                     ? d.oblName
                     : d.kind === "asset"
                       ? d.assetName
-                      : name(s.customers, d.customerId);
+                      : d.kind === "otherIncome"
+                        ? t(d.oiKind === "scrap" ? "oiScrap" : "oiOther")
+                        : name(s.customers, d.customerId);
     const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
     return (
       <div data-money-card={card.undone ? "undone" : card.status} className="flex flex-wrap items-center gap-2">
@@ -1153,6 +1176,53 @@ function DraftCard({
           {tm("completedHint")}
           {order.total - order.paid > 0.005 ? ` ${tm("outstanding")}: ${fmtMoney(order.total - order.paid)}` : ""}
         </p>
+      )}
+
+      {d.kind === "otherIncome" && (
+        <>
+          <Field label={t("otherIncomeKind")}>
+            <select data-f="oiKind" className={fieldCls} value={d.oiKind} disabled={locked} onChange={(e) => set({ oiKind: e.target.value as MoneyDraft["oiKind"] })}>
+              <option value="scrap">{t("oiScrap")}</option>
+              <option value="other">{t("oiOther")}</option>
+            </select>
+          </Field>
+          {d.oiKind === "scrap" && (
+            <div className="grid grid-cols-2 gap-2">
+              <Field label={t("oiTons")}>
+                <input
+                  data-f="tons"
+                  type="number"
+                  min={0}
+                  step="0.001"
+                  className={fieldCls}
+                  value={d.tons || ""}
+                  disabled={locked}
+                  onChange={(e) => {
+                    const tons = Math.max(0, Number(e.target.value) || 0);
+                    set({ tons, ...(tons > 0 && d.pricePerTon > 0 ? { amount: Math.round(tons * d.pricePerTon * 100) / 100 } : {}) });
+                  }}
+                />
+              </Field>
+              <Field label={t("oiPricePerTon")}>
+                <input
+                  data-f="pricePerTon"
+                  type="number"
+                  min={0}
+                  className={fieldCls}
+                  value={d.pricePerTon || ""}
+                  disabled={locked}
+                  onChange={(e) => {
+                    const pricePerTon = Math.max(0, Number(e.target.value) || 0);
+                    set({ pricePerTon, ...(d.tons > 0 && pricePerTon > 0 ? { amount: Math.round(d.tons * pricePerTon * 100) / 100 } : {}) });
+                  }}
+                />
+              </Field>
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground" data-oi-hint>
+            {tm("oiHint")}
+          </p>
+        </>
       )}
 
       {d.kind === "asset" && (

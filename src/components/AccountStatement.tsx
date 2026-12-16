@@ -27,6 +27,7 @@ export const KIND_LABEL: Record<LedgerKind, TKey> = {
   advance_repayment: "kAdvanceRepayment",
   asset_purchase: "kAssetPurchase",
   asset_sale: "kAssetSale",
+  other_income: "kOtherIncome",
 };
 
 /**

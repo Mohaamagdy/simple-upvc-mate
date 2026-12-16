@@ -24,7 +24,8 @@ export type LedgerKind =
   | "advance" // advance handed to an employee
   | "advance_repayment" // employee paid an advance back in cash
   | "asset_purchase" // a machine / vehicle bought (or its down payment)
-  | "asset_sale"; // an asset sold
+  | "asset_sale" // an asset sold
+  | "other_income"; // scrap sold, or other money in that is not a sale (0056)
 
 export interface LedgerEntry {
   id: string;
@@ -98,6 +99,20 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       accountId: e.accountId ?? null,
       label: e.category,
       note: e.description,
+    });
+  }
+
+  // Other income (0056): scrap sold by the ton, or other.
+  for (const x of s.otherIncome ?? []) {
+    entries.push({
+      id: `oinc-${x.id}`,
+      date: x.date,
+      kind: "other_income",
+      direction: "in",
+      amount: x.amount,
+      accountId: x.accountId,
+      label: x.tons ? `${x.tons} t` : "—",
+      note: x.note,
     });
   }
 

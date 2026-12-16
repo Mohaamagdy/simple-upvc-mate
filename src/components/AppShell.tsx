@@ -95,7 +95,8 @@ type NavKey =
   | "fixedAssets"
   | "settings"
   | "purchases"
-  | "employees";
+  | "employees"
+  | "otherIncome";
 
 type NavItem = {
   to: string;
@@ -167,6 +168,7 @@ const navGroups: NavGroup[] = [
         tabs: [
           { to: "/expenses", key: "expenses" },
           { to: "/obligations", key: "obligations" },
+          { to: "/other-income", key: "otherIncome" },
         ],
       },
       {

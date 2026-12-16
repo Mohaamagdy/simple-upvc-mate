@@ -1,4 +1,4 @@
-import type { AppState, AssetCategory, ObligationKind, Order } from "./types";
+import type { AppState, AssetCategory, ObligationKind, Order, OtherIncomeKind } from "./types";
 import { ASSET_MIN_COST } from "./fixed-assets";
 import { isOpen, isSold } from "./finance";
 import { wholeFor } from "./stock";
@@ -35,7 +35,8 @@ export type MoneyKind =
   | "purchase"
   | "materials"
   | "issue"
-  | "asset";
+  | "asset"
+  | "otherIncome";
 /** completed = installed and handed over: revenue and the last payment fall due then. */
 export type Stage = "in_production" | "ready_for_installation" | "completed";
 
@@ -86,6 +87,10 @@ export interface MoneyDraft {
   assetName: string;
   assetCategory: AssetCategory;
   assetPay: "account" | "supplier" | "installment";
+  /** otherIncome: scrap (sold by the ton) or anything else; tons and price per ton are optional. */
+  oiKind: OtherIncomeKind;
+  tons: number;
+  pricePerTon: number;
   /** Names that matched more than one record: the card asks which. */
   ambiguous?: string[];
 }
@@ -419,6 +424,26 @@ function pickOne<T extends { id: string }>(text: string, items: T[], name: (x: T
   return m.length === 1 ? { id: m[0].id, ambiguous: [] as string[] } : { id: null, ambiguous: m.map((x) => x.id) };
 }
 
+/** Scrap sold, or another income outside sales ("بعنا إسكراب بـ 3000 كاش"). */
+const RE_SCRAP = /(اسكراب|سكراب|اسكرب|خرده|scrap)/;
+const RE_OTHER_INCOME = /(اسكراب|سكراب|اسكرب|خرده|scrap|ايراد(ات)?\s+(اخر|اخري|تانيه|تاني)|دخل\s+(اخر|تاني))/;
+const RE_BOUGHT = /(اشترينا|شرينا|اشتري|شراء)/;
+const num = (v: string, k?: string) => Number(v) * (k ? 1000 : 1);
+
+/** "2 طن" / "نص طن" / "500 كيلو" and "الطن بـ 6000" from a normalised message. */
+export function otherIncomeWeights(t: string): { tons: number; pricePerTon: number } {
+  let tons = 0;
+  const tm = t.match(/(\d+(?:\.\d+)?)\s*(?:طن|اطنان|ton|t)(?![\p{L}])/u);
+  const km = t.match(/(\d+(?:\.\d+)?)\s*(?:كيلو|كجم|كيلوجرام|kg)(?![\p{L}])/u);
+  if (tm) tons = Number(tm[1]);
+  else if (/(^|\s)(نص|نصف)\s*طن/.test(t)) tons = 0.5;
+  else if (/(^|\s)ربع\s*طن/.test(t)) tons = 0.25;
+  else if (/(^|\s)طن(\s|$)/.test(t)) tons = 1;
+  else if (km) tons = Number(km[1]) / 1000;
+  const pm = t.match(/(?:الطن|سعر\s+الطن)\s*(?:ب|بسعر|بـ)?\s*(\d+(?:\.\d+)?)\s*(الف|الاف|k)?/);
+  return { tons: Math.round(tons * 1000) / 1000, pricePerTon: pm ? num(pm[1], pm[2]) : 0 };
+}
+
 export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
   return {
     kind,
@@ -448,6 +473,9 @@ export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
     assetName: "",
     assetCategory: "machines",
     assetPay: "account",
+    oiKind: "scrap",
+    tons: 0,
+    pricePerTon: 0,
   };
 }
 
@@ -638,6 +666,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   else if (amount > 0 && has(t, RE_CUSTODY)) {
     kind = has(t, RE_CUSTODY_BACK) ? "custodyBack" : has(t, /(من|في)\s+(ال)?عهد/) && has(t, RE_CUSTODY_SPEND) ? "custodySpend" : "custodyOut";
   } else if (buysAsset) kind = "asset";
+  else if (amount > 0 && has(t, RE_OTHER_INCOME) && !has(t, RE_BOUGHT)) kind = "otherIncome";
   else if (amount > 0 && has(t, RE_MONTHLY) && !has(t, RE_ADVANCE) && !has(t, RE_SALARY)) kind = "obligationAdd";
   else if ((obligation.id || obligation.ambiguous.length) && (has(t, RE_PAY) || amount <= 0)) kind = "obligationPay";
   else if (has(t, RE_SALARY) && (has(t, RE_PAY) || /(قبضنا|قبض)/.test(t)) && !has(t, RE_BONUS)) kind = "salary";
@@ -749,6 +778,16 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       d.assetCategory = assetCategoryOf(t);
       d.assetPay = has(t, RE_INSTALLMENTS) ? "installment" : has(t, RE_ON_CREDIT) ? "supplier" : "account";
       d.assetName = assetNameOf(text, s, supplier.id);
+      break;
+    }
+    case "otherIncome": {
+      d.oiKind = has(t, RE_SCRAP) ? "scrap" : "other";
+      const w = otherIncomeWeights(t);
+      d.tons = w.tons;
+      if (w.tons > 0 && w.pricePerTon > 0) {
+        d.pricePerTon = w.pricePerTon;
+        d.amount = Math.round(w.tons * w.pricePerTon * 100) / 100;
+      } else if (w.tons > 0 && amount > 0) d.pricePerTon = Math.round((amount / w.tons) * 100) / 100;
       break;
     }
     case "purchase": {
@@ -1042,6 +1081,7 @@ const AI_INTENT: Record<string, AiMoney["intent"]> = {
   salary: "salary",
   overtime: "payrollAdj",
   obligation_pay: "obligationPay",
+  other_income: "otherIncome",
 };
 
 /** Only for a message the local reader could not understand, a voice note or an invoice photo. */

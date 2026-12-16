@@ -201,6 +201,7 @@ function Reports() {
     if (pl.depreciation !== 0) pnl.push([t("depreciation"), pl.depreciation]);
     if (pl.financeCost !== 0) pnl.push([t("financeCost"), pl.financeCost]);
     if (pl.assetDisposalGain !== 0) pnl.push([t("assetDisposalGain"), pl.assetDisposalGain]);
+    if (pl.otherIncome !== 0) pnl.push([t("otherIncome"), pl.otherIncome]);
     pnl.push([t("netProfit"), pl.netProfit], [t("totalCollections"), pl.collected], [t("contracted"), pl.contracted], [t("pipelineValue"), pl.pipeline]);
     m.sections.push({ title: t("netProfitReport"), kv: pnl, note: t("revenueRuleNote") });
     m.sections.push({
@@ -608,6 +609,11 @@ function Reports() {
             value={fmtMoney(pl.assetDisposalGain)}
             tone={pl.assetDisposalGain > 0 ? "success" : "destructive"}
           />
+        )}
+        {pl.otherIncome !== 0 && (
+          <div data-pl-other-income>
+            <StatCard label={t("otherIncome")} value={fmtMoney(pl.otherIncome)} tone="success" hint={t("otherIncomeHint")} />
+          </div>
         )}
         <StatCard
           label={t("netProfit")}

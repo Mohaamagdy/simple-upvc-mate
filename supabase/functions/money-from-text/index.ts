@@ -47,6 +47,7 @@ const INTENTS = [
   "salary",
   "overtime",
   "obligation_pay",
+  "other_income",
   "other",
 ];
 
@@ -77,7 +78,7 @@ const SCHEMA = {
 };
 
 const prompt = (cats: string[]) => `You read one short message (Egyptian Arabic) from the accountant of a uPVC windows workshop and say which entry it is.
-intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier against what we owe), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), purchase (we bought materials/goods from a supplier, or a supplier invoice photo), custody_out (cash handed to an employee as عهدة), custody_spend (an employee spent from his عهدة), custody_back (an employee returned عهدة money), salary (salaries paid), overtime (overtime/bonus/deduction on an employee's salary), obligation_pay (paid a fixed monthly obligation such as rent or an installment), other.
+intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier against what we owe), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), purchase (we bought materials/goods from a supplier, or a supplier invoice photo), custody_out (cash handed to an employee as عهدة), custody_spend (an employee spent from his عهدة), custody_back (an employee returned عهدة money), salary (salaries paid), overtime (overtime/bonus/deduction on an employee's salary), obligation_pay (paid a fixed monthly obligation such as rent or an installment), other_income (money WE received that is not from a customer, mainly selling scrap/إسكراب/خردة; the amount is the total received), other.
 amount: the money amount as a number (for a purchase: the invoice total). party: the person's or company's name exactly as said or printed (for a purchase: the supplier; no title like "العميل"/"المورد"). category (expense/custody_spend only) exactly from ${JSON.stringify(cats)} or "". months (advance only). items (purchase only): each line with its name as written, quantity and unit price. Never invent a name, a line or an amount.`;
 
 Deno.serve(async (req: Request) => {

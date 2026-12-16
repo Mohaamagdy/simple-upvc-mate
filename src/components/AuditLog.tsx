@@ -40,6 +40,7 @@ const TABLES: Record<string, { ar: string; en: string }> = {
   orders: { ar: "الطلبات", en: "Orders" },
   payments: { ar: "تحصيلات العملاء", en: "Customer payments" },
   expenses: { ar: "المصروفات", en: "Expenses" },
+  other_income: { ar: "إيرادات أخرى", en: "Other income" },
   supplier_payments: { ar: "مدفوعات الموردين", en: "Supplier payments" },
   payroll_entries: { ar: "المرتبات", en: "Payroll" },
   accounts: { ar: "الحسابات", en: "Accounts" },

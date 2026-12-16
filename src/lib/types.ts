@@ -450,6 +450,22 @@ export interface Expense {
   voucherNo?: number | null;
 }
 
+/** Other income (0056): money in that is not a sale — scrap sold by the ton, or other. */
+export type OtherIncomeKind = "scrap" | "other";
+export interface OtherIncome {
+  id: string;
+  date: string;
+  kind: OtherIncomeKind;
+  amount: number;
+  /** Scrap: tons sold and the price per ton (optional). */
+  tons?: number | null;
+  pricePerTon?: number | null;
+  accountId: string;
+  note: string;
+  /** Receipt number, set by the database. */
+  voucherNo?: number | null;
+}
+
 export type ObligationKind = "rent" | "installment" | "subscription" | "other";
 
 /** A cost due every month: rent, an asset installment, a subscription (0037). Salaries are not listed: they come from the employees. */
@@ -650,6 +666,8 @@ export interface AppState {
   purchases: Purchase[];
   supplierPayments: SupplierPayment[];
   expenses: Expense[];
+  /** Partners and the accountant only (0056). */
+  otherIncome: OtherIncome[];
   employees: Employee[];
   payroll: PayrollEntry[];
   advances: EmployeeAdvance[];

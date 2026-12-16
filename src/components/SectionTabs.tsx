@@ -18,24 +18,28 @@ export interface SectionTab {
 export function SectionTabs({ tabs }: { tabs: SectionTab[] }) {
   if (tabs.length < 2) return null;
   return (
-    <nav className="mb-4 -mt-1 flex gap-1 overflow-x-auto border-b border-border" data-section-tabs>
-      {tabs.map((tb) => (
-        <Link
-          key={tb.id}
-          to={tb.to}
-          search={tb.search ?? {}}
-          data-tab={tb.id}
-          aria-current={tb.active ? "page" : undefined}
-          className={cn(
-            "-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors",
-            tb.active
-              ? "border-[color:var(--brand-gold)] font-semibold text-foreground"
-              : "border-transparent text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {tb.label}
-        </Link>
-      ))}
+    // A segmented bar: the open tab filled gold, the others plain on grey. No
+    // negative margins, so the bar never overflows into a stray scrollbar.
+    <nav className="mb-5 max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-section-tabs>
+      <div className="inline-flex gap-1 rounded-xl border border-border bg-muted p-1 shadow-sm">
+        {tabs.map((tb) => (
+          <Link
+            key={tb.id}
+            to={tb.to}
+            search={tb.search ?? {}}
+            data-tab={tb.id}
+            aria-current={tb.active ? "page" : undefined}
+            className={cn(
+              "whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+              tb.active
+                ? "bg-primary text-primary-foreground shadow"
+                : "text-foreground/70 hover:bg-background hover:text-foreground",
+            )}
+          >
+            {tb.label}
+          </Link>
+        ))}
+      </div>
     </nav>
   );
 }

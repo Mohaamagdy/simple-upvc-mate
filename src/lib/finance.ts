@@ -228,6 +228,8 @@ export interface ProfitAndLoss {
   financeCost: number;
   /** Assets sold or scrapped: price − book value (negative = a loss). */
   assetDisposalGain: number;
+  /** Scrap sold and other money in that is not a sale (0056): below the operating profit. */
+  otherIncome: number;
   netProfit: number;
   /** Money bought in this period — cash-flow context, NOT a cost of sales. */
   purchases: number;
@@ -294,6 +296,7 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     .filter((tr) => tr.fee > 0 && inPeriod(tr.date, p))
     .reduce((a, tr) => a + tr.fee, 0);
   const fa = assetsInPeriod(s, p);
+  const otherIncome = (s.otherIncome ?? []).filter((x) => inPeriod(x.date, p)).reduce((a, x) => a + x.amount, 0);
 
   return {
     revenue,
@@ -310,9 +313,10 @@ export function profitAndLoss(s: AppState, p: Period): ProfitAndLoss {
     depreciation: fa.depreciation,
     financeCost: fa.financeCost,
     assetDisposalGain: fa.disposalGain,
+    otherIncome,
     netProfit:
       grossProfit - expenses - payroll - loss - cashShortage - transferFees -
-      fa.depreciation - fa.financeCost + fa.disposalGain,
+      fa.depreciation - fa.financeCost + fa.disposalGain + otherIncome,
     purchases,
     collected,
   };

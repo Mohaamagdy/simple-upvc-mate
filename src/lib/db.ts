@@ -32,6 +32,7 @@ import type {
   PurchaseAttachment,
   SupplierPayment,
   Expense,
+  OtherIncome,
   Employee,
   PayrollEntry,
   EmployeeAdvance,
@@ -226,6 +227,18 @@ const mapExpense = (r: any): Expense => ({
   orderId: r.order_id ?? null,
   obligationId: r.obligation_id ?? null,
   obligationMonth: r.obligation_month ?? null,
+  voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
+});
+
+const mapOtherIncome = (r: any): OtherIncome => ({
+  id: r.id,
+  date: r.date,
+  kind: r.kind === "other" ? "other" : "scrap",
+  amount: Number(r.amount),
+  tons: r.tons == null ? null : Number(r.tons),
+  pricePerTon: r.price_per_ton == null ? null : Number(r.price_per_ton),
+  accountId: r.account_id,
+  note: r.note ?? "",
   voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
 });
 
@@ -470,6 +483,7 @@ async function refreshForTechnician(): Promise<void> {
     purchases: [],
     supplierPayments: [],
     expenses: [],
+    otherIncome: [],
     employees: [],
     payroll: [],
     advances: [],
@@ -509,7 +523,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -545,9 +559,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("referrers", "name"),
     selectAll("closed_months", "month"),
     selectAll("fixed_assets", "purchase_date"),
+    selectAll("other_income", "date"),
   ]);
 
-  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets];
+  const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
   const firstError = all.find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
 
@@ -702,6 +717,7 @@ export async function refreshAll(): Promise<void> {
     purchases,
     supplierPayments,
     expenses: (exps.data ?? []).map(mapExpense),
+    otherIncome: (oinc.data ?? []).map(mapOtherIncome),
     employees: (emps.data ?? []).map(mapEmployee),
     payroll: (roll.data ?? []).map(mapPayroll),
     advances: (advs.data ?? []).map(mapAdvance),
@@ -1485,6 +1501,37 @@ export async function addExpense(e: Omit<Expense, "id">): Promise<string> {
 
 export async function deleteExpense(id: string) {
   const { error } = await supabase.from("expenses").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- other income (0056) ----------
+
+const otherIncomeRow = (x: Omit<OtherIncome, "id" | "voucherNo">) => ({
+  date: x.date,
+  kind: x.kind,
+  amount: x.amount,
+  tons: x.tons ?? null,
+  price_per_ton: x.pricePerTon ?? null,
+  account_id: x.accountId,
+  note: x.note.trim(),
+});
+
+export async function addOtherIncome(x: Omit<OtherIncome, "id" | "voucherNo">): Promise<string> {
+  const { data, error } = await supabase.from("other_income").insert(otherIncomeRow(x)).select("id").single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
+}
+
+export async function updateOtherIncome(id: string, x: Omit<OtherIncome, "id" | "voucherNo">) {
+  const { error } = await supabase.from("other_income").update(otherIncomeRow(x)).eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+export async function deleteOtherIncome(id: string) {
+  const { error } = await supabase.from("other_income").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }
