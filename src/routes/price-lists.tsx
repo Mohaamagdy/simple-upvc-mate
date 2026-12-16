@@ -7,7 +7,7 @@ import { renameStockProfile, updateCompany } from "@/lib/db";
 import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
-import { MESH_TYPES, TURN_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
+import { MESH_TYPES, SASH_TYPE_NAME, TURN_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
 import type { MeshType, PriceList, PricedOption, QuoteConfig, TurnType, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -374,8 +374,8 @@ function PriceListsPage() {
                           type="checkbox"
                           data-td-sash={type}
                           className="h-4 w-4 accent-[color:var(--brand-gold)]"
-                          checked={!!d.sashInSash}
-                          onChange={(e) => patchType(type, { sashInSash: e.target.checked || undefined })}
+                          checked={d.sashInSash ?? SASH_TYPE_NAME.test(type)}
+                          onChange={(e) => patchType(type, { sashInSash: e.target.checked === SASH_TYPE_NAME.test(type) ? undefined : e.target.checked })}
                         />
                       </td>
                     </tr>

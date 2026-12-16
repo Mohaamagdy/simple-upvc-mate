@@ -348,7 +348,6 @@ export function AiLinesEditor({
       glassColor: d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
       mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
       turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
-      sashInSash: d.sashInSash || !!rule.sashInSash,
     });
   };
   const sel = (value: string, options: Opt[], on: (v: string) => void, placeholder = true) => (
@@ -462,18 +461,6 @@ export function AiLinesEditor({
                   d.turn,
                   TURN_TYPES.map((m) => ({ value: m, label: tq(TURN_KEY[m]) })),
                   (v) => patch(i, { turn: v as DraftLine["turn"] }),
-                  false,
-                )}
-              </label>
-              <label className="min-w-0" data-ai-sash>
-                {label(tq("sashInSash"))}
-                {sel(
-                  d.sashInSash ? "yes" : "no",
-                  [
-                    { value: "no", label: tq("aiNo") },
-                    { value: "yes", label: tq("aiYes") },
-                  ],
-                  (v) => patch(i, { sashInSash: v === "yes" }),
                   false,
                 )}
               </label>

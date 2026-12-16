@@ -255,7 +255,7 @@ function ArtBotPage() {
         glassColor: d.glassColor,
         georgian: d.georgian,
         mesh: d.mesh,
-        sashInSash: d.sashInSash,
+        type: d.type,
       });
       if (!header) setHeader(h);
       setDrafts((x) => [...x, d]);

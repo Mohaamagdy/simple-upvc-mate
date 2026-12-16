@@ -289,16 +289,16 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const row = (l: (typeof q.lines)[number]) => `<tr>
     <td class="n">${l.poz}</td>
     <td>${esc(l.location)}${l.notes ? `<div style="font-size:9px;color:#666">${esc(l.notes)}</div>` : ""}</td>
-    <td>${esc(l.type)}${l.sashInSash ? `<div style="font-size:9px">${esc(QUOTE_T[lang].sashInSash)}</div>` : ""}</td>
     <td class="n">${mm(l.width)}</td>
     <td class="n">${mm(l.height)}</td>
-    <td class="n">${l.count}</td>
-    <td class="n">${m3(lineArea(l))}</td>
+    <td>${esc(l.type)}</td>
     <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>
     <td>${esc(l.glassColor)}</td>
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
     <td class="n">${esc(turnText(l.turn))}</td>
+    <td class="n">${l.count}</td>
+    <td class="n">${m3(lineArea(l))}</td>
     ${avg ? "" : `<td class="n">${esc(money(l.price, lang))}</td>
     <td class="n">${esc(money(lineTotal(l), lang))}</td>`}
   </tr>`;
@@ -348,16 +348,16 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   </div>
   <table>
     <thead><tr>
-      <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("windowType"))}</th>
-      <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
+      <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th>
+      <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th>
+      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
-      <td colspan="5">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
-      ${avg ? `<td colspan="5"></td>` : `<td colspan="6"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
+      <td colspan="10">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
+      ${avg ? "" : `<td></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
   </table>
   <div class="totals">

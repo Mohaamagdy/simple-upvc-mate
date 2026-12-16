@@ -91,8 +91,6 @@ export interface QuoteLine {
   /** Double glass only. */
   georgian: boolean;
   mesh: MeshType;
-  /** ضلفة داخل ضلفة: priced at the colour's sash price per m². Missing = no. */
-  sashInSash?: boolean;
   /** دوران. Missing = none. */
   turn?: TurnType;
   /** دوران price per window from the list at the time of quoting (× count). */
@@ -190,6 +188,7 @@ export interface TypeDefaults {
   glass?: "single" | "double" | "";
   glassColor?: string;
   mesh?: MeshType | "";
+  /** Priced at the colour's ضلفة داخل ضلفة price (see isSashType). */
   sashInSash?: boolean;
   turn?: TurnType | "";
 }

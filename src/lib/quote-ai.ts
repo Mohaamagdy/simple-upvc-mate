@@ -1,5 +1,5 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, TURN_TYPES, defaultListFor, listsFor, profilesOf } from "./quote";
+import { MESH_TYPES, TURN_TYPES, defaultListFor, isSashType, listsFor, profilesOf } from "./quote";
 import type { MeshType, QuoteConfig, TurnType } from "./types";
 
 /**
@@ -23,8 +23,9 @@ export interface AiLine {
   glassColor: string;
   mesh: MeshType | "unknown";
   georgian: "yes" | "no" | "unknown";
-  /** دوران / ضلفة داخل ضلفة (older function versions send neither). */
+  /** دوران (older function versions send none). */
   turn?: TurnType | "unknown";
+  /** «ضلفة داخل ضلفة» written: the line takes that window type. */
   sashInSash?: "yes" | "no" | "unknown";
   /** Only when written next to this window and different from the top of the message. */
   profile: string;
@@ -50,7 +51,6 @@ export interface DraftLine {
   mesh: MeshType;
   georgian: boolean;
   turn: TurnType;
-  sashInSash: boolean;
   /** "" = the header's (DraftHeader). */
   profile: string;
   profileColor: string;
@@ -116,7 +116,8 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const unit = (["mm", "cm", "m"] as const).find((u) => u === a.unit) ?? "";
     const w = toMm(Number(a.width), unit);
     const h = toMm(Number(a.height), unit);
-    const type = pick(a.type, cfg.types);
+    const sashType = a.sashInSash === "yes" ? cfg.types.find((t) => isSashType(cfg, t)) : undefined;
+    const type = sashType ?? pick(a.type, cfg.types);
     const rule = (type && cfg.typeDefaults[type]) || {};
     const saidGlass = a.glass === "single" || a.glass === "double" ? a.glass : "";
     const glass = saidGlass || rule.glass || "";
@@ -124,7 +125,6 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const glassColor = saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
     const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? (rule.mesh || "none");
     const turn = TURN_TYPES.find((m) => m === a.turn) ?? (rule.turn || "none");
-    const sashInSash = a.sashInSash === "yes" || (a.sashInSash !== "no" && !!rule.sashInSash);
     // A different profile/colour only when written next to this window.
     const profile = pick(a.profile, profilesOf(cfg)) || "";
     const lineProfile = profile && profile !== header.profile ? profile : "";
@@ -143,7 +143,6 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       mesh,
       georgian: a.georgian === "yes" && glass !== "single",
       turn,
-      sashInSash,
       profile: lineProfile,
       profileColor: lineColor,
       notes: String(a.notes ?? "").trim(),

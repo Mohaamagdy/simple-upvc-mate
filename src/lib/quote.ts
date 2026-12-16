@@ -104,14 +104,26 @@ export const listOf = (cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "pro
   cfg.priceLists.find((p) => p.id === l.priceListId) ?? defaultListFor(cfg, l.profile) ?? cfg.priceLists[0];
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-type PricedSpecs = Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh" | "sashInSash">;
+type PricedSpecs = Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh" | "type">;
+
+/** A type named like «ضلفة داخل ضلفة» (also ضلفه جوه ضلفه...). */
+export const SASH_TYPE_NAME = /ضلف\S*\s+(?:داخل|جوه|جوا|في)\s+(?:ال)?ضلف/;
+
+/**
+ * Window types priced from the colour's sash-in-sash price: ticked in the
+ * type defaults on the price lists page; a type named «ضلفة داخل ضلفة» is
+ * ticked unless unticked there.
+ */
+export function isSashType(cfg: QuoteConfig, type: string): boolean {
+  return cfg.typeDefaults?.[type]?.sashInSash ?? SASH_TYPE_NAME.test(type);
+}
 
 /** Price per m² straight from the line's price list. */
 export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   const color = pl.profileColors.find((o) => o.name === l.profileColor);
-  let p = (l.sashInSash ? color?.sash : color?.price) ?? 0;
+  let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "double") {
     p += glass?.double ?? 0;
@@ -123,7 +135,7 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
 
 /** A sash-in-sash line whose colour has no sash price on its list (it would be priced too low). */
 export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
-  if (!l.sashInSash) return false;
+  if (!isSashType(cfg, l.type)) return false;
   const pl = listOf(cfg, l);
   return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
 }
@@ -237,7 +249,6 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     profileColor: pl?.profileColors[0]?.name ?? "",
     georgian: false,
     mesh: "none",
-    sashInSash: false,
     turn: "none",
     turnPrice: 0,
     priceListId: pl?.id ?? "",
