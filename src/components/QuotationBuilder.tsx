@@ -552,14 +552,16 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const COLS = 15;
   const manualOpt: Opt = { value: MANUAL, label: tq("manual") };
 
-  const row = (l: QuoteLine, i: number) => {
+  /** Lines are ruled: every second one (counted within its group) has a light shade. */
+  const stripe = (n: number) => (n % 2 ? "bg-muted" : "bg-card");
+  const row = (l: QuoteLine, i: number, n = i) => {
     const noSash = manual ? "" : unpricedKey(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
     const k = onKey(i);
     return (
-      <tr key={i} className="border-t border-border">
+      <tr key={i} className={`border-t border-border transition-colors hover:bg-primary/10 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <td className="p-1 font-medium">{l.poz}</td>
         <td className="p-1 align-top">
           <input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} />
@@ -631,7 +633,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   // ---- phones: one card per line instead of a wide table ----
   const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
-  const card = (l: QuoteLine, i: number) => {
+  const card = (l: QuoteLine, i: number, n = i) => {
     const noSash = manual ? "" : unpricedKey(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
@@ -651,7 +653,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       </label>
     );
     return (
-      <div key={i} className="rounded-lg border border-border bg-background p-3 space-y-2">
+      <div key={i} className={`rounded-lg border border-border p-3 space-y-2 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <div className="flex items-center gap-2">
           <span className="w-6 shrink-0 text-center font-semibold">{l.poz}</span>
           <input
@@ -786,7 +788,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           {groups.map((g) => (
             <div key={g.group} className="space-y-2">
               {groupBand(g.group, quote.lines[g.idx[0]])}
-              {g.idx.map((i) => card(quote.lines[i], i))}
+              {g.idx.map((i, n) => card(quote.lines[i], i, n))}
               {addCardButton(g.group)}
             </div>
           ))}
@@ -991,7 +993,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               ? groups.map((g) => (
                   <Fragment key={g.group}>
                     {groupRow(g.group, quote.lines[g.idx[0]])}
-                    {g.idx.map((i) => row(quote.lines[i], i))}
+                    {g.idx.map((i, n) => row(quote.lines[i], i, n))}
                     {addRow(g.group)}
                   </Fragment>
                 ))

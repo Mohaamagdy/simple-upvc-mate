@@ -286,7 +286,8 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const turnText = (x: unknown) => (x === "fixed" || x === "moving" ? QUOTE_T[lang][TURN_KEY[x]] : "—");
   const tq = QUOTE_T[lang];
 
-  const row = (l: (typeof q.lines)[number]) => `<tr>
+  // Ruled lines: every second one (within its group) is lightly shaded.
+  const row = (l: (typeof q.lines)[number], n: number) => `<tr${n % 2 ? ' class="z"' : ""}>
     <td class="n">${l.poz}</td>
     <td>${esc(l.location)}${l.notes ? `<div style="font-size:9px;color:#666">${esc(l.notes)}</div>` : ""}</td>
     <td class="n">${mm(l.width)}</td>
@@ -307,10 +308,10 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
         .map((g) => {
           const f = q.lines[g.idx[0]];
           const label = [mixP ? f.profile : "", f.profileColor].filter(Boolean).join(" · ");
-          return `<tr class="grp"><td colspan="${COLS}">${esc(label)}</td></tr>${g.idx.map((i) => row(q.lines[i])).join("")}`;
+          return `<tr class="grp"><td colspan="${COLS}">${esc(label)}</td></tr>${g.idx.map((i, n) => row(q.lines[i], n)).join("")}`;
         })
         .join("")
-    : q.lines.map(row).join("");
+    : q.lines.map((l, n) => row(l, n)).join("");
 
   const lines = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
   const terms = lines(cfg.terms).map((x) => `<li>${esc(x)}</li>`).join("");
@@ -320,7 +321,8 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
 
   const body = `<div class="doc q">
   <style>
-    .q { font-size: 10.5px; padding: 8mm 10mm; }
+    .q { font-size: 10.5px; padding: 8mm 10mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .q table tbody tr.z td { background: #F2F3F5; }
     .q table th, .q table td { padding: 3px 4px; }
     .q .meta { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 6px; }
     .q .meta span b { margin-inline-start: 4px; }
@@ -332,7 +334,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     .q .logos { display: flex; gap: 22px; align-items: center; justify-content: center; margin-top: 10px; }
     .q .logos img { height: 30px; width: auto; }
     .q .valid { color: #B91C1C; font-weight: 700; margin-top: 6px; }
-    .q tr.grp td { background: #F3F4F6; font-weight: 700; }
+    .q tr.grp td { background: #FBEFD5; font-weight: 700; }
   </style>
   %%HEADER%%
   <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
