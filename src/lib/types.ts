@@ -128,6 +128,11 @@ export interface PricedOption {
   price: number;
 }
 
+/** A glass colour: `price` = extra per m² as single glass, `double` = as double glass. */
+export interface GlassOption extends PricedOption {
+  double: number;
+}
+
 /** Mesh on a window: fixed and sliding are in the price per m², plissé costs extra. */
 export type MeshType = "none" | "fixed" | "sliding" | "plisse";
 
@@ -139,8 +144,8 @@ export interface PriceList {
   isDefault: boolean;
   /** Base price per m² by profile colour. */
   profileColors: PricedOption[];
-  /** Extra per m² for DOUBLE glass in this colour; single glass adds nothing. */
-  glassColors: PricedOption[];
+  /** Extra per m² by glass colour: `price` for single glass, `double` for double. */
+  glassColors: GlassOption[];
   georgianPrice: number;
   /** Extra per m² for plissé mesh. */
   plissePrice: number;

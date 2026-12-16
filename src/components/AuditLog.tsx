@@ -4,6 +4,8 @@ import { supabase } from "@/lib/supabase";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
 import { fmtDate } from "@/lib/format";
+import { MONEY_T } from "@/lib/i18n-money";
+import { priceDiff } from "@/lib/price-bot";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -50,6 +52,7 @@ const TABLES: Record<string, { ar: string; en: string }> = {
   stocktakes: { ar: "الجرد", en: "Stocktakes" },
   employees: { ar: "الموظفون", en: "Employees" },
   profiles: { ar: "المستخدمون", en: "Users" },
+  company_settings: { ar: "الإعدادات وقوائم الأسعار", en: "Settings & price lists" },
 };
 
 const FIELDS: Record<string, { ar: string; en: string }> = {
@@ -73,6 +76,10 @@ const FIELDS: Record<string, { ar: string; en: string }> = {
   purchase_price: { ar: "سعر الشراء", en: "Purchase price" },
   opening_balance: { ar: "الرصيد الافتتاحي", en: "Opening balance" },
   rejection_reason: { ar: "سبب الرفض", en: "Rejection reason" },
+  quote_config: { ar: "قوائم الأسعار وإعدادات العروض", en: "Price lists & quotation settings" },
+  phone: { ar: "التليفون", en: "Phone" },
+  address: { ar: "العنوان", en: "Address" },
+  currency: { ar: "العملة", en: "Currency" },
 };
 
 // Bookkeeping columns that change with every edit and say nothing to a reader.
@@ -137,14 +144,18 @@ export function AuditLogCard() {
       const changed = Object.keys(r.new_row).filter(
         (k) => !NOISE.has(k) && JSON.stringify(r.old_row![k]) !== JSON.stringify(r.new_row![k]),
       );
-      return changed.map((k) => (
+      return changed.map((k) =>
+        k === "quote_config" ? (
+          <PriceChanges key={k} before={r.old_row![k]} after={r.new_row![k]} />
+        ) : (
         <div key={k}>
           <span className="text-muted-foreground">{label(FIELDS, k)}:</span>{" "}
           <span className="line-through text-red-600/80">{show(k, r.old_row![k])}</span>
           {" → "}
           <span className="font-medium text-green-700 dark:text-green-400">{show(k, r.new_row![k])}</span>
         </div>
-      ));
+        ),
+      );
     }
     const row = (r.new_row ?? r.old_row) ?? {};
     const parts = HEADLINE.filter((k) => k in row && row[k] !== null && row[k] !== "")
@@ -230,6 +241,31 @@ export function AuditLogCard() {
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** A quote_config change as prices: "الجملة — لون قطاع أبيض: 400 → 420". */
+function PriceChanges({ before, after }: { before: unknown; after: unknown }) {
+  const lang = useLang();
+  const tm = MONEY_T[lang];
+  const { rows, other } = priceDiff(before, after);
+  const what = (target: string) => (target === "list" ? tm.pr_list : tm[`pr_t_${target}` as keyof typeof tm]);
+  const num = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US"));
+  return (
+    <div data-audit-prices>
+      {rows.map((r, i) => (
+        <div key={i}>
+          <span className="text-muted-foreground">
+            {r.list} — {what(r.target)}
+            {r.name ? ` ${r.name}` : ""}:
+          </span>{" "}
+          <span className="line-through text-red-600/80">{num(r.old)}</span>
+          {" → "}
+          <span className="font-medium text-green-700 dark:text-green-400">{num(r.price)}</span>
+        </div>
+      ))}
+      {other.length > 0 && <div className="text-muted-foreground">{FIELDS.quote_config[lang]} ✎</div>}
     </div>
   );
 }

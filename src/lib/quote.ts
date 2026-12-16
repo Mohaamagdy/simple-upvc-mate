@@ -1,10 +1,11 @@
-import type { CompanyInfo, MeshType, PriceList, PricedOption, Quote, QuoteConfig, QuoteLine } from "./types";
+import type { CompanyInfo, GlassOption, MeshType, PriceList, PricedOption, Quote, QuoteConfig, QuoteLine } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour + (double glass: glass colour + georgian) + plissé
+ *   price per m² = profile colour + glass colour (its single or double price)
+ *                  + (double glass: georgian) + plissé
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count   (width, height in mm)
  *   grand total  = Σ lines − discount + transport
@@ -67,8 +68,13 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
       },
     ];
   }
+  // Glass colours saved before single/double prices: the one number is the single price.
+  cfg.priceLists = cfg.priceLists.map((l) => ({ ...l, glassColors: (l.glassColors ?? []).map(glassOption) }));
   return cfg;
 }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const glassOption = (c: any): GlassOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, double: Number(c?.double) || 0 });
 
 /** Profiles, in the order their first price list appears. */
 export const profilesOf = (cfg: QuoteConfig) => [...new Set(cfg.priceLists.map((l) => l.profile))];
@@ -92,10 +98,11 @@ export function listPricePerM2(
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   let p = priceOf(pl.profileColors, l.profileColor);
+  const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "double") {
-    p += priceOf(pl.glassColors, l.glassColor);
+    p += glass?.double ?? 0;
     if (l.georgian) p += pl.georgianPrice;
-  }
+  } else p += glass?.price ?? 0;
   if (l.mesh === "plisse") p += pl.plissePrice;
   return r2(p);
 }

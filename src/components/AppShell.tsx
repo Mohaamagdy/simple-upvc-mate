@@ -157,9 +157,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Overdue + due today + never contacted, among the customers this user sees.
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
-  // Settings and price lists are the partners' only.
+  // Settings are the partners' only; the accountant also keeps the price lists.
   const hiddenPaths = [
-    ...(profile?.role === "accountant" ? ["/settings", "/price-lists"] : []),
+    ...(profile?.role === "accountant" ? ["/settings"] : []),
     // Art Bot: switched off per user by a partner (0036).
     ...(canUseAi(profile) ? [] : ["/art-bot", "/measure-trials"]),
   ];

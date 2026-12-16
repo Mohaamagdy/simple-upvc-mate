@@ -8,7 +8,7 @@ import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { MESH_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
-import type { MeshType, PriceList, PricedOption, QuoteConfig, TypeDefaults } from "@/lib/types";
+import type { GlassOption, MeshType, PriceList, PricedOption, QuoteConfig, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,33 +28,74 @@ const num = (v: string) => (v === "" ? 0 : Number(v));
 const textToList = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
 
-/** Editable "name — price" rows. */
-function PricedRows({
+/**
+ * Editable "name — price" rows. Glass colours (`double` labels given) carry
+ * two prices: as single glass and as double glass.
+ */
+function PricedRows<R extends PricedOption>({
   label,
   rows,
   onChange,
   tq,
+  double,
 }: {
   label: string;
-  rows: PricedOption[];
-  onChange: (rows: PricedOption[]) => void;
+  rows: R[];
+  onChange: (rows: R[]) => void;
   tq: (k: QuoteTKey) => string;
+  double?: { single: string; double: string };
 }) {
-  const set = (i: number, patch: Partial<PricedOption>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const set = (i: number, patch: Partial<GlassOption>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const price = "h-8 w-24 shrink-0";
   return (
-    <div>
+    <div data-priced={double ? "glass" : "profile"}>
       <Label>{label}</Label>
+      {double && rows.length > 0 && (
+        <div className="mt-1 flex gap-1 text-xs text-muted-foreground">
+          <span className="flex-1">{tq("name")}</span>
+          <span className="w-24 shrink-0">{double.single}</span>
+          <span className="w-24 shrink-0">{double.double}</span>
+          <span className="w-8 shrink-0" />
+        </div>
+      )}
       <div className="mt-1 space-y-1">
         {rows.map((r, i) => (
           <div key={i} className="flex gap-1">
             <Input className="h-8" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
-            <Input className="h-8 w-28 shrink-0" type="number" min={0} placeholder={tq("price")} value={r.price || ""} onChange={(e) => set(i, { price: num(e.target.value) })} />
+            <Input
+              className={double ? price : "h-8 w-28 shrink-0"}
+              type="number"
+              min={0}
+              data-p="single"
+              placeholder={double ? double.single : tq("price")}
+              aria-label={double ? `${r.name} ${double.single}` : undefined}
+              value={r.price || ""}
+              onChange={(e) => set(i, { price: num(e.target.value) })}
+            />
+            {double && (
+              <Input
+                className={price}
+                type="number"
+                min={0}
+                data-p="double"
+                placeholder={double.double}
+                aria-label={`${r.name} ${double.double}`}
+                value={(r as unknown as GlassOption).double || ""}
+                onChange={(e) => set(i, { double: num(e.target.value) })}
+              />
+            )}
             <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => onChange(rows.filter((_, idx) => idx !== i))}>
               <Trash2 className="h-4 w-4 text-destructive" />
             </Button>
           </div>
         ))}
-        <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onChange([...rows, { name: "", price: 0 }])}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 text-xs"
+          onClick={() => onChange([...rows, (double ? { name: "", price: 0, double: 0 } : { name: "", price: 0 }) as R])}
+        >
           <Plus className="h-3.5 w-3.5 me-1" /> {tq("addRow")}
         </Button>
       </div>
@@ -227,7 +268,13 @@ function PriceListsPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <PricedRows label={t("profileColorPrices")} rows={pl.profileColors} onChange={(rows) => patchList(pl.id, { profileColors: rows })} tq={tq} />
-              <PricedRows label={t("glassColorPrices")} rows={pl.glassColors} onChange={(rows) => patchList(pl.id, { glassColors: rows })} tq={tq} />
+              <PricedRows
+                label={t("glassColorPrices")}
+                rows={pl.glassColors}
+                onChange={(rows) => patchList(pl.id, { glassColors: rows })}
+                tq={tq}
+                double={{ single: t("glassSingle"), double: t("glassDouble") }}
+              />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>

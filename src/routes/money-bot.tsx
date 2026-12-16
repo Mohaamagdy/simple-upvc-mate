@@ -36,6 +36,7 @@ import {
   issueReserved,
   refreshAll,
   reserveMaterial,
+  updateCompany,
   updatePayrollEntry,
 } from "@/lib/db";
 import { canUseAi, latinDigits, shrinkImage } from "@/lib/quote-ai";
@@ -91,6 +92,9 @@ import {
   type UndoRef,
 } from "@/lib/money-extras";
 import { Button } from "@/components/ui/button";
+import { PriceEditCard, type PriceCardState } from "@/components/PriceEditCard";
+import { applyPriceEdit, parsePriceEdit, priceChanges, type PriceEdit } from "@/lib/price-bot";
+import { quoteConfig } from "@/lib/quote";
 import { fmtSeconds, type Voice } from "@/lib/voice";
 import type { AppState } from "@/lib/types";
 
@@ -129,6 +133,8 @@ type Msg = {
   docs?: { title: string; rows: DocRow[] };
   /** Month closing card for this month (YYYY-MM). */
   close?: string;
+  /** A price-list edit ("في ليستة الجملة سعر الأبيض بقى 450"). */
+  price?: PriceCardState;
   preview?: string;
 };
 
@@ -260,6 +266,22 @@ function MoneyBotPage() {
     return { id, from: "bot", text: "", live: q.q };
   };
 
+  const priceMsg = (edit: PriceEdit): Msg => ({ id: newId(), from: "bot", text: tm("pr_ready"), price: { edit, status: "open" } });
+  const setPrice = (id: string, f: (c: PriceCardState) => PriceCardState) =>
+    setMsgs((m) => m.map((x) => (x.id === id && x.price ? { ...x, price: f(x.price) } : x)));
+  /** Saves on the list as it is now (not as it was when the card opened). */
+  const savePrices = async (id: string, edit: PriceEdit) => {
+    const cfg = quoteConfig(getState().company);
+    const changes = priceChanges(cfg, edit);
+    if (!changes.length) return;
+    await updateCompany({ quoteConfig: applyPriceEdit(cfg, edit, changes) });
+    const list = cfg.priceLists.find((l) => l.id === edit.listId)?.name ?? "";
+    setPrice(id, (c) => ({ ...c, edit, status: "done", list, n: changes.length }));
+    const lines = changes.map((c) => `• ${tm(`pr_t_${c.target}`)}${c.name ? ` ${c.name}` : ""}: ${c.old === null ? tm("pr_newColor") : fmtMoney(c.old)} ← ${fmtMoney(c.price)}`);
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: `${fill(tm("pr_done"), { list, n: changes.length })}\n${lines.join("\n")}` }]);
+    scrollDown();
+  };
+
   const answer = (p: Parsed, viaAi = false): Msg => {
     if (p.type === "position") return { id: newId(), from: "bot", text: "", pos: position(s, p.sections) };
     if (p.type === "query") return queryMsg(p.query);
@@ -298,6 +320,12 @@ function MoneyBotPage() {
 
     // Typed: understood here first, free. Only what is not understood goes to the AI.
     if (!recorded && !shot) {
+      const pe = parsePriceEdit(body, quoteConfig(s.company));
+      if (pe) {
+        setMsgs((m) => [...m, priceMsg(pe)]);
+        scrollDown();
+        return;
+      }
       const local = parseMoney(body, s);
       // No amount at all (a greeting, a question we don't know): not worth an AI call.
       if (local.type !== "unknown" || !ai || !(local.amount > 0)) {
@@ -327,6 +355,12 @@ function MoneyBotPage() {
     if (recorded && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     // A voice note is read like typed text first (the names and amounts as heard).
     const said = [body, res.heard].filter(Boolean).join(" ");
+    const heardPrice = recorded ? parsePriceEdit(said, quoteConfig(s.company)) : null;
+    if (heardPrice) {
+      setMsgs((m) => [...m, priceMsg(heardPrice)]);
+      scrollDown();
+      return;
+    }
     const local = recorded ? parseMoney(said, s) : ({ type: "unknown", amount: 0 } as Parsed);
     const ans = answer(local.type !== "unknown" ? local : fromAi(shot ? { ...res, intent: res.intent || "purchase" } : res, said, s), true);
     if (shot && ans.card) photos.current.set(ans.id, { data: shot.data, mimeType: shot.mimeType });
@@ -730,6 +764,24 @@ function MoneyBotPage() {
         <>
           {m.text && <p className="mb-2 text-muted-foreground">{m.text}</p>}
           {m.live === "shortages" ? <ShortagesCard s={s} tm={tm} /> : <WaitingCard s={s} tm={tm} />}
+        </>,
+        false,
+        true,
+      );
+    if (m.price)
+      return botRow(
+        m.id,
+        "price",
+        <>
+          {m.text && <p className="mb-2 text-muted-foreground">{m.text}</p>}
+          <PriceEditCard
+            card={m.price}
+            cfg={quoteConfig(s.company)}
+            tm={tm}
+            onChange={(edit) => setPrice(m.id, (c) => ({ ...c, edit }))}
+            onCancel={() => setPrice(m.id, (c) => ({ ...c, status: "cancelled", list: quoteConfig(s.company).priceLists.find((l) => l.id === c.edit.listId)?.name ?? "" }))}
+            onConfirm={(edit) => savePrices(m.id, edit)}
+          />
         </>,
         false,
         true,
