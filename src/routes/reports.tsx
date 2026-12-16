@@ -28,6 +28,7 @@ import {
   salesBySalesperson,
 } from "@/lib/finance";
 import { PageHeader, StatCard } from "@/components/ui-bits";
+import { reportTabOf, type ReportTab } from "@/lib/report-tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,6 +36,8 @@ import { Label } from "@/components/ui/label";
 type Range = "today" | "week" | "month" | "custom";
 
 export const Route = createFileRoute("/reports")({
+  // The tab bar (AppShell) links ?tab=…; each tab shows its part of the reports.
+  validateSearch: (s: Record<string, unknown>): { tab?: ReportTab } => (s.tab ? { tab: reportTabOf(s.tab) } : {}),
   component: Reports,
 });
 
@@ -43,6 +46,7 @@ function Reports() {
   const lang = useLang();
   const { profile } = useAuth();
   const isPartner = profile?.role === "partner";
+  const tab = reportTabOf(Route.useSearch().tab);
   const s = useStore((x) => x);
   const [range, setRange] = useState<Range>("month");
   const [from, setFrom] = useState("");
@@ -442,6 +446,8 @@ function Reports() {
         </div>
       </div>
 
+      {tab === "profit" && (
+        <>
       {/* ---- Month closing: one printable report for a whole month ---- */}
       <div className="card-surface p-3 mb-4 flex flex-wrap items-end gap-2" data-month-close>
         <div className="me-auto">
@@ -688,6 +694,10 @@ function Reports() {
         )}
       </div>
 
+        </>
+      )}
+      {tab === "staff" && (
+        <>
       {/* ---- Payroll split: base, overtime, lateness (from the fingerprint sheet) ---- */}
       <h2 className="mt-8 mb-1 font-semibold" data-payroll-analysis>{t("payrollAnalysis")}</h2>
       <p className="mb-3 text-xs text-muted-foreground">{t("payrollAnalysisNote")}</p>
@@ -828,6 +838,10 @@ function Reports() {
         )}
       </div>
 
+        </>
+      )}
+      {tab === "partners" && (
+        <>
       {/* ---- What the business is actually worth to the three partners ---- */}
       <h2 className="mt-8 mb-3 font-semibold">{t("equity")}</h2>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -901,6 +915,10 @@ function Reports() {
         </div>
       </div>
 
+        </>
+      )}
+      {tab === "collect" && (
+        <>
       {/* ---- Cash forecast from the order book ---- */}
       <h2 className="mt-8 mb-3 font-semibold">{t("forecast")}</h2>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -1058,6 +1076,10 @@ function Reports() {
         </div>
       )}
 
+        </>
+      )}
+      {tab === "profit" && (
+        <>
       {/* ---- Operating cost per m²: the workshop's running cost shared over the metres delivered ---- */}
       <h2 className="mt-8 mb-1 font-semibold">{t("operatingCost")}</h2>
       <p className="mb-3 text-xs text-muted-foreground">{t("operatingCostHint")}</p>
@@ -1167,8 +1189,10 @@ function Reports() {
         </div>
       )}
 
+        </>
+      )}
       {/* ---- Sales by salesperson (partner only) ---- */}
-      {isPartner && (
+      {isPartner && tab === "sales" && (
         <>
           <h2 className="mt-8 mb-1 font-semibold">{t("salesBySalesperson")}</h2>
           <p className="mb-3 text-xs text-muted-foreground">{t("salesAttributionNote")}</p>
@@ -1209,6 +1233,8 @@ function Reports() {
         </>
       )}
 
+      {tab === "collect" && (
+        <>
       {/* ---- Who owes whom ---- */}
       <div className="grid lg:grid-cols-2 gap-4 mt-8">
         <div className="card-surface p-4">
@@ -1220,6 +1246,8 @@ function Reports() {
           <BalanceTable rows={supBalances} t={t} />
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

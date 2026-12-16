@@ -1,7 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
-  HardHat,
   LayoutDashboard,
   ShoppingCart,
   FileText,
@@ -14,15 +13,11 @@ import {
   Factory,
   Wrench,
   HandCoins,
-  PiggyBank,
   BarChart3,
   Settings,
   Tags,
   Bot,
-  BotMessageSquare,
-  Ruler,
-  CalendarClock,
-  ShoppingBag,
+  Calculator,
   Hammer,
   Languages,
   LogOut,
@@ -41,6 +36,39 @@ import { canUseAi } from "@/lib/quote-ai";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ChangePasswordDialog } from "@/components/ChangePassword";
+import { SectionTabs, type SectionTab } from "@/components/SectionTabs";
+import { REPORT_TABS, reportTabOf, type ReportTab } from "@/lib/report-tabs";
+import type { TKey } from "@/lib/i18n";
+
+const REPORT_TAB_KEY: Record<ReportTab, TKey> = {
+  profit: "rtProfit",
+  collect: "rtCollect",
+  staff: "rtStaff",
+  partners: "rtPartners",
+  sales: "rtSales",
+};
+
+/** An assistant's link in the top bar (Art Bot, money assistant): its name shows on wide screens. */
+function TopIcon({ to, label, active, icon: Icon, id }: { to: string; label: string; active: boolean; icon: typeof Bot; id: string }) {
+  return (
+    <Link
+      to={to}
+      data-top-icon={id}
+      aria-current={active ? "page" : undefined}
+      aria-label={label}
+      title={label}
+      className={cn(
+        "inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 text-[13px] font-medium transition-colors xl:px-3",
+        active
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-border text-foreground hover:border-primary hover:text-primary",
+      )}
+    >
+      <Icon className="h-[18px] w-[18px] shrink-0" />
+      <span className="hidden xl:inline">{label}</span>
+    </Link>
+  );
+}
 
 type NavKey =
   | "dashboard"
@@ -65,13 +93,17 @@ type NavKey =
   | "moneyBot"
   | "obligations"
   | "fixedAssets"
-  | "settings";
+  | "settings"
+  | "purchases"
+  | "employees";
 
 type NavItem = {
   to: string;
   key: NavKey;
   icon: typeof LayoutDashboard;
   exact?: boolean;
+  /** Pages joined under this entry, shown as tabs at the top of each. */
+  tabs?: { to: string; key: NavKey }[];
 };
 
 type NavGroup = { label: { ar: string; en: string }; items: NavItem[] };
@@ -87,10 +119,16 @@ const navGroups: NavGroup[] = [
     label: { ar: "المبيعات", en: "Sales" },
     items: [
       // The order work flows in: customer → quotation → order.
-      { to: "/art-bot", key: "artBot", icon: Bot },
-      { to: "/measure-trials", key: "measureTrials", icon: Ruler },
-      { to: "/customers", key: "customers", icon: Users },
-      { to: "/referrers", key: "referrers", icon: HardHat },
+      // Art Bot and the money assistant are icons in the top bar.
+      {
+        to: "/customers",
+        key: "customers",
+        icon: Users,
+        tabs: [
+          { to: "/customers", key: "customers" },
+          { to: "/referrers", key: "referrers" },
+        ],
+      },
       { to: "/quotations", key: "quotations", icon: FileText },
       { to: "/orders", key: "orders", icon: ShoppingCart },
     ],
@@ -98,8 +136,15 @@ const navGroups: NavGroup[] = [
   {
     label: { ar: "المشتريات", en: "Purchasing" },
     items: [
-      { to: "/suppliers", key: "suppliers", icon: Truck },
-      { to: "/bills", key: "bills", icon: ShoppingBag },
+      {
+        to: "/suppliers",
+        key: "purchases",
+        icon: Truck,
+        tabs: [
+          { to: "/suppliers", key: "suppliers" },
+          { to: "/bills", key: "bills" },
+        ],
+      },
     ],
   },
   {
@@ -113,19 +158,33 @@ const navGroups: NavGroup[] = [
   {
     label: { ar: "المالية", en: "Finance" },
     items: [
-      { to: "/money-bot", key: "moneyBot", icon: BotMessageSquare },
-      { to: "/obligations", key: "obligations", icon: CalendarClock },
       { to: "/treasury", key: "treasury", icon: Landmark },
       { to: "/payments", key: "payments", icon: HandCoins },
-      { to: "/expenses", key: "expenses", icon: Receipt },
-      { to: "/payroll", key: "payroll", icon: Wallet },
-      { to: "/advances", key: "advances", icon: PiggyBank },
+      {
+        to: "/expenses",
+        key: "expenses",
+        icon: Receipt,
+        tabs: [
+          { to: "/expenses", key: "expenses" },
+          { to: "/obligations", key: "obligations" },
+        ],
+      },
+      {
+        to: "/payroll",
+        key: "employees",
+        icon: Wallet,
+        tabs: [
+          { to: "/payroll", key: "payroll" },
+          { to: "/advances", key: "advances" },
+        ],
+      },
       { to: "/assets", key: "fixedAssets", icon: Hammer },
     ],
   },
   {
     label: { ar: "التحليلات", en: "Analytics" },
-    items: [{ to: "/reports", key: "reports", icon: BarChart3 }],
+    // Its tabs (report parts + measuring trials) are built in AppShell.
+    items: [{ to: "/reports", key: "reports", icon: BarChart3, tabs: [{ to: "/measure-trials", key: "measureTrials" }] }],
   },
   {
     label: { ar: "الإدارة", en: "Administration" },
@@ -137,12 +196,18 @@ const navGroups: NavGroup[] = [
 ];
 
 const TECHNICIAN_PATHS = ["/production", "/installation"];
-const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/referrers", "/art-bot", "/measure-trials"];
+// Measuring trials moved into the reports (partners and accountant), not the sales team's.
+const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/referrers", "/art-bot"];
+/** "/" must match exactly — every path starts with "/". */
+const under = (path: string, to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
+const onItem = (path: string, it: NavItem) => (it.exact ? path === it.to : under(path, it.to) || !!it.tabs?.some((x) => under(path, x.to)));
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
   const lang = useLang();
   const path = useRouterState({ select: (s) => s.location.pathname });
+  // A primitive, not the search object: the tab of the reports page.
+  const reportTab = useRouterState({ select: (s) => (s.location.search as { tab?: unknown }).tab });
   const [open, setOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const { profile, signOut } = useAuth();
@@ -178,10 +243,27 @@ export function AppShell({ children }: { children: ReactNode }) {
     (!limitedPaths ||
       limitedPaths.some((p) => (p === "/" ? path === "/" : path.startsWith(p)))) &&
     !hiddenPaths.some((p) => path.startsWith(p));
+  const canSee = (to: string) => (!limitedPaths || limitedPaths.includes(to)) && !hiddenPaths.includes(to);
 
-  const currentItem = allItems.find((n) =>
-    n.exact ? path === n.to : path.startsWith(n.to),
-  );
+  const currentItem = allItems.find((n) => onItem(path, n));
+
+  // Tabs on the pages joined under one side-nav entry (list pages only, not /bills/new …).
+  let tabs: SectionTab[] = [];
+  if (currentItem?.key === "reports" && (path === "/reports" || path === "/measure-trials")) {
+    const cur = path === "/reports" ? reportTabOf(reportTab) : "measure";
+    tabs = REPORT_TABS.filter((x) => x !== "sales" || profile?.role === "partner").map((x) => ({
+      id: x,
+      label: t(REPORT_TAB_KEY[x]),
+      to: "/reports",
+      search: x === "profit" ? {} : ({ tab: x } as Record<string, string>),
+      active: cur === x,
+    }));
+    if (canSee("/measure-trials")) tabs.push({ id: "measure", label: t("measureTrials"), to: "/measure-trials", active: cur === "measure" });
+  } else if (currentItem?.tabs?.some((x) => path === x.to)) {
+    tabs = currentItem.tabs
+      .filter((x) => canSee(x.to))
+      .map((x) => ({ id: x.to.slice(1), label: t(x.key), to: x.to, active: path === x.to }));
+  }
 
   const toggleLang = () => setLanguage(lang === "ar" ? "en" : "ar");
 
@@ -222,9 +304,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
               <div className="space-y-0.5">
                 {group.items.map((it) => {
-                  const active = it.exact
-                    ? path === it.to
-                    : path.startsWith(it.to);
+                  const active = onItem(path, it);
                   const Icon = it.icon;
                   return (
                     <Link
@@ -283,7 +363,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <Menu className="h-5 w-5" />
           </Button>
-          <div className="text-sm font-semibold text-foreground truncate">
+          {/* Phones: the page shows its own title; the bar keeps room for the buttons. */}
+          <div className="hidden sm:block text-sm font-semibold text-foreground truncate">
             {t((currentItem?.key ?? (isTechnician ? "production" : isSales ? "quotations" : "dashboard")) as any)}
           </div>
 
@@ -299,6 +380,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   {lang === "ar" ? "عرض سعر جديد" : "New Quotation"}
                 </Link>
               </Button>
+            )}
+            {/* The two assistants: only for who may use them. */}
+            {!isTechnician && canUseAi(profile) && (
+              <TopIcon to="/art-bot" label={t("artBot")} active={under(path, "/art-bot")} icon={Bot} id="art-bot" />
+            )}
+            {isMoneyUser && (
+              <TopIcon to="/money-bot" label={t("moneyBot")} active={under(path, "/money-bot")} icon={Calculator} id="money-bot" />
             )}
             <Button variant="ghost" size="sm" onClick={toggleLang} className="gap-1.5">
               <Languages className="h-4 w-4" />
@@ -344,7 +432,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
         <main className="flex-1 p-5 lg:p-8 min-w-0">
           {allowed ? (
-            children
+            <>
+              <SectionTabs tabs={tabs} />
+              {children}
+            </>
           ) : (
             <div className="card-surface p-8 text-center">
               <p className="text-sm text-muted-foreground">{t("notYourScreen")}</p>
