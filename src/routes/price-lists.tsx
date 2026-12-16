@@ -143,6 +143,7 @@ function PriceListsPage() {
         glassColors: base ? structuredClone(base.glassColors) : [],
         georgianPrice: base?.georgianPrice ?? 0,
         plissePrice: base?.plissePrice ?? 0,
+        plisse2Price: base?.plisse2Price ?? 0,
         turnFixedPrice: base?.turnFixedPrice ?? 0,
         turnMovingPrice: base?.turnMovingPrice ?? 0,
       },
@@ -286,12 +287,12 @@ function PriceListsPage() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <Label>{t("georgianPrice")}</Label>
-                <Input type="number" min={0} value={pl.georgianPrice || ""} onChange={(e) => patchList(pl.id, { georgianPrice: num(e.target.value) })} />
+                <Label>{tq("plissePrice")}</Label>
+                <Input data-p="plisse" type="number" min={0} value={pl.plissePrice || ""} onChange={(e) => patchList(pl.id, { plissePrice: num(e.target.value) })} />
               </div>
               <div>
-                <Label>{tq("plissePrice")}</Label>
-                <Input type="number" min={0} value={pl.plissePrice || ""} onChange={(e) => patchList(pl.id, { plissePrice: num(e.target.value) })} />
+                <Label>{tq("plisse2Price")}</Label>
+                <Input data-p="plisse2" type="number" min={0} value={pl.plisse2Price || ""} onChange={(e) => patchList(pl.id, { plisse2Price: num(e.target.value) })} />
               </div>
               <div>
                 <Label>{tq("turnFixedPrice")}</Label>
@@ -300,6 +301,10 @@ function PriceListsPage() {
               <div>
                 <Label>{tq("turnMovingPrice")}</Label>
                 <Input data-p="turnMoving" type="number" min={0} value={pl.turnMovingPrice || ""} onChange={(e) => patchList(pl.id, { turnMovingPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{t("georgianPrice")}</Label>
+                <Input type="number" min={0} value={pl.georgianPrice || ""} onChange={(e) => patchList(pl.id, { georgianPrice: num(e.target.value) })} />
               </div>
             </div>
           </div>

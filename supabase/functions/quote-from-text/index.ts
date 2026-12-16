@@ -63,7 +63,7 @@ const LINE_SCHEMA = {
           count: { type: "INTEGER", description: "How many of this item (default 1)" },
           glass: { type: "STRING", enum: ["single", "double", "unknown"] },
           glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
-          mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "unknown"] },
+          mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "plisse2", "unknown"] },
           georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
           turn: { type: "STRING", enum: ["none", "fixed", "moving", "unknown"] },
           sashInSash: { type: "STRING", enum: ["yes", "no", "unknown"] },
@@ -104,7 +104,7 @@ Rules:
 - Only report what is WRITTEN. Never infer glass, glass colour or mesh from the window type: the workshop fills its usual specs itself.
 - glass: دبل/double → "double", سنجل/سينجل/single → "single", not said → "unknown".
 - glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس، مصنفر...), else "".
-- mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه/plisse → "plisse", بدون سلك → "none". Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
+- mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه 1 يد/يد واحدة → "plisse", بليسيه 2 يد/يدين/اتنين يد → "plisse2", بدون سلك → "none"; "بليسيه" alone without the number of handles → "plisse" with unsure=true and an Arabic note asking 1 يد ولا 2 يد. Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
 - profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
 - notes: any other detail written for that item (فتحة شفاط، اتجاه الفتح، تقسيمة...), short, in Arabic; else "".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".

@@ -22,7 +22,7 @@ import {
   listOf,
   listPricePerM2,
   listTurnPrice,
-  sashUnpriced,
+  unpricedKey,
   listsFor,
   minPriceFor,
   newLine,
@@ -489,8 +489,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`);
     }
     // Sash inside sash on a colour with no sash price: the list price is wrong (unless typed by hand).
-    const noSash = manual ? undefined : quote.lines.find((l) => sashUnpriced(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
-    if (noSash) return toast.error(`${tq("sashUnpriced")} (${t("poz")} ${noSash.poz})`);
+    // A part with no list price (sash colour, 2-handle plissé) unless the price was typed by hand.
+    const gap = manual ? undefined : quote.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
+    const gapKey = gap && unpricedKey(cfg, gap);
+    if (gap && gapKey) return toast.error(`${tq(gapKey)} (${t("poz")} ${gap.poz})`);
     if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal) return toast.error(tq("discountOverLines"));
     // Sales: lower prices per m² and the quotation discount together stay within the cap.
     if (!isPartner && !manual && totalDiscountPct(totals) > cfg.maxDiscountPct + 0.01)
@@ -551,7 +553,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const manualOpt: Opt = { value: MANUAL, label: tq("manual") };
 
   const row = (l: QuoteLine, i: number) => {
-    const noSash = !manual && sashUnpriced(cfg, l);
+    const noSash = manual ? "" : unpricedKey(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
@@ -582,7 +584,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <span className="text-muted-foreground">—</span>
           )}
         </td>
-        <td className="p-1"><NSelect value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
+        <td className="p-1"><NSelect data-qmesh={i} value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
         <td className="p-1"><NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} /></td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
         <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
@@ -594,12 +596,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               type="number" inputMode="decimal"
               min={0}
               value={l.price || ""}
-              title={noSash ? tq("sashUnpriced") : manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
+              title={noSash ? tq(noSash) : manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
               onKeyDown={k}
               onChange={(e) => patchLine(i, { price: num(e.target.value) })}
             />
             {noSash ? (
-              <TriangleAlert data-qsash-unpriced={i} className="h-4 w-4 shrink-0 text-destructive" aria-label={tq("sashUnpriced")} />
+              <TriangleAlert data-qsash-unpriced={i} className="h-4 w-4 shrink-0 text-destructive" aria-label={tq(noSash)} />
             ) : (
               changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />
             )}
@@ -630,7 +632,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   // ---- phones: one card per line instead of a wide table ----
   const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
   const card = (l: QuoteLine, i: number) => {
-    const noSash = !manual && sashUnpriced(cfg, l);
+    const noSash = manual ? "" : unpricedKey(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
@@ -693,7 +695,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </label>
           <label className="min-w-0">
             <span className={fieldLabel}>{t("mesh")}</span>
-            <NSelect className={`${cell} h-10`} value={l.mesh} options={meshOpts} onChange={(v) => patchLine(i, { mesh: v as MeshType })} />
+            <NSelect data-qmesh={i} className={`${cell} h-10`} value={l.mesh} options={meshOpts} onChange={(v) => patchLine(i, { mesh: v as MeshType })} />
           </label>
           <label className="min-w-0">
             <span className={fieldLabel}>{tq("turn")}</span>
@@ -702,7 +704,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </div>
         {noSash && (
           <p data-qsash-unpriced={i} className="text-xs text-destructive">
-            {tq("sashUnpriced")}
+            {tq(noSash)}
           </p>
         )}
         {l.glass === "double" && (

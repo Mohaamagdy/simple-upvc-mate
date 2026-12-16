@@ -16,7 +16,7 @@ import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quot
 /** A header choice meaning "the lines differ": they are shown in groups. */
 export const MIX = "*";
 
-export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse"];
+export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse", "plisse2"];
 export const TURN_TYPES: TurnType[] = ["none", "fixed", "moving"];
 
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
@@ -68,6 +68,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         glassColors: raw.glassColors ?? [],
         georgianPrice: raw.georgianPrice ?? 0,
         plissePrice: 0,
+        plisse2Price: 0,
         turnFixedPrice: 0,
         turnMovingPrice: 0,
       },
@@ -81,6 +82,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     glassColors: (l.glassColors ?? []).map(glassOption),
     georgianPrice: Number(l.georgianPrice) || 0,
     plissePrice: Number(l.plissePrice) || 0,
+    plisse2Price: Number(l.plisse2Price) || 0,
     turnFixedPrice: Number(l.turnFixedPrice) || 0,
     turnMovingPrice: Number(l.turnMovingPrice) || 0,
   }));
@@ -130,6 +132,7 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
     if (l.georgian) p += pl.georgianPrice;
   } else p += glass?.price ?? 0;
   if (l.mesh === "plisse") p += pl.plissePrice;
+  else if (l.mesh === "plisse2") p += pl.plisse2Price;
   return r2(p);
 }
 
@@ -138,6 +141,18 @@ export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   if (!isSashType(cfg, l.type)) return false;
   const pl = listOf(cfg, l);
   return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
+}
+
+/** A two-handle plissé line whose list has no two-handle price. */
+export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
+  if (l.mesh !== "plisse2") return false;
+  const pl = listOf(cfg, l);
+  return !!pl && !pl.plisse2Price;
+}
+
+/** Why a line's list price is missing a part (its i18n key), or "" when it is complete. */
+export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "plisse2Unpriced" {
+  return sashUnpriced(cfg, l) ? "sashUnpriced" : plisse2Unpriced(cfg, l) ? "plisse2Unpriced" : "";
 }
 
 /** دوران price per window from the line's list (0 = none). */

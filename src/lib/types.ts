@@ -146,7 +146,8 @@ export interface GlassOption extends PricedOption {
 }
 
 /** Mesh on a window: fixed and sliding are in the price per m², plissé costs extra. */
-export type MeshType = "none" | "fixed" | "sliding" | "plisse";
+/** "plisse" = plissé with one handle (older quotes: plissé), "plisse2" = two handles. */
+export type MeshType = "none" | "fixed" | "sliding" | "plisse" | "plisse2";
 
 /** One price list, for one profile; a profile may have several, one the default. */
 export interface PriceList {
@@ -160,7 +161,10 @@ export interface PriceList {
   glassColors: GlassOption[];
   georgianPrice: number;
   /** Extra per m² for plissé mesh. */
+  /** Plissé, one handle, per m² on top. */
   plissePrice: number;
+  /** Plissé, two handles, per m² on top. */
+  plisse2Price: number;
   /** دوران, per window: fixed / moving. */
   turnFixedPrice: number;
   turnMovingPrice: number;
