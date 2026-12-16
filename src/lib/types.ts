@@ -91,6 +91,12 @@ export interface QuoteLine {
   /** Double glass only. */
   georgian: boolean;
   mesh: MeshType;
+  /** ضلفة داخل ضلفة: priced at the colour's sash price per m². Missing = no. */
+  sashInSash?: boolean;
+  /** دوران. Missing = none. */
+  turn?: TurnType;
+  /** دوران price per window from the list at the time of quoting (× count). */
+  turnPrice?: number;
   /** The price list this line was priced from. */
   priceListId: string;
   /** Lines with the same group share profile, colour and price list (mix mode). */
@@ -128,6 +134,14 @@ export interface PricedOption {
   price: number;
 }
 
+/** A profile colour: `price` per m², `sash` per m² for a sash inside a sash (0 = not priced). */
+export interface ProfileOption extends PricedOption {
+  sash: number;
+}
+
+/** دوران on a window: none, fixed or moving; priced per window, not per m². */
+export type TurnType = "none" | "fixed" | "moving";
+
 /** A glass colour: `price` = extra per m² as single glass, `double` = as double glass. */
 export interface GlassOption extends PricedOption {
   double: number;
@@ -142,13 +156,16 @@ export interface PriceList {
   name: string;
   profile: string;
   isDefault: boolean;
-  /** Base price per m² by profile colour. */
-  profileColors: PricedOption[];
+  /** Base price per m² by profile colour (and per m² as a sash inside a sash). */
+  profileColors: ProfileOption[];
   /** Extra per m² by glass colour: `price` for single glass, `double` for double. */
   glassColors: GlassOption[];
   georgianPrice: number;
   /** Extra per m² for plissé mesh. */
   plissePrice: number;
+  /** دوران, per window: fixed / moving. */
+  turnFixedPrice: number;
+  turnMovingPrice: number;
 }
 
 /** Quotation price lists and texts (company_settings.quote_config). */
@@ -173,6 +190,8 @@ export interface TypeDefaults {
   glass?: "single" | "double" | "";
   glassColor?: string;
   mesh?: MeshType | "";
+  sashInSash?: boolean;
+  turn?: TurnType | "";
 }
 
 export interface OrderAttachment {

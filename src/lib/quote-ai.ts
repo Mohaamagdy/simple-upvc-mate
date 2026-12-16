@@ -1,6 +1,6 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, defaultListFor, listsFor, profilesOf } from "./quote";
-import type { MeshType, QuoteConfig } from "./types";
+import { MESH_TYPES, TURN_TYPES, defaultListFor, listsFor, profilesOf } from "./quote";
+import type { MeshType, QuoteConfig, TurnType } from "./types";
 
 /**
  * Quotation lines from a WhatsApp message or a photo of a measurements sheet,
@@ -23,6 +23,9 @@ export interface AiLine {
   glassColor: string;
   mesh: MeshType | "unknown";
   georgian: "yes" | "no" | "unknown";
+  /** دوران / ضلفة داخل ضلفة (older function versions send neither). */
+  turn?: TurnType | "unknown";
+  sashInSash?: "yes" | "no" | "unknown";
   /** Only when written next to this window and different from the top of the message. */
   profile: string;
   profileColor: string;
@@ -46,6 +49,8 @@ export interface DraftLine {
   glassColor: string;
   mesh: MeshType;
   georgian: boolean;
+  turn: TurnType;
+  sashInSash: boolean;
   /** "" = the header's (DraftHeader). */
   profile: string;
   profileColor: string;
@@ -118,6 +123,8 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const saidColor = pick(a.glassColor, glassColors);
     const glassColor = saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
     const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? (rule.mesh || "none");
+    const turn = TURN_TYPES.find((m) => m === a.turn) ?? (rule.turn || "none");
+    const sashInSash = a.sashInSash === "yes" || (a.sashInSash !== "no" && !!rule.sashInSash);
     // A different profile/colour only when written next to this window.
     const profile = pick(a.profile, profilesOf(cfg)) || "";
     const lineProfile = profile && profile !== header.profile ? profile : "";
@@ -135,6 +142,8 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       glassColor,
       mesh,
       georgian: a.georgian === "yes" && glass !== "single",
+      turn,
+      sashInSash,
       profile: lineProfile,
       profileColor: lineColor,
       notes: String(a.notes ?? "").trim(),

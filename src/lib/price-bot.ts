@@ -11,9 +11,16 @@ import { findAmount, matchNames, norm } from "./money-bot";
  * profile with several), the card asks which.
  */
 
-/** What a price is: a profile colour, a glass colour as single / double, georgian, plissé. */
-export type PriceTarget = "profile" | "single" | "double" | "georgian" | "plisse";
-export const PRICE_TARGETS: PriceTarget[] = ["profile", "single", "double", "georgian", "plisse"];
+/**
+ * What a price is: a profile colour per m² (or as a sash inside a sash), a
+ * glass colour as single / double, georgian, plissé, دوران fixed / moving.
+ */
+export type PriceTarget = "profile" | "sash" | "single" | "double" | "georgian" | "plisse" | "turnFixed" | "turnMoving";
+export const PRICE_TARGETS: PriceTarget[] = ["profile", "sash", "single", "double", "georgian", "plisse", "turnFixed", "turnMoving"];
+/** Targets with no colour name: one price per list. */
+const LIST_WIDE: PriceTarget[] = ["georgian", "plisse", "turnFixed", "turnMoving"];
+export const isListWide = (t: PriceTarget | null) => !!t && LIST_WIDE.includes(t);
+const LIST_FIELD = { georgian: "georgianPrice", plisse: "plissePrice", turnFixed: "turnFixedPrice", turnMoving: "turnMovingPrice" } as const;
 
 export interface PriceEdit {
   mode: "set" | "percent";
@@ -65,13 +72,17 @@ const RE_PLISSE = /(بليس|بلسيه|بليسيه|بليسه)/;
 const RE_SINGLE = /(^|\s)[وب]?(ال)?(سنجل|سينجل|سنجيل|سنحل)(\s|$)/;
 const RE_DOUBLE = /(^|\s)[وب]?(ال)?(دبل|دابل|دوبل)(\s|$)/;
 const RE_GLASS = /(^|\s)[وب]?(ال)?(زجاج|ازاز|قزاز)(\s|$)/;
+const RE_TURN = /(^|\s)[وب]?(ال)?دوران(\s|$)/;
+const RE_MOVING = /(متحرك|المتحرك|متحركه)/;
+const RE_FIXED_W = /(^|\s)(ال)?(ثابت|ثابته)(\s|$)/;
+const RE_SASH = /ضلف\S*\s+(?:\S+\s+)?(داخل|جوه|جوا|في)\s+(ال)?ضلف/;
 
 /** Words that are never part of a colour's name. */
 const STOP = new Set(
   (
     "سعر اسعار لون الوان بقي بقا بقت بقه هيبقي هتبقي يبقي تبقي خلي خليه خليها خلوه اصبح اصبحت يكون هيكون في ف " +
     "ليسته لسته ليست قائمه قايمه جنيه ج جم للمتر متر م بالمتر ب بتاع بتاعه بتاعت من و ده دي بتاعها علي الي ل " +
-    "سنجل سينجل دبل دابل دوبل زجاج ازاز قزاز قطاع خلاص بس يا كده كمان عندنا عندي ال"
+    "سنجل سينجل دبل دابل دوبل زجاج ازاز قزاز قطاع خلاص بس يا كده كمان عندنا عندي ال ضلفه ضلف داخل جوه جوا"
   ).split(" "),
 );
 const stripAl = (w: string) => (w.length > 3 && w.startsWith("ال") ? w.slice(2) : w.replace(/^[وفب]ال/, "").replace(/^لل/, ""));
@@ -133,9 +144,15 @@ export function parsePriceEdit(text: string, cfg: QuoteConfig): PriceEdit | null
   }
 
   edit.price = findAmount(text);
+  if (RE_TURN.test(t)) {
+    // "الدوران بقى 500" without ثابت/متحرك: the card asks which.
+    edit.target = RE_MOVING.test(t) ? "turnMoving" : RE_FIXED_W.test(t) ? "turnFixed" : null;
+    return edit;
+  }
   if (RE_GEORGIAN.test(t)) edit.target = "georgian";
   else if (RE_PLISSE.test(t)) edit.target = "plisse";
   if (edit.target) return edit;
+  const sash = RE_SASH.test(t);
 
   const pool = list ? [list] : cfg.priceLists;
   const takenNames = [...lists.map((l) => l.name), ...profiles, ...(list ? [list.name, list.profile] : [])];
@@ -151,11 +168,11 @@ export function parsePriceEdit(text: string, cfg: QuoteConfig): PriceEdit | null
     edit.name = glassHit.length === 1 ? glassHit[0] : leftoverName(text, takenNames);
     // A glass colour named without single/double: the card asks (target stays null).
   } else if (profileHit.length === 1) {
-    edit.target = "profile";
+    edit.target = sash ? "sash" : "profile";
     edit.name = profileHit[0];
   } else {
     // Not on the list: a new profile colour (the card can switch it to glass).
-    edit.target = "profile";
+    edit.target = sash ? "sash" : "profile";
     edit.name = profileHit.length > 1 ? "" : leftoverName(text, takenNames);
   }
   return edit;
@@ -171,13 +188,16 @@ export function priceChanges(cfg: QuoteConfig, e: PriceEdit): PriceChange[] {
   if (!list) return [];
   if (e.mode === "set") {
     if (!e.target || !(e.price > 0)) return [];
-    if (e.target === "georgian") return [{ key: keyOf("georgian", ""), target: "georgian", name: "", old: list.georgianPrice, price: e.price }];
-    if (e.target === "plisse") return [{ key: keyOf("plisse", ""), target: "plisse", name: "", old: list.plissePrice, price: e.price }];
+    if (isListWide(e.target)) {
+      const t = e.target as keyof typeof LIST_FIELD;
+      return [{ key: keyOf(t, ""), target: t, name: "", old: list[LIST_FIELD[t]], price: e.price }];
+    }
     const name = e.name.trim();
     if (!name) return [];
-    if (e.target === "profile") {
+    if (e.target === "profile" || e.target === "sash") {
       const o = list.profileColors.find((c) => sameName(c.name, name));
-      return [{ key: keyOf("profile", name), target: "profile", name: o?.name ?? name, old: o ? o.price : null, price: e.price }];
+      const old = o ? (e.target === "sash" ? o.sash : o.price) : null;
+      return [{ key: keyOf(e.target, name), target: e.target, name: o?.name ?? name, old, price: e.price }];
     }
     const g = list.glassColors.find((c) => sameName(c.name, name));
     const old = g ? (e.target === "single" ? g.price : g.double) : null;
@@ -185,13 +205,18 @@ export function priceChanges(cfg: QuoteConfig, e: PriceEdit): PriceChange[] {
   }
   const f = 1 + e.pct / 100;
   const rows: PriceChange[] = [
-    ...list.profileColors.map((c) => ({ target: "profile" as const, name: c.name, old: c.price })),
+    ...list.profileColors.flatMap((c) => [
+      { target: "profile" as const, name: c.name, old: c.price },
+      { target: "sash" as const, name: c.name, old: c.sash },
+    ]),
     ...list.glassColors.flatMap((c) => [
       { target: "single" as const, name: c.name, old: c.price },
       { target: "double" as const, name: c.name, old: c.double },
     ]),
     { target: "georgian" as const, name: "", old: list.georgianPrice },
     { target: "plisse" as const, name: "", old: list.plissePrice },
+    { target: "turnFixed" as const, name: "", old: list.turnFixedPrice },
+    { target: "turnMoving" as const, name: "", old: list.turnMovingPrice },
   ]
     .filter((r) => r.old > 0)
     .map((r) => {
@@ -207,7 +232,7 @@ export function priceProblems(cfg: QuoteConfig, e: PriceEdit): PriceProblem[] {
   if (!cfg.priceLists.some((l) => l.id === e.listId)) out.push("list");
   if (e.mode === "set") {
     if (!e.target) out.push("target");
-    else if (e.target !== "georgian" && e.target !== "plisse" && !e.name.trim()) out.push("name");
+    else if (!isListWide(e.target) && !e.name.trim()) out.push("name");
     if (!(e.price > 0)) out.push("price");
   } else {
     if (!e.pct || e.pct <= -100) out.push("pct");
@@ -222,12 +247,11 @@ export function applyPriceEdit(cfg: QuoteConfig, e: PriceEdit, changes: PriceCha
     if (l.id !== e.listId) return l;
     const next: PriceList = { ...l, profileColors: l.profileColors.map((c) => ({ ...c })), glassColors: l.glassColors.map((c) => ({ ...c })) };
     for (const ch of changes) {
-      if (ch.target === "georgian") next.georgianPrice = ch.price;
-      else if (ch.target === "plisse") next.plissePrice = ch.price;
-      else if (ch.target === "profile") {
+      if (isListWide(ch.target)) next[LIST_FIELD[ch.target as keyof typeof LIST_FIELD]] = ch.price;
+      else if (ch.target === "profile" || ch.target === "sash") {
         const o = next.profileColors.find((c) => sameName(c.name, ch.name));
-        if (o) o.price = ch.price;
-        else next.profileColors.push({ name: ch.name.trim(), price: ch.price });
+        if (o) o[ch.target === "sash" ? "sash" : "price"] = ch.price;
+        else next.profileColors.push({ name: ch.name.trim(), price: ch.target === "profile" ? ch.price : 0, sash: ch.target === "sash" ? ch.price : 0 });
       } else {
         const g = next.glassColors.find((c) => sameName(c.name, ch.name));
         if (g) g[ch.target === "single" ? "price" : "double"] = ch.price;
@@ -261,13 +285,18 @@ export function priceDiff(oldRaw: unknown, newRaw: unknown): { rows: PriceDiffRo
   const rows: PriceDiffRow[] = [];
   const flat = (l: PriceList) =>
     new Map<string, { target: PriceTarget; name: string; price: number }>([
-      ...l.profileColors.map((c) => [keyOf("profile", c.name), { target: "profile" as const, name: c.name, price: c.price }] as const),
+      ...l.profileColors.flatMap((c) => [
+        [keyOf("profile", c.name), { target: "profile" as const, name: c.name, price: c.price }] as const,
+        [keyOf("sash", c.name), { target: "sash" as const, name: c.name, price: c.sash }] as const,
+      ]),
       ...l.glassColors.flatMap((c) => [
         [keyOf("single", c.name), { target: "single" as const, name: c.name, price: c.price }] as const,
         [keyOf("double", c.name), { target: "double" as const, name: c.name, price: c.double }] as const,
       ]),
       [keyOf("georgian", ""), { target: "georgian" as const, name: "", price: l.georgianPrice }] as const,
       [keyOf("plisse", ""), { target: "plisse" as const, name: "", price: l.plissePrice }] as const,
+      [keyOf("turnFixed", ""), { target: "turnFixed" as const, name: "", price: l.turnFixedPrice }] as const,
+      [keyOf("turnMoving", ""), { target: "turnMoving" as const, name: "", price: l.turnMovingPrice }] as const,
     ]);
   for (const nl of b.priceLists) {
     const ol = a.priceLists.find((l) => l.id === nl.id);
@@ -279,7 +308,10 @@ export function priceDiff(oldRaw: unknown, newRaw: unknown): { rows: PriceDiffRo
     const after = flat(nl);
     for (const [k, v] of after) {
       const o = before.get(k);
-      if (!o) rows.push({ list: nl.name, target: v.target, name: v.name, old: null, price: v.price });
+      // A new colour's other price left at 0 is not worth a line.
+      if (!o) {
+        if (v.price > 0 || v.target === "profile" || v.target === "single") rows.push({ list: nl.name, target: v.target, name: v.name, old: null, price: v.price });
+      }
       else if (o.price !== v.price) rows.push({ list: nl.name, target: v.target, name: v.name, old: o.price, price: v.price });
     }
     for (const [k, o] of before) if (!after.has(k)) rows.push({ list: nl.name, target: o.target, name: o.name, old: o.price, price: null });

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { fmtMoney } from "@/lib/format";
 import type { MoneyTKey } from "@/lib/i18n-money";
 import { latinDigits } from "@/lib/quote-ai";
-import { PRICE_TARGETS, priceChanges, priceProblems, type PriceEdit, type PriceTarget } from "@/lib/price-bot";
+import { PRICE_TARGETS, isListWide, priceChanges, priceProblems, type PriceEdit, type PriceTarget } from "@/lib/price-bot";
 import type { QuoteConfig } from "@/lib/types";
 
 /** A price-list edit in the money assistant: every price old → new, saved on confirm. */
@@ -58,7 +58,7 @@ export function PriceEditCard({
     const l = cfg.priceLists.find((x) => x.id === id);
     return l ? `${l.name} (${l.profile})` : "";
   };
-  const named = e.target !== "georgian" && e.target !== "plisse";
+  const named = e.target ? !isListWide(e.target) : !!e.name;
   const diff = (o: number | null, n: number) => (o && o > 0 ? `${n >= o ? "+" : ""}${Math.round(((n - o) / o) * 1000) / 10}%` : "");
 
   const confirm = async () => {

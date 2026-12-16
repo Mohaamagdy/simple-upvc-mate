@@ -20,6 +20,17 @@ export const QUOTE_T = {
     listName: "اسم الليستة",
     isDefault: "الافتراضية للقطاع",
     plissePrice: "زيادة البليسيه (للمتر)",
+    turnFixedPrice: "دوران ثابت (للشباك)",
+    turnMovingPrice: "دوران متحرك (للشباك)",
+    turn: "دوران",
+    turnNone: "بدون",
+    turnFixed: "ثابت",
+    turnMoving: "متحرك",
+    sashInSash: "ضلفة داخل ضلفة",
+    sashShort: "ض/ض",
+    perM2: "سعر المتر",
+    sashUnpriced: "مفيش سعر ضلفة داخل ضلفة للون ده في الليستة — حطه من صفحة قوائم الأسعار.",
+    turnsTotal: "منها دوران",
     copyList: "نسخ الليستة",
     deleteList: "حذف الليستة",
     addRow: "إضافة",
@@ -145,6 +156,17 @@ export const QUOTE_T = {
     listName: "List name",
     isDefault: "Default for the profile",
     plissePrice: "Plissé extra (per m²)",
+    turnFixedPrice: "Fixed دوران (per window)",
+    turnMovingPrice: "Moving دوران (per window)",
+    turn: "دوران",
+    turnNone: "None",
+    turnFixed: "Fixed",
+    turnMoving: "Moving",
+    sashInSash: "Sash inside sash",
+    sashShort: "S/S",
+    perM2: "Price / m²",
+    sashUnpriced: "This colour has no sash-inside-sash price on the list — set it on the price lists page.",
+    turnsTotal: "of which دوران",
     copyList: "Copy list",
     deleteList: "Delete list",
     addRow: "Add",
@@ -256,6 +278,12 @@ export const QUOTE_T = {
 export type QuoteTKey = keyof (typeof QUOTE_T)["ar"];
 
 /** Label of a mesh type. */
+export const TURN_KEY = {
+  none: "turnNone",
+  fixed: "turnFixed",
+  moving: "turnMoving",
+} as const satisfies Record<string, QuoteTKey>;
+
 export const MESH_KEY = {
   none: "meshNone",
   fixed: "meshFixed",

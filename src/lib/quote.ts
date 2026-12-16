@@ -1,13 +1,15 @@
-import type { CompanyInfo, GlassOption, MeshType, PriceList, PricedOption, Quote, QuoteConfig, QuoteLine } from "./types";
+import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour + glass colour (its single or double price)
+ *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة)
+ *                  + glass colour (its single or double price)
  *                  + (double glass: georgian) + plissé
+ *   دوران        = fixed / moving price per window, × count (not per m²)
  *                  — all from the line's price list (one per profile, 0035)
- *   line total   = price per m² × width × height × count   (width, height in mm)
+ *   line total   = price per m² × width × height × count + دوران × count   (mm)
  *   grand total  = Σ lines − discount + transport
  */
 
@@ -15,6 +17,7 @@ import type { CompanyInfo, GlassOption, MeshType, PriceList, PricedOption, Quote
 export const MIX = "*";
 
 export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse"];
+export const TURN_TYPES: TurnType[] = ["none", "fixed", "moving"];
 
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
   // No prices in the code: price lists live only in company_settings
@@ -65,14 +68,27 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         glassColors: raw.glassColors ?? [],
         georgianPrice: raw.georgianPrice ?? 0,
         plissePrice: 0,
+        turnFixedPrice: 0,
+        turnMovingPrice: 0,
       },
     ];
   }
   // Glass colours saved before single/double prices: the one number is the single price.
-  cfg.priceLists = cfg.priceLists.map((l) => ({ ...l, glassColors: (l.glassColors ?? []).map(glassOption) }));
+  // Lists saved before sash-in-sash / دوران prices: those start at 0.
+  cfg.priceLists = cfg.priceLists.map((l) => ({
+    ...l,
+    profileColors: (l.profileColors ?? []).map(profileOption),
+    glassColors: (l.glassColors ?? []).map(glassOption),
+    georgianPrice: Number(l.georgianPrice) || 0,
+    plissePrice: Number(l.plissePrice) || 0,
+    turnFixedPrice: Number(l.turnFixedPrice) || 0,
+    turnMovingPrice: Number(l.turnMovingPrice) || 0,
+  }));
   return cfg;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const profileOption = (c: any): ProfileOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, sash: Number(c?.sash) || 0 });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const glassOption = (c: any): GlassOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, double: Number(c?.double) || 0 });
 
@@ -88,16 +104,14 @@ export const listOf = (cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "pro
   cfg.priceLists.find((p) => p.id === l.priceListId) ?? defaultListFor(cfg, l.profile) ?? cfg.priceLists[0];
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const priceOf = (list: PricedOption[], name: string) => list.find((o) => o.name === name)?.price ?? 0;
+type PricedSpecs = Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh" | "sashInSash">;
 
 /** Price per m² straight from the line's price list. */
-export function listPricePerM2(
-  cfg: QuoteConfig,
-  l: Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh">,
-): number {
+export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
-  let p = priceOf(pl.profileColors, l.profileColor);
+  const color = pl.profileColors.find((o) => o.name === l.profileColor);
+  let p = (l.sashInSash ? color?.sash : color?.price) ?? 0;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "double") {
     p += glass?.double ?? 0;
@@ -105,6 +119,21 @@ export function listPricePerM2(
   } else p += glass?.price ?? 0;
   if (l.mesh === "plisse") p += pl.plissePrice;
   return r2(p);
+}
+
+/** A sash-in-sash line whose colour has no sash price on its list (it would be priced too low). */
+export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
+  if (!l.sashInSash) return false;
+  const pl = listOf(cfg, l);
+  return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
+}
+
+/** دوران price per window from the line's list (0 = none). */
+export function listTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "turn">): number {
+  if (!l.turn || l.turn === "none") return 0;
+  const pl = listOf(cfg, l);
+  if (!pl) return 0;
+  return l.turn === "fixed" ? pl.turnFixedPrice : pl.turnMovingPrice;
 }
 
 /** Lines in groups, in the order each group first appears (mix mode). */
@@ -133,7 +162,9 @@ export function quoteInMm(q: Quote): Quote {
   };
   return { ...q, lines: q.lines.map((l) => ({ ...l, width: mm(l.width), height: mm(l.height) })) };
 }
-export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l));
+/** دوران on a line: price per window × count. */
+export const lineTurns = (l: QuoteLine) => (l.turn && l.turn !== "none" ? r2((l.turnPrice || 0) * l.count) : 0);
+export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l) + lineTurns(l));
 
 /** The lowest price per m² a sales user may offer for this list price. */
 export const minPriceFor = (cfg: QuoteConfig, listPrice: number) =>
@@ -147,7 +178,9 @@ export interface QuoteTotals {
   listTotal: number;
   discount: number;
   grandTotal: number;
-  /** Lines total ÷ area: the average price per m² on the print-out. */
+  /** دوران in the lines total (per window, not per m²). */
+  turns: number;
+  /** Lines total without دوران ÷ area: the average price per m² on the print-out. */
   avgPerM2: number;
   /** Advance, before installation, after installation. */
   payments: [number, number, number];
@@ -157,7 +190,8 @@ export function quoteTotals(q: Quote): QuoteTotals {
   const area = Math.round(q.lines.reduce((a, l) => a + lineArea(l), 0) * 1000) / 1000;
   const count = q.lines.reduce((a, l) => a + l.count, 0);
   const linesTotal = r2(q.lines.reduce((a, l) => a + lineTotal(l), 0));
-  const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0));
+  const turns = r2(q.lines.reduce((a, l) => a + lineTurns(l), 0));
+  const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0) + (q.manual ? 0 : turns));
   const d = Math.max(0, q.discount || 0);
   // A percentage unless the quotation says "amount".
   const discount = r2(q.discountType === "amount" ? d : (linesTotal * d) / 100);
@@ -171,7 +205,8 @@ export function quoteTotals(q: Quote): QuoteTotals {
     listTotal,
     discount,
     grandTotal,
-    avgPerM2: area > 0 ? r2(linesTotal / area) : 0,
+    turns,
+    avgPerM2: area > 0 ? r2((linesTotal - turns) / area) : 0,
     // The last payment takes the rounding, so the three always add up exactly.
     payments: [first, second, r2(grandTotal - first - second)],
   };
@@ -202,6 +237,9 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     profileColor: pl?.profileColors[0]?.name ?? "",
     georgian: false,
     mesh: "none",
+    sashInSash: false,
+    turn: "none",
+    turnPrice: 0,
     priceListId: pl?.id ?? "",
     group: 0,
     listPrice: 0,

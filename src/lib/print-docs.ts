@@ -7,7 +7,7 @@
 import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment } from "./types";
 import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
-import { MESH_KEY, QUOTE_T } from "./i18n-quote";
+import { MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { SUPPLIER_LOGOS } from "./supplier-logos";
 import { monthsFor } from "./advances";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
@@ -282,13 +282,14 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const mixP = profile === MIX;
   const grouped = mixP || profileColor === MIX;
   const avg = mode === "average";
-  const COLS = avg ? 11 : 13;
+  const COLS = avg ? 12 : 14;
+  const turnText = (x: unknown) => (x === "fixed" || x === "moving" ? QUOTE_T[lang][TURN_KEY[x]] : "—");
   const tq = QUOTE_T[lang];
 
   const row = (l: (typeof q.lines)[number]) => `<tr>
     <td class="n">${l.poz}</td>
     <td>${esc(l.location)}${l.notes ? `<div style="font-size:9px;color:#666">${esc(l.notes)}</div>` : ""}</td>
-    <td>${esc(l.type)}</td>
+    <td>${esc(l.type)}${l.sashInSash ? `<div style="font-size:9px">${esc(QUOTE_T[lang].sashInSash)}</div>` : ""}</td>
     <td class="n">${mm(l.width)}</td>
     <td class="n">${mm(l.height)}</td>
     <td class="n">${l.count}</td>
@@ -297,6 +298,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     <td>${esc(l.glassColor)}</td>
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
+    <td class="n">${esc(turnText(l.turn))}</td>
     ${avg ? "" : `<td class="n">${esc(money(l.price, lang))}</td>
     <td class="n">${esc(money(lineTotal(l), lang))}</td>`}
   </tr>`;
@@ -349,20 +351,21 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("mesh"))}</th>
+      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th>
       ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
       <td colspan="5">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
-      ${avg ? `<td colspan="4"></td>` : `<td colspan="5"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
+      ${avg ? `<td colspan="5"></td>` : `<td colspan="6"></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
   </table>
   <div class="totals">
     <div class="summary" style="flex:1">${pays}</div>
     <table>
       ${avg ? `<tr><td>${esc(t("totalArea"))}</td><td class="n">${m3(tot.area)} ${esc(t("sqm"))}</td></tr>
-      <tr><td>${esc(tq.avgPerM2)}</td><td class="n">${esc(money(tot.avgPerM2, lang))}</td></tr>` : ""}
+      <tr><td>${esc(tq.avgPerM2)}</td><td class="n">${esc(money(tot.avgPerM2, lang))}</td></tr>
+      ${tot.turns > 0 ? `<tr><td>${esc(tq.turn)}</td><td class="n">${esc(money(tot.turns, lang))}</td></tr>` : ""}` : ""}
       <tr><td>${esc(t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
       ${tot.discount > 0 ? `<tr><td>${esc(tq.discount)}${q.discountType !== "amount" ? ` (${q.discount}%)` : ""}</td><td class="n">− ${esc(money(tot.discount, lang))}</td></tr>` : ""}
       <tr><td>${esc(t("transportInstall"))}</td><td class="n">${esc(money(q.transport || 0, lang))}</td></tr>

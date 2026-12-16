@@ -6,9 +6,9 @@ import { useStore } from "@/lib/store";
 import { renameStockProfile, updateCompany } from "@/lib/db";
 import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
-import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { MESH_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
-import type { GlassOption, MeshType, PriceList, PricedOption, QuoteConfig, TypeDefaults } from "@/lib/types";
+import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
+import { MESH_TYPES, TURN_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
+import type { MeshType, PriceList, PricedOption, QuoteConfig, TurnType, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,30 +29,32 @@ const textToList = (s: string) => s.split("\n").map((x) => x.trim()).filter(Bool
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now()));
 
 /**
- * Editable "name — price" rows. Glass colours (`double` labels given) carry
- * two prices: as single glass and as double glass.
+ * Editable "name — price — second price" rows: profile colours (per m², and
+ * per m² as a sash inside a sash) and glass colours (single, double).
  */
 function PricedRows<R extends PricedOption>({
   label,
   rows,
   onChange,
   tq,
-  double,
+  two,
 }: {
   label: string;
   rows: R[];
   onChange: (rows: R[]) => void;
   tq: (k: QuoteTKey) => string;
-  double?: { single: string; double: string };
+  two: { field: "double" | "sash"; first: string; second: string };
 }) {
-  const set = (i: number, patch: Partial<GlassOption>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const set = (i: number, patch: Record<string, unknown>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const price = "h-8 w-24 shrink-0";
+  const second = (r: R) => Number((r as unknown as Record<string, unknown>)[two.field]) || 0;
+  const double = { single: two.first, double: two.second };
   return (
-    <div data-priced={double ? "glass" : "profile"}>
+    <div data-priced={two.field === "double" ? "glass" : "profile"}>
       <Label>{label}</Label>
-      {double && rows.length > 0 && (
+      {rows.length > 0 && (
         <div className="mt-1 flex gap-1 text-xs text-muted-foreground">
-          <span className="flex-1">{tq("name")}</span>
+          <span className="min-w-[7rem] flex-1">{tq("name")}</span>
           <span className="w-24 shrink-0">{double.single}</span>
           <span className="w-24 shrink-0">{double.double}</span>
           <span className="w-8 shrink-0" />
@@ -61,29 +63,27 @@ function PricedRows<R extends PricedOption>({
       <div className="mt-1 space-y-1">
         {rows.map((r, i) => (
           <div key={i} className="flex gap-1">
-            <Input className="h-8" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
+            <Input className="h-8 min-w-[7rem] flex-1" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
             <Input
-              className={double ? price : "h-8 w-28 shrink-0"}
+              className={price}
               type="number"
               min={0}
-              data-p="single"
-              placeholder={double ? double.single : tq("price")}
-              aria-label={double ? `${r.name} ${double.single}` : undefined}
+              data-p={two.field === "double" ? "single" : "price"}
+              placeholder={double.single}
+              aria-label={`${r.name} ${double.single}`}
               value={r.price || ""}
               onChange={(e) => set(i, { price: num(e.target.value) })}
             />
-            {double && (
-              <Input
-                className={price}
-                type="number"
-                min={0}
-                data-p="double"
-                placeholder={double.double}
-                aria-label={`${r.name} ${double.double}`}
-                value={(r as unknown as GlassOption).double || ""}
-                onChange={(e) => set(i, { double: num(e.target.value) })}
-              />
-            )}
+            <Input
+              className={price}
+              type="number"
+              min={0}
+              data-p={two.field}
+              placeholder={double.double}
+              aria-label={`${r.name} ${double.double}`}
+              value={second(r) || ""}
+              onChange={(e) => set(i, { [two.field]: num(e.target.value) })}
+            />
             <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => onChange(rows.filter((_, idx) => idx !== i))}>
               <Trash2 className="h-4 w-4 text-destructive" />
             </Button>
@@ -94,7 +94,7 @@ function PricedRows<R extends PricedOption>({
           variant="ghost"
           size="sm"
           className="h-7 text-xs"
-          onClick={() => onChange([...rows, (double ? { name: "", price: 0, double: 0 } : { name: "", price: 0 }) as R])}
+          onClick={() => onChange([...rows, { name: "", price: 0, [two.field]: 0 } as unknown as R])}
         >
           <Plus className="h-3.5 w-3.5 me-1" /> {tq("addRow")}
         </Button>
@@ -143,6 +143,8 @@ function PriceListsPage() {
         glassColors: base ? structuredClone(base.glassColors) : [],
         georgianPrice: base?.georgianPrice ?? 0,
         plissePrice: base?.plissePrice ?? 0,
+        turnFixedPrice: base?.turnFixedPrice ?? 0,
+        turnMovingPrice: base?.turnMovingPrice ?? 0,
       },
     ]);
   };
@@ -266,14 +268,20 @@ function PriceListsPage() {
                 </Button>
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <PricedRows label={t("profileColorPrices")} rows={pl.profileColors} onChange={(rows) => patchList(pl.id, { profileColors: rows })} tq={tq} />
+            <div className="grid gap-3 2xl:grid-cols-2">
+              <PricedRows
+                label={t("profileColorPrices")}
+                rows={pl.profileColors}
+                onChange={(rows) => patchList(pl.id, { profileColors: rows })}
+                tq={tq}
+                two={{ field: "sash", first: tq("perM2"), second: tq("sashInSash") }}
+              />
               <PricedRows
                 label={t("glassColorPrices")}
                 rows={pl.glassColors}
                 onChange={(rows) => patchList(pl.id, { glassColors: rows })}
                 tq={tq}
-                double={{ single: t("glassSingle"), double: t("glassDouble") }}
+                two={{ field: "double", first: t("glassSingle"), second: t("glassDouble") }}
               />
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -284,6 +292,14 @@ function PriceListsPage() {
               <div>
                 <Label>{tq("plissePrice")}</Label>
                 <Input type="number" min={0} value={pl.plissePrice || ""} onChange={(e) => patchList(pl.id, { plissePrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("turnFixedPrice")}</Label>
+                <Input data-p="turnFixed" type="number" min={0} value={pl.turnFixedPrice || ""} onChange={(e) => patchList(pl.id, { turnFixedPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("turnMovingPrice")}</Label>
+                <Input data-p="turnMoving" type="number" min={0} value={pl.turnMovingPrice || ""} onChange={(e) => patchList(pl.id, { turnMovingPrice: num(e.target.value) })} />
               </div>
             </div>
           </div>
@@ -310,6 +326,8 @@ function PriceListsPage() {
                   <th className="p-1 text-start">{t("glass")}</th>
                   <th className="p-1 text-start">{t("glassColor")}</th>
                   <th className="p-1 text-start">{t("mesh")}</th>
+                  <th className="p-1 text-start">{tq("turn")}</th>
+                  <th className="p-1 text-center">{tq("sashInSash")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -342,6 +360,23 @@ function PriceListsPage() {
                             <option key={m} value={m}>{tq(MESH_KEY[m])}</option>
                           ))}
                         </select>
+                      </td>
+                      <td className="p-1">
+                        <select className={pick} data-td-turn={type} value={d.turn ?? ""} onChange={(e) => patchType(type, { turn: e.target.value as TurnType | "" })}>
+                          {none}
+                          {TURN_TYPES.map((m) => (
+                            <option key={m} value={m}>{tq(TURN_KEY[m])}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-1 text-center">
+                        <input
+                          type="checkbox"
+                          data-td-sash={type}
+                          className="h-4 w-4 accent-[color:var(--brand-gold)]"
+                          checked={!!d.sashInSash}
+                          onChange={(e) => patchType(type, { sashInSash: e.target.checked || undefined })}
+                        />
                       </td>
                     </tr>
                   );

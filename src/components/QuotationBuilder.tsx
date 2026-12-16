@@ -12,13 +12,17 @@ import { fmtMoney, todayISO } from "@/lib/format";
 import {
   MESH_TYPES,
   MIX,
+  TURN_TYPES,
   addDays,
   defaultListFor,
   groupsOf,
   lineArea,
   lineTotal,
+  lineTurns,
   listOf,
   listPricePerM2,
+  listTurnPrice,
+  sashUnpriced,
   listsFor,
   minPriceFor,
   newLine,
@@ -27,8 +31,8 @@ import {
   quoteTotals,
   totalDiscountPct,
 } from "@/lib/quote";
-import type { Customer, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine } from "@/lib/types";
-import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import type { Customer, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine, TurnType } from "@/lib/types";
+import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,7 +57,7 @@ import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHea
  */
 
 /** Specs that decide the list price: changing one re-prices the line. */
-const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "glass", "glassColor", "georgian", "mesh"];
+const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "glass", "glassColor", "georgian", "mesh", "sashInSash", "turn"];
 const num = (v: string) => (v === "" ? 0 : Number(v));
 const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
@@ -63,6 +67,8 @@ const MANUAL = "manual";
 /** Re-price a line from its list; without a list only the georgian rule applies. */
 function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   if (l.glass === "single") l = { ...l, georgian: false };
+  // دوران is priced from the list even without list prices per m².
+  l = { ...l, turnPrice: listTurnPrice(cfg, l) };
   if (manual) return { ...l, listPrice: 0 };
   const listPrice = listPricePerM2(cfg, l);
   return { ...l, listPrice, price: listPrice };
@@ -337,6 +343,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       glassColor: prev.glassColor,
       georgian: prev.georgian,
       mesh: prev.mesh,
+      sashInSash: prev.sashInSash,
+      turn: prev.turn,
       group,
     }, manual);
     return manual ? { ...l, price: prev.price } : l;
@@ -409,6 +417,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             glassColor: pl?.glassColors.some((c) => c.name === d.glassColor) ? d.glassColor : base.glassColor,
             mesh: d.mesh,
             georgian: d.georgian,
+            turn: d.turn ?? "none",
+            sashInSash: !!d.sashInSash,
           },
           manual,
         );
@@ -480,6 +490,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       if (low)
         return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`);
     }
+    // Sash inside sash on a colour with no sash price: the list price is wrong (unless typed by hand).
+    const noSash = manual ? undefined : quote.lines.find((l) => sashUnpriced(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
+    if (noSash) return toast.error(`${tq("sashUnpriced")} (${t("poz")} ${noSash.poz})`);
     if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal) return toast.error(tq("discountOverLines"));
     // Sales: lower prices per m² and the quotation discount together stay within the cap.
     if (!isPartner && !manual && totalDiscountPct(totals) > cfg.maxDiscountPct + 0.01)
@@ -532,13 +545,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     { value: "single", label: t("glassSingle") },
   ];
   const meshOpts: Opt[] = MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) }));
+  const turnOpts: Opt[] = TURN_TYPES.map((m) => ({ value: m, label: tq(TURN_KEY[m]) }));
   const typeOpts = opts(cfg.types);
   const all = tq("applyToAll");
   const th = "p-1 text-start align-bottom font-medium";
-  const COLS = 14;
+  const COLS = 16;
   const manualOpt: Opt = { value: MANUAL, label: tq("manual") };
 
   const row = (l: QuoteLine, i: number) => {
+    const noSash = !manual && sashUnpriced(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
@@ -568,6 +583,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           )}
         </td>
         <td className="p-1"><NSelect value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
+        <td className="p-1"><NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} /></td>
+        <td className="p-1 text-center">
+          <input type="checkbox" data-qsash={i} className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={!!l.sashInSash} onKeyDown={k} onChange={(e) => patchLine(i, { sashInSash: e.target.checked })} />
+        </td>
         <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
         <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
@@ -575,18 +594,30 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <td className="p-1">
           <div className="flex items-center gap-1">
             <input
-              className={`${cell} ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
+              data-qprice={i}
+              className={`${cell} ${tooLow || noSash ? "border-destructive ring-1 ring-destructive" : ""}`}
               type="number" inputMode="decimal"
               min={0}
               value={l.price || ""}
-              title={manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
+              title={noSash ? tq("sashUnpriced") : manual ? tq("manual") : `${t("listPrice")}: ${fmtMoney(l.listPrice)}${isPartner ? "" : ` · ${t("minPrice")}: ${fmtMoney(minP)}`}`}
               onKeyDown={k}
               onChange={(e) => patchLine(i, { price: num(e.target.value) })}
             />
-            {changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />}
+            {noSash ? (
+              <TriangleAlert data-qsash-unpriced={i} className="h-4 w-4 shrink-0 text-destructive" aria-label={tq("sashUnpriced")} />
+            ) : (
+              changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />
+            )}
           </div>
         </td>
-        <td className="p-1 text-end font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</td>
+        <td data-qtotal={i} className="p-1 text-end font-semibold tabular-nums">
+          {fmtMoney(lineTotal(l))}
+          {lineTurns(l) > 0 && (
+            <div data-qturns={i} className="text-[11px] font-normal text-muted-foreground">
+              {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
+            </div>
+          )}
+        </td>
         <td className="p-1">
           <div className="flex justify-end">
             <Button type="button" size="icon" variant="ghost" className="h-8 w-8" onClick={() => copyLine(i)} title={t("copyLine")} aria-label={t("copyLine")}>
@@ -604,6 +635,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   // ---- phones: one card per line instead of a wide table ----
   const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
   const card = (l: QuoteLine, i: number) => {
+    const noSash = !manual && sashUnpriced(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
@@ -663,7 +695,20 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <span className={fieldLabel}>{t("mesh")}</span>
             <NSelect className={`${cell} h-10`} value={l.mesh} options={meshOpts} onChange={(v) => patchLine(i, { mesh: v as MeshType })} />
           </label>
+          <label className="min-w-0">
+            <span className={fieldLabel}>{tq("turn")}</span>
+            <NSelect data-qturn={i} className={`${cell} h-10`} value={l.turn ?? "none"} options={turnOpts} onChange={(v) => patchLine(i, { turn: v as TurnType })} />
+          </label>
+          <label className="flex min-w-0 items-end gap-2 pb-2 text-sm">
+            <input type="checkbox" data-qsash={i} className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={!!l.sashInSash} onChange={(e) => patchLine(i, { sashInSash: e.target.checked })} />
+            {tq("sashInSash")}
+          </label>
         </div>
+        {noSash && (
+          <p data-qsash-unpriced={i} className="text-xs text-destructive">
+            {tq("sashUnpriced")}
+          </p>
+        )}
         {l.glass === "double" && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={l.georgian} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
@@ -683,7 +728,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             </span>
             <div className="flex items-center gap-1">
               <input
-                className={`${cell} h-10 text-base ${tooLow ? "border-destructive ring-1 ring-destructive" : ""}`}
+                data-qprice={i}
+                className={`${cell} h-10 text-base ${tooLow || noSash ? "border-destructive ring-1 ring-destructive" : ""}`}
                 type="number"
                 inputMode="decimal"
                 min={0}
@@ -695,7 +741,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </label>
           <div className="pb-2 text-end">
             <div className="text-[11px] text-muted-foreground">{lineArea(l)} {t("sqm")}</div>
-            <div className="font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</div>
+            <div data-qtotal={i} className="font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</div>
+            {lineTurns(l) > 0 && (
+              <div data-qturns={i} className="text-[11px] text-muted-foreground">
+                {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -922,7 +973,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
       {isMobile ? mobileLines : (
       <div className="card-surface overflow-x-auto p-3">
-        <table className="w-full min-w-[1100px] text-sm">
+        <table className="w-full min-w-[1200px] text-sm">
           <thead className="text-xs text-muted-foreground">
             <tr>
               <th className={`${th} w-7`}>{t("poz")}</th>
@@ -932,6 +983,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               <th className={`${th} w-32`}><ApplyAll label={t("glassColor")} options={allGlassColors} allLabel={all} onApply={(v) => applyAll({ glassColor: v })} /></th>
               <th className={`${th} w-12 text-center`}>{t("georgian")}</th>
               <th className={`${th} w-24`}><ApplyAll label={t("mesh")} options={meshOpts} allLabel={all} onApply={(v) => applyAll({ mesh: v as MeshType })} /></th>
+              <th className={`${th} w-20`}><ApplyAll label={tq("turn")} options={turnOpts} allLabel={all} onApply={(v) => applyAll({ turn: v as TurnType })} /></th>
+              <th className={`${th} w-10 text-center`} title={tq("sashInSash")}>{tq("sashShort")}</th>
               <th className={`${th} w-[72px]`}>{t("widthM")}</th>
               <th className={`${th} w-[72px]`}>{t("heightM")}</th>
               <th className={`${th} w-14`}>{t("count")}</th>
@@ -954,7 +1007,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-border font-semibold">
-              <td colSpan={9} className="p-1">
+              <td colSpan={11} className="p-1">
                 {grouped ? (
                   <Button type="button" variant="outline" size="sm" onClick={addGroup}>
                     <Layers className="h-4 w-4 me-1" /> {tq("newGroup")}

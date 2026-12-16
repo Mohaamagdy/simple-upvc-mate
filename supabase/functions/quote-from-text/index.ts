@@ -65,13 +65,15 @@ const LINE_SCHEMA = {
           glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
           mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "unknown"] },
           georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
+          turn: { type: "STRING", enum: ["none", "fixed", "moving", "unknown"] },
+          sashInSash: { type: "STRING", enum: ["yes", "no", "unknown"] },
           profile: { type: "STRING", description: "Only if a different profile is written next to this item: one of the allowed profiles exactly, else empty" },
           profileColor: { type: "STRING", description: "Only if a different profile colour is written next to this item: one of the allowed profile colours exactly, else empty" },
           notes: { type: "STRING", description: "Extra details written for this item that fit no other field (e.g. فتحة شفاط يمين), in Arabic, else empty" },
           unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
           note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
         },
-        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "profile", "profileColor", "notes", "unsure", "note"],
+        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "turn", "sashInSash", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
     heard: { type: "STRING", description: "For a voice note only: what was said, written in Arabic as spoken, with any phone number replaced by [رقم]; else empty" },
@@ -106,6 +108,8 @@ Rules:
 - profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
 - notes: any other detail written for that item (فتحة شفاط، اتجاه الفتح، تقسيمة...), short, in Arabic; else "".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
+- turn (دوران): ONLY if written for that item: دوران ثابت → "fixed", دوران متحرك → "moving", بدون دوران → "none"; "دوران" alone → "unknown" with unsure=true and an Arabic note asking ثابت ولا متحرك. Not said → "unknown".
+- sashInSash: "ضلفة داخل ضلفة" / "ضلفه جوه ضلفه" written for that item → "yes"; not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
 - Ignore phone numbers (they are removed as "[رقم]"), prices, greetings and anything else that is not an item or the customer's name/address.

@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
-import { MESH_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { MESH_TYPES, profilesOf } from "@/lib/quote";
+import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
+import { MESH_TYPES, TURN_TYPES, profilesOf } from "@/lib/quote";
 import {
   aiLists,
   allGlassColors,
@@ -347,6 +347,8 @@ export function AiLinesEditor({
       glass,
       glassColor: d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
       mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
+      turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
+      sashInSash: d.sashInSash || !!rule.sashInSash,
     });
   };
   const sel = (value: string, options: Opt[], on: (v: string) => void, placeholder = true) => (
@@ -425,7 +427,7 @@ export function AiLinesEditor({
                 {d.note}
               </p>
             )}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="min-w-0">
                 {label(t("windowType"))}
                 {sel(d.type, cfg.types.map((x) => ({ value: x, label: x })), (v) => setType(i, v))}
@@ -451,6 +453,27 @@ export function AiLinesEditor({
                   d.mesh,
                   MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) })),
                   (v) => patch(i, { mesh: v as DraftLine["mesh"] }),
+                  false,
+                )}
+              </label>
+              <label className="min-w-0" data-ai-turn>
+                {label(tq("turn"))}
+                {sel(
+                  d.turn,
+                  TURN_TYPES.map((m) => ({ value: m, label: tq(TURN_KEY[m]) })),
+                  (v) => patch(i, { turn: v as DraftLine["turn"] }),
+                  false,
+                )}
+              </label>
+              <label className="min-w-0" data-ai-sash>
+                {label(tq("sashInSash"))}
+                {sel(
+                  d.sashInSash ? "yes" : "no",
+                  [
+                    { value: "no", label: tq("aiNo") },
+                    { value: "yes", label: tq("aiYes") },
+                  ],
+                  (v) => patch(i, { sashInSash: v === "yes" }),
                   false,
                 )}
               </label>
