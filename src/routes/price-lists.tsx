@@ -230,7 +230,7 @@ function PriceListsPage() {
         ))}
       </datalist>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {lists.map((pl) => (
           <div key={pl.id} className="card-surface space-y-3 p-4">
             <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">

@@ -24,8 +24,12 @@ import {
   KeyRound,
   Menu,
   Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
@@ -204,6 +208,10 @@ const SALES_PATHS = ["/", "/quotations", "/orders", "/customers", "/referrers", 
 const under = (path: string, to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
 const onItem = (path: string, it: NavItem) => (it.exact ? path === it.to : under(path, it.to) || !!it.tabs?.some((x) => under(path, x.to)));
 
+const NAV_SMALL_KEY = "nav:small";
+/** New and existing quotations: the wide line table. */
+const isQuoteEditor = (path: string) => /^\/quotations\/[^/]+$/.test(path);
+
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
   const lang = useLang();
@@ -213,6 +221,31 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const { profile, signOut } = useAuth();
+
+  // Desktop side nav: full, or a narrow strip of icons. The choice is remembered;
+  // the quotation editor narrows it by itself on screens under 1440 px so its
+  // table gets the whole width, until the user opens it again on that page.
+  const [pinnedSmall, setPinnedSmall] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  const [pageChoice, setPageChoice] = useState<boolean | null>(null);
+  useEffect(() => {
+    setPinnedSmall(localStorage.getItem(NAV_SMALL_KEY) === "1");
+    const mq = window.matchMedia("(max-width: 1439px)");
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  useEffect(() => setPageChoice(null), [path]);
+  const autoSmall = narrow && isQuoteEditor(path);
+  const small = pageChoice ?? (autoSmall || pinnedSmall);
+  // The nav sits on the right in Arabic: its "close" arrow points the other way.
+  const NavToggleIcon = lang === "ar" ? (small ? PanelRightOpen : PanelRightClose) : small ? PanelLeftOpen : PanelLeftClose;
+  const toggleSmall = () => {
+    if (autoSmall) return setPageChoice(!small);
+    setPinnedSmall(!small);
+    localStorage.setItem(NAV_SMALL_KEY, small ? "0" : "1");
+  };
 
   const isTechnician = profile?.role === "technician";
   const isSales = profile?.role === "sales";
@@ -273,11 +306,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const brandSubtitle = BRAND[lang].tagline;
 
   return (
-    <div className="min-h-screen flex bg-background text-foreground">
+    <div className="min-h-screen flex overflow-x-clip bg-background text-foreground">
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed lg:sticky z-40 top-0 h-screen shrink-0 w-[248px] bg-sidebar border-e border-sidebar-border transition-transform lg:translate-x-0 flex flex-col",
+          "fixed lg:sticky z-40 top-0 h-screen shrink-0 w-[248px] bg-sidebar border-e border-sidebar-border transition-[transform,width] lg:translate-x-0 flex flex-col",
+          small && "lg:w-[68px]",
           lang === "ar"
             ? open
               ? "translate-x-0 right-0"
@@ -286,56 +320,74 @@ export function AppShell({ children }: { children: ReactNode }) {
               ? "translate-x-0 left-0"
               : "-translate-x-full left-0 lg:translate-x-0",
         )}
+        data-nav-small={small ? "1" : "0"}
       >
-        <div className="h-16 shrink-0 flex flex-col justify-center px-5 border-b border-sidebar-border">
-          <div className="text-[15px] font-bold tracking-tight text-white leading-tight truncate">
-            {brandTitle}
+        <div className={cn("h-16 shrink-0 flex items-center gap-2 px-5 border-b border-sidebar-border", small && "lg:justify-center lg:px-0")}>
+          <div className={cn("min-w-0 flex-1", small && "lg:hidden")}>
+            <div className="text-[15px] font-bold tracking-tight text-white leading-tight truncate">
+              {brandTitle}
+            </div>
+            <div className="mt-0.5 text-[11px] uppercase tracking-[0.14em] text-[color:var(--brand-gold)] font-semibold truncate">
+              {brandSubtitle}
+            </div>
           </div>
-          <div className="mt-0.5 text-[11px] uppercase tracking-[0.14em] text-[color:var(--brand-gold)] font-semibold">
-            {brandSubtitle}
-          </div>
+          <button
+            type="button"
+            onClick={toggleSmall}
+            data-nav-toggle
+            aria-label={t(small ? "navExpand" : "navCollapse")}
+            title={t(small ? "navExpand" : "navCollapse")}
+            className="hidden lg:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-sidebar-accent hover:text-white"
+          >
+            <NavToggleIcon className="h-[18px] w-[18px]" />
+          </button>
         </div>
         {/* No visible scrollbar: nav is sized to fit. overflow-y-auto stays only as a hidden safety net for very short screens. */}
         <nav className="flex-1 min-h-0 px-3 py-3 space-y-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {filteredGroups.map((group) => (
             <div key={group.label.en}>
               {group.items.length > 1 && (
-                <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40">
+                <div className={cn("px-3 mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40", small && "lg:hidden")}>
                   {lang === "ar" ? group.label.ar : group.label.en}
                 </div>
               )}
+              {group.items.length > 1 && small && <div className="mx-3 mb-1.5 hidden border-t border-white/10 lg:block" />}
               <div className="space-y-0.5">
                 {group.items.map((it) => {
                   const active = onItem(path, it);
                   const Icon = it.icon;
+                  const badge =
+                    it.key === "customers" && !isTechnician && crmAttention > 0
+                      ? { n: crmAttention, cls: "bg-red-500 text-white", label: t("myFollowUps") }
+                      : it.key === "payments" && isMoneyUser && pendingPayments > 0
+                        ? { n: pendingPayments, cls: "bg-amber-400 text-black", label: t("pendingPayments") }
+                        : null;
                   return (
                     <Link
                       key={it.to}
                       to={it.to}
                       onClick={() => setOpen(false)}
+                      title={small ? t(it.key) : undefined}
                       className={cn(
-                        "flex items-center gap-3 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+                        "relative flex items-center gap-3 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+                        small && "lg:justify-center lg:px-0 lg:py-2",
                         active
                           ? "bg-primary text-primary-foreground shadow-sm"
                           : "text-white/70 hover:bg-sidebar-accent hover:text-white",
                       )}
                     >
-                      <Icon className="h-[15px] w-[15px] shrink-0" />
-                      <span className="truncate">{t(it.key)}</span>
-                      {it.key === "customers" && !isTechnician && crmAttention > 0 && (
+                      <Icon className={cn("h-[15px] w-[15px] shrink-0", small && "lg:h-[18px] lg:w-[18px]")} />
+                      <span className={cn("truncate", small && "lg:sr-only")}>{t(it.key)}</span>
+                      {badge && (
                         <span
-                          className="ms-auto rounded-full bg-red-500 px-1.5 text-[10px] font-bold leading-[18px] text-white"
-                          aria-label={t("myFollowUps")}
+                          className={cn(
+                            "ms-auto rounded-full px-1.5 text-[10px] font-bold leading-[18px]",
+                            badge.cls,
+                            small && "lg:absolute lg:-top-1 lg:end-1 lg:ms-0 lg:px-1 lg:text-[9px] lg:leading-[15px]",
+                          )}
+                          aria-label={badge.label}
                         >
-                          {crmAttention}
-                        </span>
-                      )}
-                      {it.key === "payments" && isMoneyUser && pendingPayments > 0 && (
-                        <span
-                          className="ms-auto rounded-full bg-amber-400 px-1.5 text-[10px] font-bold leading-[18px] text-black"
-                          aria-label={t("pendingPayments")}
-                        >
-                          {pendingPayments}
+                          {badge.n}
                         </span>
                       )}
                     </Link>
@@ -365,11 +417,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <Menu className="h-5 w-5" />
           </Button>
-          {/* Phones: the page shows its own title; the bar keeps room for the buttons. */}
-          <div className="hidden sm:block text-sm font-semibold text-foreground truncate">
-            {t((currentItem?.key ?? (isTechnician ? "production" : isSales ? "quotations" : "dashboard")) as any)}
-          </div>
-
           <div className="flex items-center gap-1.5 ms-auto">
             {!isTechnician && (
               <Button

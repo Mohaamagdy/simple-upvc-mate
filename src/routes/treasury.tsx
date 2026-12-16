@@ -200,8 +200,7 @@ function Treasury() {
       />
 
       <p className="mb-4 text-sm text-muted-foreground">
-        Every pot of money the workshop holds, and every movement in or out of it.
-        Nothing moves without being logged the same day.
+        {t("treasuryHint")}
       </p>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

@@ -874,6 +874,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       )}
 
       <div className="card-surface mb-4 grid grid-cols-2 gap-3 p-3 sm:p-4 lg:grid-cols-4">
+        {/* Two even rows: who (customer, referrer, dates), then how it is priced. */}
         <div className="col-span-2 lg:col-span-1">
           <Label>{t("customer")}</Label>
           <CustomerPicker
@@ -884,8 +885,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             searchLabel={tq("searchCustomer")}
             emptyLabel={tq("noCustomer")}
           />
-          {selectedCustomer && (
-            <div className="mt-2" data-quote-referrer>
+        </div>
+        <div className="col-span-2 lg:col-span-1">
+          {selectedCustomer ? (
+            <div data-quote-referrer>
               <ReferrerPicker
                 value={selectedCustomer.referrerId ?? null}
                 onChange={async (referrerId) => {
@@ -897,6 +900,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 }}
               />
             </div>
+          ) : (
+            <div>
+              <Label>{t("referredBy")}</Label>
+              <select disabled className="mt-1 block h-9 w-full rounded-md border border-input bg-muted/40 px-2 text-sm text-muted-foreground">
+                <option>{t("chooseCustomerFirst")}</option>
+              </select>
+            </div>
           )}
         </div>
         <div>
@@ -906,26 +916,6 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <div>
           <Label>{t("validUntil")}</Label>
           <DateField mobile={isMobile} value={quote.validUntil} onChange={(v) => setQuote({ ...quote, validUntil: v })} />
-        </div>
-        <div>
-          <Label>{tq("discount")}</Label>
-          <div className="flex gap-1">
-            <Input
-              type="number" inputMode="decimal"
-              min={0}
-              value={quote.discount || ""}
-              onChange={(e) => setQuote({ ...quote, discount: num(e.target.value) })}
-            />
-            <NSelect
-              className="h-10 w-20 shrink-0 rounded-md border border-input bg-background px-2 text-sm"
-              value={quote.discountType ?? "pct"}
-              options={[
-                { value: "pct", label: "%" },
-                { value: "amount", label: lang === "ar" ? "ج.م" : "EGP" },
-              ]}
-              onChange={(v) => setQuote({ ...quote, discountType: v as "pct" | "amount" })}
-            />
-          </div>
         </div>
         <div>
           <Label>{t("profile")}</Label>
@@ -946,6 +936,26 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           ) : (
             <NSelect className={field} value={manual ? MANUAL : quote.priceListId} options={[...listOpts(quote.profile), manualOpt]} onChange={setHeaderList} />
           )}
+        </div>
+        <div>
+          <Label>{tq("discount")}</Label>
+          <div className="flex gap-1">
+            <Input
+              type="number" inputMode="decimal"
+              min={0}
+              value={quote.discount || ""}
+              onChange={(e) => setQuote({ ...quote, discount: num(e.target.value) })}
+            />
+            <NSelect
+              className="h-10 w-20 shrink-0 rounded-md border border-input bg-background px-2 text-sm"
+              value={quote.discountType ?? "pct"}
+              options={[
+                { value: "pct", label: "%" },
+                { value: "amount", label: lang === "ar" ? "ج.م" : "EGP" },
+              ]}
+              onChange={(v) => setQuote({ ...quote, discountType: v as "pct" | "amount" })}
+            />
+          </div>
         </div>
       </div>
 
@@ -968,7 +978,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
       {isMobile ? mobileLines : (
       <div className="card-surface overflow-x-auto p-3">
-        <table className="w-full min-w-[1200px] text-sm">
+        <table className="w-full min-w-[1100px] text-sm">
           <thead className="text-xs text-muted-foreground">
             <tr>
               <th className={`${th} w-7`}>{t("poz")}</th>
