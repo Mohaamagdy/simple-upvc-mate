@@ -191,6 +191,8 @@ export function jobCostLines(s: AppState): { orderId: string; date: string; amou
     ...s.orderMaterials.map((m) => ({ orderId: m.orderId, date: m.date, amount: m.quantity * m.unitCost })),
     ...jobPurchaseLines(s).map((l) => ({ orderId: l.orderId, date: l.date, amount: l.cost })),
     ...s.expenses.filter((e) => e.orderId).map((e) => ({ orderId: e.orderId as string, date: e.date, amount: e.amount })),
+    // An existing job: what was spent on it before the system (0057), dated its contract.
+    ...s.orders.filter((o) => (o.openingCost ?? 0) > 0).map((o) => ({ orderId: o.id, date: o.date, amount: o.openingCost as number })),
   ];
 }
 
@@ -464,6 +466,8 @@ export interface EquityReconciliation {
   openingAdvances: number;
   /** Machines and vehicles owned before the system (no money moved). */
   openingAssets: number;
+  /** Spent on existing jobs before the system: a job cost no money in the system paid (0057). */
+  openingJobCost: number;
   capitalIn: number;
   drawings: number;
   /** Net profit from the first record to today. */
@@ -493,6 +497,7 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
   const openingCustomerPaid = s.orders.reduce((a, o) => a + (o.openingPaid ?? 0), 0);
   const openingAdvances = s.advances.filter((a) => a.isOpening).reduce((t, a) => t + a.amount, 0);
   const openingAssets = (s.fixedAssets ?? []).filter((a) => a.funding === "opening").reduce((t, a) => t + a.cost, 0);
+  const openingJobCost = s.orders.reduce((a, o) => a + (o.openingCost ?? 0), 0);
 
   const all = { start: new Date(0), end: new Date(8.64e15) };
   // Depreciation only up to today: the months still to come are not lost yet.
@@ -538,7 +543,7 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
   const inactiveAccounts = s.accounts.filter((a) => !a.active).reduce((t, a) => t + (balances.get(a.id)?.balance ?? 0), 0);
 
   const expected =
-    openingCash - openingPayables - openingCustomerPaid + openingAdvances + openingAssets +
+    openingCash - openingPayables - openingCustomerPaid + openingAdvances + openingAssets + openingJobCost +
     eq.capitalIn - eq.drawings + profitToDate +
     stockByHand - billsWithoutLines - billLineGap - noAccountNet - inactiveAccounts;
 
@@ -548,6 +553,7 @@ export function equityReconciliation(s: AppState): EquityReconciliation {
     openingCustomerPaid: r2(openingCustomerPaid),
     openingAdvances: r2(openingAdvances),
     openingAssets: r2(openingAssets),
+    openingJobCost: r2(openingJobCost),
     capitalIn: r2(eq.capitalIn),
     drawings: r2(eq.drawings),
     profitToDate: r2(profitToDate),
@@ -660,9 +666,11 @@ export function orderCost(s: AppState, orderId: string) {
   const service = new Set(s.suppliers.filter((x) => x.kind === "service").map((x) => x.id));
   const serviceCost = directPurchases.filter((l) => service.has(l.supplierId)).reduce((a, l) => a + l.cost, 0);
 
-  const spent = materialsCost + directPurchasesCost + expensesCost;
-  const materialSpent = materialsCost + directPurchasesCost - serviceCost;
   const order = s.orders.find((o) => o.id === orderId);
+  // Spent before the system (an existing job): counted with its materials.
+  const openingCost = order?.openingCost ?? 0;
+  const spent = materialsCost + directPurchasesCost + expensesCost + openingCost;
+  const materialSpent = materialsCost + directPurchasesCost - serviceCost + openingCost;
   const total = order?.total ?? 0;
   const budget = order?.materialBudget ?? 0;
   return {
@@ -674,6 +682,8 @@ export function orderCost(s: AppState, orderId: string) {
     serviceCost,
     expenses,
     expensesCost,
+    /** Spent before the system went live (existing jobs). */
+    openingCost,
     /** Total cost of the job. */
     spent,
     budget,

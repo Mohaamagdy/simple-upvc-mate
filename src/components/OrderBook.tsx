@@ -1,4 +1,6 @@
-import { ReferrerTag } from "@/components/ReferrerPicker";
+import { ReferrerPicker, ReferrerTag } from "@/components/ReferrerPicker";
+import { CustomerPicker } from "@/components/CustomerPicker";
+import { quoteConfig } from "@/lib/quote";
 import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useRouterState } from "@tanstack/react-router";
@@ -19,6 +21,7 @@ import {
   getAttachmentUrl,
   rejectQuotation,
   reopenQuotation,
+  setCustomerReferrer,
   setOrderStatus,
   updateOrder,
 } from "@/lib/db";
@@ -211,7 +214,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
               </Button>
             </div>
           ) : !isSales ? (
-            <Button variant="outline" onClick={() => setLegacyOpen(true)} disabled={customers.length === 0}>
+            <Button data-legacy-open variant="outline" onClick={() => setLegacyOpen(true)} disabled={customers.length === 0}>
               <Plus className="h-4 w-4 me-1" /> {t("existingJob")}
             </Button>
           ) : undefined
@@ -369,8 +372,16 @@ function NewDocumentSetDialog({
   const t = useT();
   const [stage, setStage] = useState<OrderStatus>("approved");
   const [openingPaid, setOpeningPaid] = useState(0);
+  const [openingCost, setOpeningCost] = useState(0);
+  const [readyDate, setReadyDate] = useState("");
+  const [installedDate, setInstalledDate] = useState("");
+  const company = useStore((s) => s.company);
+  const defaultSplit = useMemo(() => quoteConfig(company).defaultSplit, [company]);
+  const [split, setSplit] = useState<[number, number, number]>([...defaultSplit] as [number, number, number]);
   const customers = useStore((s) => s.customers);
   const [customerId, setCustomerId] = useState("");
+  const selectedCustomer = customers.find((c) => c.id === customerId);
+  const lang = useLang();
   const [date, setDate] = useState(todayISO());
   const [expectedDate, setExpectedDate] = useState("");
   const [itemCount, setItemCount] = useState(0);
@@ -385,7 +396,11 @@ function NewDocumentSetDialog({
   const reset = () => {
     setStage("approved");
     setOpeningPaid(0);
-    setCustomerId(customers[0]?.id ?? "");
+    setOpeningCost(0);
+    setReadyDate("");
+    setInstalledDate("");
+    setSplit([...defaultSplit] as [number, number, number]);
+    setCustomerId(legacy ? "" : customers[0]?.id ?? "");
     setDate(todayISO());
     setExpectedDate("");
     setItemCount(0);
@@ -431,13 +446,46 @@ function NewDocumentSetDialog({
       toast.error(t("chooseCustomerFirst"));
       return;
     }
-    if ([itemCount, totalArea, totalAmount, openingPaid].some((value) => !Number.isFinite(value) || value < 0)) {
+    if ([itemCount, totalArea, totalAmount, openingPaid, openingCost, ...split].some((value) => !Number.isFinite(value) || value < 0)) {
       toast.error(t("totalsNonNegative"));
       return;
     }
+    const stageAt = LEGACY_STAGES.indexOf(stage);
+    const pastReady = stageAt >= LEGACY_STAGES.indexOf("ready_for_installation");
+    const done = stage === "completed";
+    if (legacy) {
+      if (!(totalAmount > 0)) return void toast.error(t("legacyTotalRequired"));
+      if (openingPaid > totalAmount + 0.005) return void toast.error(t("legacyPaidOverTotal"));
+      if (!pastReady && (!(itemCount > 0) || !(totalArea > 0))) return void toast.error(t("legacyCountAreaRequired"));
+      if (pastReady && !readyDate) return void toast.error(t("legacyReadyRequired"));
+      if (done && !installedDate) return void toast.error(t("legacyInstalledRequired"));
+      const today = todayISO();
+      const chain = [date, pastReady ? readyDate : "", done ? installedDate : ""].filter(Boolean);
+      if (chain.some((d, i) => d > today || (i > 0 && d < chain[i - 1]))) return void toast.error(t("legacyDatesOrder"));
+      if (Math.abs(split[0] + split[1] + split[2] - 100) > 0.01) return void toast.error(t("legacySplitBad"));
+    }
+    /** Cairo noon of a picked day, so the day never slips across midnight. */
+    const atDay = (d: string) => `${d}T12:00:00+02:00`;
+    const now = new Date().toISOString();
+    const history: { status: OrderStatus; at: string }[] = [];
+    if (legacy) {
+      history.push({ status: "approved", at: atDay(date) });
+      if (stage === "in_production") history.push({ status: "in_production", at: now });
+      if (pastReady) history.push({ status: "ready_for_installation", at: atDay(readyDate) });
+      if (stage === "installing") history.push({ status: "installing", at: now });
+      if (done) history.push({ status: "completed", at: atDay(installedDate) });
+    }
     try {
       const orderId = await addOrder({
-        ...(legacy ? { openingPaid } : {}),
+        ...(legacy
+          ? {
+              openingPaid,
+              openingCost,
+              paySplit: split,
+              history,
+              ...(done ? { installedAt: atDay(installedDate) } : {}),
+            }
+          : {}),
         customerId,
         date,
         expectedDate: expectedDate || null,
@@ -473,7 +521,7 @@ function NewDocumentSetDialog({
                 <div>
                   <Label>{t("currentStage")}</Label>
                   <Select value={stage} onValueChange={(v) => setStage(v as OrderStatus)}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger data-legacy="stage"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {LEGACY_STAGES.map((st) => (
                         <SelectItem key={st} value={st}>{t(st)}</SelectItem>
@@ -482,11 +530,53 @@ function NewDocumentSetDialog({
                   </Select>
                 </div>
                 <div>
+                  <Label>{t("contractDate")}</Label>
+                  <Input data-legacy="date" type="date" value={date} max={todayISO()} onChange={(event) => setDate(event.target.value)} />
+                </div>
+                {LEGACY_STAGES.indexOf(stage) >= LEGACY_STAGES.indexOf("ready_for_installation") && (
+                  <div>
+                    <Label>{t("readyDate")}</Label>
+                    <Input data-legacy="ready" type="date" value={readyDate} max={todayISO()} onChange={(event) => setReadyDate(event.target.value)} />
+                  </div>
+                )}
+                {stage === "completed" && (
+                  <div>
+                    <Label>{t("installedDate")}</Label>
+                    <Input data-legacy="installed" type="date" value={installedDate} max={todayISO()} onChange={(event) => setInstalledDate(event.target.value)} />
+                  </div>
+                )}
+                <div>
                   <Label>{t("openingPaid")}</Label>
-                  <Input type="number" min="0" step="0.01" value={openingPaid} onChange={(event) => setOpeningPaid(Number(event.target.value))} />
+                  <Input data-legacy="paid" type="number" min="0" step="0.01" value={openingPaid} onChange={(event) => setOpeningPaid(Number(event.target.value))} />
+                  <p className="mt-1 text-xs text-muted-foreground">{t("openingPaidHint")}</p>
+                </div>
+                <div>
+                  <Label>{t("openingCost")}</Label>
+                  <Input data-legacy="cost" type="number" min="0" step="0.01" value={openingCost} onChange={(event) => setOpeningCost(Number(event.target.value))} />
+                  <p className="mt-1 text-xs text-muted-foreground">{t("openingCostHint")}</p>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">{t("openingPaidHint")}</p>
+              <div className="mt-3">
+                <Label>{t("legacySplit")}</Label>
+                <div className="mt-1 grid grid-cols-3 gap-2">
+                  {(["payAdvance", "payBeforeInstall", "payAfterInstall"] as const).map((k, i) => (
+                    <div key={k}>
+                      <span className="text-xs text-muted-foreground">{t(k)}</span>
+                      <Input
+                        data-legacy={`split${i}`}
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={split[i]}
+                        onChange={(event) => {
+                          const v = Number(event.target.value);
+                          setSplit((cur) => cur.map((x, j) => (j === i ? v : x)) as [number, number, number]);
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -495,19 +585,54 @@ function NewDocumentSetDialog({
                 <Label>{t("customer")}</Label>
                 <QuickAddCustomer onCreated={setCustomerId} />
               </div>
-              <Select value={customerId} onValueChange={setCustomerId}>
-                <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
-                <SelectContent>
-                  {customers.map((customer) => (
-                    <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {legacy ? (
+                <CustomerPicker
+                  customers={customers}
+                  value={customerId}
+                  onChange={setCustomerId}
+                  placeholder={t("chooseCustomer")}
+                  searchLabel={QUOTE_T[lang].searchCustomer}
+                  emptyLabel={QUOTE_T[lang].noCustomer}
+                />
+              ) : (
+                <Select value={customerId} onValueChange={setCustomerId}>
+                  <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
+                  <SelectContent>
+                    {customers.map((customer) => (
+                      <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
-            <div>
-              <Label>{t("date")}</Label>
-              <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-            </div>
+            {legacy ? (
+              <div data-legacy-referrer>
+                {selectedCustomer ? (
+                  <ReferrerPicker
+                    value={selectedCustomer.referrerId ?? null}
+                    onChange={async (referrerId) => {
+                      try {
+                        await setCustomerReferrer(selectedCustomer.id, referrerId);
+                      } catch (e) {
+                        toast.error((e as Error).message);
+                      }
+                    }}
+                  />
+                ) : (
+                  <>
+                    <Label>{t("referredBy")}</Label>
+                    <select disabled className="mt-1 block h-9 w-full rounded-md border border-input bg-muted/40 px-2 text-sm text-muted-foreground">
+                      <option>{t("chooseCustomerFirst")}</option>
+                    </select>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div>
+                <Label>{t("date")}</Label>
+                <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+              </div>
+            )}
             <div>
               <Label>{t("expectedDate")}</Label>
               <Input type="date" value={expectedDate} onChange={(event) => setExpectedDate(event.target.value)} />
@@ -566,7 +691,7 @@ function NewDocumentSetDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
-          <Button onClick={submit}>{t("saveOrder")}</Button>
+          <Button data-legacy-save={legacy ? "" : undefined} onClick={submit}>{t("saveOrder")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1181,6 +1306,12 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             );
           })()}
 
+          {(order.openingCost ?? 0) > 0 && (
+            <div data-opening-cost className="mb-2 flex items-center justify-between rounded-lg border border-dashed p-2.5 text-sm">
+              <span className="text-muted-foreground">{t("openingCost")}</span>
+              <span className="font-semibold">{fmtMoney(order.openingCost ?? 0)}</span>
+            </div>
+          )}
           {/* Where the cost came from (0023). */}
           <div className="mb-3 grid gap-2 text-sm sm:grid-cols-3">
             <div className="rounded-lg border p-2.5">
@@ -1399,6 +1530,7 @@ function EditOrderDialog({
   const [materialBudget, setMaterialBudget] = useState(order.materialBudget ?? 0);
   const [notes, setNotes] = useState(order.notes ?? "");
   const [openingPaid, setOpeningPaid] = useState(order.openingPaid ?? 0);
+  const [openingCost, setOpeningCost] = useState(order.openingCost ?? 0);
   const { profile } = useAuth();
   const isMoney = profile?.role === "partner" || profile?.role === "accountant";
 
@@ -1413,6 +1545,7 @@ function EditOrderDialog({
     setMaterialBudget(order.materialBudget ?? 0);
     setNotes(order.notes ?? "");
     setOpeningPaid(order.openingPaid ?? 0);
+    setOpeningCost(order.openingCost ?? 0);
   }, [order, open]);
 
   const submit = async () => {
@@ -1420,8 +1553,12 @@ function EditOrderDialog({
       toast.error(t("chooseCustomerFirst"));
       return;
     }
-    if ([itemCount, totalArea, totalAmount].some((v) => !Number.isFinite(v) || v < 0)) {
+    if ([itemCount, totalArea, totalAmount, openingPaid, openingCost].some((v) => !Number.isFinite(v) || v < 0)) {
       toast.error(t("totalsNonNegative"));
+      return;
+    }
+    if (openingPaid > totalAmount + 0.005) {
+      toast.error(t("legacyPaidOverTotal"));
       return;
     }
     try {
@@ -1435,6 +1572,7 @@ function EditOrderDialog({
         materialBudget,
         notes,
         ...(isMoney && openingPaid !== (order.openingPaid ?? 0) ? { openingPaid } : {}),
+        ...(isMoney && openingCost !== (order.openingCost ?? 0) ? { openingCost } : {}),
       });
       setOpen(false);
       toast.success(t("orderSaved"));
@@ -1493,6 +1631,13 @@ function EditOrderDialog({
               <Label>{t("openingPaid")}</Label>
               <Input type="number" min="0" step="0.01" value={openingPaid} onChange={(e) => setOpeningPaid(Number(e.target.value))} />
               <p className="mt-1 text-xs text-muted-foreground">{t("openingPaidHint")}</p>
+            </div>
+          )}
+          {isMoney && (order.status !== "quotation" || (order.openingCost ?? 0) > 0) && (
+            <div>
+              <Label>{t("openingCost")}</Label>
+              <Input data-edit="openingCost" type="number" min="0" step="0.01" value={openingCost} onChange={(e) => setOpeningCost(Number(e.target.value))} />
+              <p className="mt-1 text-xs text-muted-foreground">{t("openingCostHint")}</p>
             </div>
           )}
           <div>

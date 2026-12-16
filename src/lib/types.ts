@@ -233,6 +233,10 @@ export interface Order {
   rejectionReason?: string;
   /** Paid before the system went live (0032). Included in `paid`; never in the treasury. */
   openingPaid?: number;
+  /** Spent on the job before the system went live (0057), typed by hand: job cost, never the treasury. */
+  openingCost?: number;
+  /** Agreed payment split of a job entered without a quotation (0058); a quotation keeps its own. */
+  paySplit?: [number, number, number] | null;
   attachments?: OrderAttachment[];
   /** Built in the app (0034); null/undefined = an Excel-file quotation. */
   quote?: Quote | null;

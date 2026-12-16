@@ -603,6 +603,8 @@ export async function refreshAll(): Promise<void> {
     total: Number(r.total),
     paid: (paidByOrder.get(r.id) ?? 0) + Number(r.opening_paid ?? 0),
     openingPaid: Number(r.opening_paid ?? 0),
+    openingCost: Number(r.opening_cost ?? 0),
+    paySplit: Array.isArray(r.pay_split) && r.pay_split.length === 3 ? (r.pay_split.map(Number) as [number, number, number]) : null,
     materialBudget: r.material_budget != null ? Number(r.material_budget) : 0,
     status: r.status as OrderStatus,
     notes: r.notes,
@@ -1054,6 +1056,14 @@ export interface NewOrder {
   notes: string;
   /** Money users only: paid before the system went live (0032). */
   openingPaid?: number;
+  /** Money users only: spent on the job before the system went live (0057). */
+  openingCost?: number;
+  /** An existing job's agreed payment split (0058). */
+  paySplit?: [number, number, number] | null;
+  /** An existing job entered already installed: when it was. */
+  installedAt?: string | null;
+  /** An existing job: the stages it went through and when (else one row, now). */
+  history?: { status: OrderStatus; at: string }[];
   items?: { description: string; quantity: number; price: number }[];
   /** Built in the app (0034). */
   quote?: Quote | null;
@@ -1076,10 +1086,14 @@ export async function addOrder(o: NewOrder): Promise<string> {
     items: o.items ?? [],
     ...(o.quote ? { quote: o.quote } : {}),
     ...(o.openingPaid ? { opening_paid: o.openingPaid } : {}),
+    ...(o.openingCost ? { opening_cost: o.openingCost } : {}),
+    ...(o.paySplit ? { pay_split: o.paySplit } : {}),
+    ...(o.installedAt ? { installed_at: o.installedAt } : {}),
   }).select("id").single();
   fail(error);
   const id = (data as any).id as string;
-  await supabase.from("order_status_history").insert({ order_id: id, status: o.status });
+  const history = o.history?.length ? o.history.map((h) => ({ order_id: id, status: h.status, at: h.at })) : [{ order_id: id, status: o.status }];
+  await supabase.from("order_status_history").insert(history);
   await refreshAll();
   return id;
 }
@@ -1098,6 +1112,8 @@ export async function updateOrder(id: string, o: Partial<NewOrder>) {
   if (o.items !== undefined) patch.items = o.items;
   if (o.quote !== undefined) patch.quote = o.quote;
   if (o.openingPaid !== undefined) patch.opening_paid = o.openingPaid;
+  if (o.openingCost !== undefined) patch.opening_cost = o.openingCost;
+  if (o.paySplit !== undefined) patch.pay_split = o.paySplit;
   const { error } = await supabase.from("orders").update(patch).eq("id", id);
   fail(error);
   await refreshAll();

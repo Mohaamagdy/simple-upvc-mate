@@ -111,6 +111,7 @@ function Reports() {
     [t("recOpeningCustomerPaid"), -rec.openingCustomerPaid],
     [t("recOpeningAdvances"), rec.openingAdvances],
     [t("recOpeningAssets"), rec.openingAssets],
+    [t("recOpeningJobCost"), rec.openingJobCost],
     [t("capitalIn"), rec.capitalIn],
     [t("drawing"), -rec.drawings],
     [t("recProfitToDate"), rec.profitToDate],

@@ -48,7 +48,7 @@ export interface DuePart {
 /** The job's three payments and when each fell due. */
 export function paymentSchedule(o: Order, defaultSplit: [number, number, number]): DuePart[] {
   if (!SOLD.includes(o.status)) return [];
-  const raw = o.quote?.split ?? defaultSplit;
+  const raw = o.quote?.split ?? o.paySplit ?? defaultSplit;
   const sum = raw.reduce((a, x) => a + (Number(x) || 0), 0);
   const split = sum > 0 ? raw.map((x) => (Number(x) || 0) / sum) : [1, 0, 0];
   const advance = Math.round(o.total * split[0] * 100) / 100;
