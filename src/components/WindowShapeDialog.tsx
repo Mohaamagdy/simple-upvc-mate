@@ -8,8 +8,10 @@ import type { QuoteLine } from "@/lib/types";
 import {
   SASH_RANGE,
   cleanShape,
+  fanCellWidth,
   familyOf,
   layoutOf,
+  roundPanelH,
   shapeOf,
   shapeProblems,
   type FixedPanel,
@@ -114,12 +116,32 @@ function PanelEditor({ label, panel, onChange, tq, name }: { label: string; pane
               data-panel-fan={name}
               className="h-4 w-4"
               checked={!!panel.fan}
-              onChange={(e) => onChange({ ...panel, split: undefined, fan: e.target.checked ? { size: 20, side: "right" } : undefined })}
+              onChange={(e) =>
+                onChange(
+                  e.target.checked
+                    ? { ...panel, split: undefined, h: panel.h || roundPanelH(15), fan: { size: 15, side: "center", round: true } }
+                    : { ...panel, fan: undefined },
+                )
+              }
             />
             {tq("shapeFan")}
           </label>
           {panel.fan && (
             <>
+              <Seg
+                name={`${name}-kind`}
+                value={panel.fan.round ? "round" : "square"}
+                options={[
+                  { v: "round", label: tq("fanRound") },
+                  { v: "square", label: tq("fanSquare") },
+                ]}
+                onChange={(v) => {
+                  const round = v === "round";
+                  const size = round ? 15 : 20;
+                  // The usual pane for that fan: round 15 → 25 cm, square → its own cell.
+                  onChange({ ...panel, h: round ? roundPanelH(size) : fanCellWidth(size), fan: { size, side: round ? "center" : "right", round: round || undefined } });
+                }}
+              />
               <label className="flex items-center gap-1">
                 {tq("shapeFanSize")}
                 <input className={`${numIn} w-16`} type="number" min={10} value={panel.fan.size || ""} onChange={(e) => onChange({ ...panel, fan: { ...panel.fan!, size: Number(e.target.value) || 0 } })} />
@@ -128,8 +150,9 @@ function PanelEditor({ label, panel, onChange, tq, name }: { label: string; pane
                 name={`${name}-fan`}
                 value={panel.fan.side}
                 options={[
-                  { v: "right", label: tq("hingeRight") },
-                  { v: "left", label: tq("hingeLeft") },
+                  ...(panel.fan.round ? [{ v: "center" as const, label: tq("posCenter") }] : []),
+                  { v: "right" as const, label: tq("hingeRight") },
+                  { v: "left" as const, label: tq("hingeLeft") },
                 ]}
                 onChange={(v) => onChange({ ...panel, fan: { ...panel.fan!, side: v } })}
               />
@@ -252,44 +275,6 @@ export function WindowShapeDialog({
                 )}
                 {!hasTurn && <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} />}
                 <PanelEditor name="below" label={tq("shapeBelow")} panel={sh.below} onChange={(p) => set({ below: p })} tq={tq} />
-                <div className="rounded-md border p-2 space-y-2">
-                  <label className="flex items-center gap-2 text-sm font-medium">
-                    <input
-                      type="checkbox"
-                      data-round-fan
-                      className="h-4 w-4"
-                      checked={!!sh.roundFan}
-                      onChange={(e) => set({ roundFan: e.target.checked ? { size: 20, v: "top", side: "right" } : undefined })}
-                    />
-                    {tq("shapeRoundFan")}
-                  </label>
-                  {sh.roundFan && (
-                    <div className="flex flex-wrap items-center gap-3 text-sm">
-                      <label className="flex items-center gap-1">
-                        {tq("shapeFanSize")}
-                        <input data-round-fan-size className={`${numIn} w-16`} type="number" min={10} value={sh.roundFan.size || ""} onChange={(e) => set({ roundFan: { ...sh.roundFan!, size: Number(e.target.value) || 0 } })} />
-                      </label>
-                      <Seg
-                        name="rf-v"
-                        value={sh.roundFan.v}
-                        options={[
-                          { v: "top", label: tq("posTop") },
-                          { v: "bottom", label: tq("posBottom") },
-                        ]}
-                        onChange={(v) => set({ roundFan: { ...sh.roundFan!, v } })}
-                      />
-                      <Seg
-                        name="rf-side"
-                        value={sh.roundFan.side}
-                        options={[
-                          { v: "right", label: tq("hingeRight") },
-                          { v: "left", label: tq("hingeLeft") },
-                        ]}
-                        onChange={(v) => set({ roundFan: { ...sh.roundFan!, side: v } })}
-                      />
-                    </div>
-                  )}
-                </div>
               </>
             )}
             {!readOnly && hasTurn && (

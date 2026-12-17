@@ -24,23 +24,29 @@ export interface WindowShape {
   below?: FixedPanel;
   /** With a دوران: the straight height (العدل); the arch rises from it to the full height. */
   straight?: number;
-  /** A round fan hole cut in the glass (شفاط مدور), size in cm, in one corner of the sash. */
-  roundFan?: RoundFan;
+  /** Old form of a round fan (saved briefly): read as a fixed pane with the fan in it. */
+  roundFan?: { size: number; v: "top" | "bottom"; side: "left" | "right" | "center" };
 }
 
+/** Where a round fan hole sits in a pane's glass. */
 export interface RoundFan {
   size: number;
-  v: "top" | "bottom";
-  side: "left" | "right";
+  side: "left" | "right" | "center";
 }
 
 export interface FixedPanel {
   h: number;
   /** Split into this many equal panes (1–2). */
   split?: number;
-  /** An extractor fan hole (شفاط), size in cm (20, 25, 30...), on one side. */
-  fan?: { size: number; side: "left" | "right" };
+  /**
+   * An extractor fan (شفاط), size in cm. Square (20, 25, 30): its own cell
+   * on one side. Round (usually 15): a hole in the middle of the fixed glass.
+   */
+  fan?: { size: number; side: "left" | "right" | "center"; round?: boolean };
 }
+
+/** A round fan's fixed pane: the fan + 10 cm (15 cm fan → 25 cm pane). */
+export const roundPanelH = (size: number) => size * 10 + 100;
 
 export type ShapeFamily = "sliding" | "casement" | "tilt" | "fixed" | "custom";
 
@@ -146,6 +152,9 @@ function splitWidths(total: number, n: number, widths?: number[]): number[] {
 
 function panelRow(W: number, p: FixedPanel): DrawRow {
   const fan = p.fan && Number(p.fan.size) > 0 ? p.fan : undefined;
+  if (fan?.round) {
+    return { h: p.h, cols: [{ w: W, pane: { kind: "fixed", hole: { size: Number(fan.size), side: fan.side ?? "center" } } }] };
+  }
   if (fan) {
     const fw = Math.min(fanCellWidth(Number(fan.size)), W * 0.6);
     const rest = Math.round((W - fw) * 10) / 10;
@@ -194,12 +203,6 @@ export function layoutOf(l: LineLike): WindowLayout {
             return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
           }),
         };
-  // A round fan hole goes in the sash on its side.
-  const rf = sh.roundFan && Number(sh.roundFan.size) > 0 ? sh.roundFan : undefined;
-  if (rf) {
-    const c = main.cols[rf.side === "left" ? 0 : main.cols.length - 1];
-    c.pane = { ...c.pane, hole: rf };
-  }
   const rows: DrawRow[] = [];
   if (usePanels && above) rows.push(panelRow(W, above));
   rows.push(main);
@@ -224,7 +227,6 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
   if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;
   if (Number(sh.straight) > 0) out.straight = Number(sh.straight);
-  if (sh.roundFan && Number(sh.roundFan.size) > 0) out.roundFan = sh.roundFan;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -250,14 +252,19 @@ export function notesShape(notes: string | undefined, height = 0): WindowShape {
   const fm = t.match(/شفاط([^\n،,.؛]{0,40})/);
   if (fm) {
     const seg = fm[1];
-    const size = Number(seg.match(/(\d{2})/)?.[1] ?? 0);
-    const round = /مدور|دائر|داير|دايره|دائري/.test(seg);
+    let size = Number(seg.match(/(\d{2})/)?.[1] ?? 0);
+    // Round when it says so, or a 15 / no size (the round fan is 15 cm); square otherwise.
+    const round = /مدور|دائر|داير/.test(seg) || (!/مربع/.test(seg) && (!size || size < 20));
+    if (round && !size) size = 15;
+    if (!round && !size) size = 20;
     const bottom = /تحت/.test(seg);
-    const side = (SIDE(seg.match(/يمين|شمال|يسار/)?.[0]) ?? "right") as "left" | "right";
+    const written = SIDE(seg.match(/يمين|شمال|يسار/)?.[0]) as "left" | "right" | undefined;
     if (size >= 10 && size <= 60) {
-      if (round) out.roundFan = { size, v: bottom ? "bottom" : "top", side };
-      else {
-        const panel: FixedPanel = { h: fanCellWidth(size), fan: { size, side } };
+      {
+        // Round: a fixed pane (fan + 10 cm) with the hole in its middle. Square: its own cell on the side.
+        const panel: FixedPanel = round
+          ? { h: roundPanelH(size), fan: { size, side: written ?? "center", round: true } }
+          : { h: fanCellWidth(size), fan: { size, side: written ?? "right" } };
         if (bottom) out.below = panel;
         else out.above = panel;
       }
@@ -288,7 +295,14 @@ const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height)).l
  * (The editor opens with the notes' shape, so saving it keeps them.)
  */
 export function shapeOf(l: LineLike): WindowShape {
-  return l.shape ?? notesShape(l.notes, l.height);
+  const sh = l.shape ?? notesShape(l.notes, l.height);
+  // Old form: a round fan on its own → the fixed pane it sits in.
+  if (sh.roundFan && Number(sh.roundFan.size) > 0) {
+    const { roundFan: rf, ...rest } = sh;
+    const panel: FixedPanel = { h: roundPanelH(Number(rf.size)), fan: { size: Number(rf.size), side: "center", round: true } };
+    return rf.v === "bottom" ? { ...rest, below: rest.below ?? panel } : { ...rest, above: rest.above ?? panel };
+  }
+  return sh;
 }
 
 /** The drawing came from the notes (shown in the review, to check). */

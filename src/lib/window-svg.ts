@@ -92,19 +92,21 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
     ln(cx - r, cy, cx + r, cy, blue, dash);
     ln(cx, cy - r, cx, cy + r, blue, dash);
   };
-  /** A round fan hole (شفاط مدور) in a pane's glass, in its corner. */
-  const hole = (gx: number, gy: number, gw: number, gh: number, h?: { size: number; v: "top" | "bottom"; side: "left" | "right" }) => {
+  /** A round fan hole (شفاط مدور) in a fixed pane's glass: in its middle, or towards one side. */
+  const hole = (gx: number, gy: number, gw: number, gh: number, h?: { size: number; side: "left" | "right" | "center" }) => {
     if (!h) return;
     const r = Math.min((h.size * 10 * s) / 2, gw * 0.4, gh * 0.4);
-    const pad = Math.max(2, r * 0.35);
-    const cx = h.side === "right" ? gx + gw - pad - r : gx + pad + r;
-    const cy = h.v === "bottom" ? gy + gh - pad - r : gy + pad + r;
+    const pad = Math.max(2, r * 0.5);
+    const cx = h.side === "right" ? gx + gw - pad - r : h.side === "left" ? gx + pad + r : gx + gw / 2;
+    const cy = gy + gh / 2;
     out.push(`<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="#fff" stroke="${blue}" stroke-width="${sw}"/>`);
     for (let k = 0; k < 3; k++) {
       const an = (k * 120 * Math.PI) / 180;
       out.push(`<path d="M${f1(cx)},${f1(cy)} q ${f1(r * 0.9 * Math.cos(an + 0.6))},${f1(r * 0.9 * Math.sin(an + 0.6))} ${f1(r * 0.85 * Math.cos(an))},${f1(r * 0.85 * Math.sin(an))}" fill="none" stroke="${blue}" stroke-width="${sw}"/>`);
     }
-    if (!compact) out.push(`<text x="${f1(cx)}" y="${f1(h.v === "bottom" ? cy - r - 3 : cy + r + 10)}" font-size="9" text-anchor="middle" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${Number(h.size)}</text>`);
+    // The label beside the hole, on the side with room.
+    const lx = h.side === "right" ? cx - r - 4 : cx + r + 4;
+    if (!compact) out.push(`<text x="${f1(lx)}" y="${f1(cy + 3)}" font-size="9" text-anchor="${h.side === "right" ? "end" : "start"}" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${Number(h.size)}</text>`);
   };
   const arrow = (a: number, b: number, cy: number) => {
     ln(a, cy, b, cy, blue, dash);
@@ -208,8 +210,8 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
           if (p.kind === "fixed" && win.family === "custom" && !compact)
             out.push(`<text x="${f1(cx)}" y="${f1(cy + 6)}" font-size="16" font-weight="700" text-anchor="middle" fill="#B45309" font-family="Cairo, Arial, sans-serif">${o.customWord ?? "?"}</text>`);
           else if (p.kind === "fixed" && win.family === "custom") out.push(`<text x="${f1(cx)}" y="${f1(cy + 4)}" font-size="11" font-weight="700" text-anchor="middle" fill="#B45309">?</text>`);
-          else if (p.kind === "fixed") cross(cx, cy, compact ? Math.min(3, w / 4) : Math.min(14, w / 4));
-          else {
+          else if (p.kind === "fixed" && !p.hole) cross(cx, cy, compact ? Math.min(3, w / 4) : Math.min(14, w / 4));
+          else if (p.kind === "fan") {
             const r = Math.min(w, h) * 0.26;
             out.push(`<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="#fff" stroke="${blue}" stroke-width="${sw}"/>`);
             for (let k = 0; k < 3; k++) {
@@ -220,7 +222,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             }
             if (!compact) out.push(`<text x="${f1(x1 + 4)}" y="${f1(top + 11)}" font-size="9" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${p.fan ?? ""}</text>`);
           }
-          label(cx, top + h - 5, L());
+          label(p.hole && p.hole.side !== "left" ? x1 + 12 : p.hole ? x2 - 12 : cx, top + h - 5, L());
         } else {
           const g = ring(x1, top, w, h, S);
           if (p.kind === "casement") {
