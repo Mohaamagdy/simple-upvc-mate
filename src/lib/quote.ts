@@ -174,8 +174,17 @@ export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[]
   return out;
 }
 
-/** m², from a width and height in millimetres. */
-export const lineArea = (l: QuoteLine) => Math.round((l.width * l.height * l.count) / 1000) / 1000;
+/** Each window is billed at least 1 m² ("كسر المتر متر"). */
+export const MIN_WINDOW_M2 = 1;
+/**
+ * Billed m², from a width and height in millimetres: per window, a window
+ * under 1 m² counts as 1 m²; over that it is exact.
+ */
+export const lineArea = (l: QuoteLine) => {
+  const one = (l.width * l.height) / 1e6;
+  const billed = one > 0 ? Math.max(MIN_WINDOW_M2, one) : 0;
+  return Math.round(billed * (l.count || 0) * 1000) / 1000;
+};
 
 /**
  * Line sizes are millimetres. Quotations saved before that switch hold metres

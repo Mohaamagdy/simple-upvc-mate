@@ -1151,6 +1151,17 @@ export async function rejectQuotation(id: string, reason: string) {
   await refreshAll();
 }
 
+/**
+ * Window drawings of some lines (0059): only `quote.lines[i].shape` changes.
+ * Sales: their customers' jobs until production starts; partners and the
+ * accountant: any time. `shape: null` = back to the usual / notes drawing.
+ */
+export async function setLineShapes(id: string, shapes: { i: number; shape: object | null }[]) {
+  const { error } = await supabase.rpc("set_line_shapes", { p_order: id, p_shapes: shapes });
+  fail(error);
+  await refreshAll();
+}
+
 /** Bring a rejected quotation back to life (the customer came back). */
 export async function reopenQuotation(id: string) {
   const { error } = await supabase.rpc("reopen_quotation", { p_order: id });

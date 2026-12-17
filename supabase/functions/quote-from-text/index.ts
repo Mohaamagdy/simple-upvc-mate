@@ -69,7 +69,7 @@ const LINE_SCHEMA = {
           sashInSash: { type: "STRING", enum: ["yes", "no", "unknown"] },
           profile: { type: "STRING", description: "Only if a different profile is written next to this item: one of the allowed profiles exactly, else empty" },
           profileColor: { type: "STRING", description: "Only if a different profile colour is written next to this item: one of the allowed profile colours exactly, else empty" },
-          notes: { type: "STRING", description: "Extra details written for this item that fit no other field (e.g. فتحة شفاط يمين), in Arabic, else empty" },
+          notes: { type: "STRING", description: "Shape details for this item in the standard phrases (e.g. شفاط مربع 25 فوق شمال، مفصلات يمين، ثابت تحت 60), plus anything else that fits no other field, in Arabic, else empty" },
           unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
           note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
         },
@@ -106,7 +106,14 @@ Rules:
 - glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس، مصنفر...), else "".
 - mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه 1 يد/يد واحدة → "plisse", بليسيه 2 يد/يدين/اتنين يد → "plisse2", بدون سلك → "none"; "بليسيه" alone without the number of handles → "plisse" with unsure=true and an Arabic note asking 1 يد ولا 2 يد. Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
 - profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
-- notes: any other detail written for that item (فتحة شفاط، اتجاه الفتح، تقسيمة...), short, in Arabic; else "".
+- notes: shape details written for that item, rewritten in THESE standard phrases (the app draws the window from them), joined with "، ":
+  • fan (شفاط): "شفاط مربع <size> <فوق|تحت> <يمين|شمال>" or "شفاط مدور <فوق|تحت> <يمين|شمال>" — مدور/دائري/متخرم في الزجاج → مدور; size in cm (20, 25, 30) only for مربع.
+  • hinge side (مفصلي): "مفصلات يمين" or "مفصلات شمال".
+  • a fixed pane: "ثابت فوق <cm>" or "ثابت تحت <cm>".
+  • sashes: "ضلفتين", "3 ضلف", "4 ضلف".
+  • straight height with a دوران: "ارتفاع العدل <cm>".
+  • opening out: "بيفتح لبره".
+  Write only what was said; never add a side, position or size that was not said. If a fan, hinge or fixed pane is mentioned but its side, position or size is missing, still write the phrase without it and set unsure=true with a short Arabic note naming what is missing (e.g. "الشفاط فوق ولا تحت؟ يمين ولا شمال؟", "المفصلات يمين ولا شمال؟", "الثابت ارتفاعه كام؟"). Other details that fit no field (تقسيمة...) go after them, short, in Arabic. Nothing → "".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
 - turn (دوران): ONLY if written for that item: دوران ثابت → "fixed", دوران متحرك → "moving", بدون دوران → "none"; "دوران" alone → "unknown" with unsure=true and an Arabic note asking ثابت ولا متحرك. Not said → "unknown".
 - sashInSash: "ضلفة داخل ضلفة" / "ضلفه جوه ضلفه" written for that item → "yes"; not said → "unknown".

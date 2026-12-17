@@ -276,7 +276,7 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
 // ---------------------------------------------------------------------------
 
 /** Words in notes that talk about the shape. */
-const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|ضلف|يفتح|بيفتح/;
+const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح/;
 
 const toLatin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
 /** A size from notes: small numbers are cm (60 → 600 mm). */
@@ -321,10 +321,12 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
     const v = mmOf(Number(straight[1]));
     if (v > 0 && (!height || v < height)) out.straight = v;
   }
-  for (const m of t.matchAll(/ثابت\s*(فوق|تحت)\s*(\d+)/g)) {
-    const p: FixedPanel = { h: mmOf(Number(m[2])) };
-    if (m[1] === "فوق" && !out.above) out.above = p;
-    if (m[1] === "تحت" && !out.below) out.below = p;
+  // «ثابت تحت 60», «ثابت فوقه 50», «وتحته ثابت 60».
+  for (const m of t.matchAll(/ثابت\s*(فوق|تحت)\S*\s*(\d+)|(فوق|تحت)\S*\s*ثابت\s*(\d+)/g)) {
+    const where = m[1] ?? m[3];
+    const p: FixedPanel = { h: mmOf(Number(m[2] ?? m[4])) };
+    if (where === "فوق" && !out.above) out.above = p;
+    if (where === "تحت" && !out.below) out.below = p;
   }
   if (/(?:يفتح|بيفتح|فتح)\s*(?:ل|لل)?(?:بر|برا|بره|برة|خارج)/.test(t)) out.opensOut = true;
   const words: Record<string, number> = { ضلفتين: 2, "2 ضلف": 2, "3 ضلف": 3, "4 ضلف": 4, "تلات ضلف": 3, "ثلاث ضلف": 3, "اربع ضلف": 4, "اربعه ضلف": 4 };
@@ -351,3 +353,90 @@ export function shapeOf(l: LineLike): WindowShape {
 
 /** The drawing came from the notes (shown in the review, to check). */
 export const fromNotes = (l: LineLike) => !l.shape && notesFound(l);
+
+// ---------------------------------------------------------------------------
+// Corrections typed in the drawings review: «Poz 3 مفصلات شمال وتحته ثابت 60»,
+// «Poz 2 و 4 شفاط مدور». Same fixed rules as the notes (no AI); only the
+// lines named change, and only in what the words say.
+// ---------------------------------------------------------------------------
+
+export interface ShapeFix {
+  idx: number;
+  poz: string;
+  phrase: string;
+  before: WindowShape;
+  after: WindowShape;
+}
+
+export interface ShapeFixes {
+  fixes: ShapeFix[];
+  /** Poz numbers with no such line. */
+  missing: string[];
+  /** Poz whose words say nothing about the shape. */
+  unread: string[];
+}
+
+const NO_FAN = /(?:بدون|من\s*غير|شيل|مافيش|مفيش)\s*(?:ال)?شفاط/;
+const NO_FIXED = /(?:بدون|من\s*غير|شيل|مافيش|مفيش)\s*(?:ال)?ثابت/;
+const all = (r: RegExp) => new RegExp(r.source, "g");
+
+/** One line's shape after the words of a correction. */
+/** null: the words say nothing about the shape. An empty shape = the type's plain drawing (not the notes). */
+export function applyShapeWords(l: LineLike, phrase: string): WindowShape | null {
+  let t = toLatin(phrase).replace(/[أإآ]/g, "ا");
+  const noFan = NO_FAN.test(t);
+  const noFixed = NO_FIXED.test(t);
+  t = t.replace(all(NO_FAN), " ").replace(all(NO_FIXED), " ");
+  const said = notesShape(t, l.height, l.type);
+  if (!noFan && !noFixed && !Object.keys(said).length) return null;
+  const out: WindowShape = { ...shapeOf(l) };
+  if (noFixed) {
+    delete out.above;
+    delete out.below;
+    delete out.side;
+  }
+  if (noFan) {
+    delete out.side;
+    for (const k of ["above", "below"] as const) if (out[k]?.fan) delete out[k];
+  }
+  // A new fan replaces the old one wherever it was.
+  if (said.side || said.above?.fan || said.below?.fan) {
+    delete out.side;
+    for (const k of ["above", "below"] as const) if (out[k]?.fan) delete out[k];
+  }
+  Object.assign(out, said);
+  // Widths no longer fit when the sashes or the side column change.
+  if ((said.sashes && said.sashes !== shapeOf(l).sashes) || said.side || noFan || noFixed) delete out.widths;
+  return cleanShape(out) ?? {};
+}
+
+export function parseShapeFixes(text: string, lines: (LineLike & { poz?: number | string })[]): ShapeFixes {
+  const res: ShapeFixes = { fixes: [], missing: [], unread: [] };
+  const t = toLatin(text);
+  const re = /(?:poz|بوز|بوظ|بند)\s*(\d+(?:\s*(?:و|,|،|&|-)\s*\d+)*)([\s\S]*?)(?=(?:poz|بوز|بوظ|بند)\s*\d|$)/gi;
+  for (const m of t.matchAll(re)) {
+    const nums = m[1].match(/\d+/g) ?? [];
+    const phrase = m[2].replace(/^[\s:،,.-]+|[\s،,.-]+$/g, "");
+    for (const n of nums) {
+      let idx = lines.findIndex((l) => String(l.poz ?? "") === n);
+      if (idx < 0 && lines.every((l) => l.poz === undefined || l.poz === "")) idx = Number(n) - 1;
+      if (idx < 0 || idx >= lines.length) {
+        if (!res.missing.includes(n)) res.missing.push(n);
+        continue;
+      }
+      // Two corrections to one Poz: the second builds on the first.
+      const prev = res.fixes.find((f) => f.idx === idx);
+      const line = prev ? { ...lines[idx], shape: prev.after } : lines[idx];
+      const after = applyShapeWords(line, phrase);
+      if (after === null) {
+        if (!res.unread.includes(n)) res.unread.push(n);
+        continue;
+      }
+      if (prev) {
+        prev.after = after;
+        prev.phrase += " · " + phrase;
+      } else res.fixes.push({ idx, poz: n, phrase, before: shapeOf(lines[idx]), after });
+    }
+  }
+  return res;
+}

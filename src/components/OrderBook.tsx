@@ -28,7 +28,7 @@ import {
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printQuotation, printReceipt } from "@/lib/print-docs";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
-import { DrawingsSheet, hasDrawings } from "@/components/DrawingsSheet";
+import { DrawingsSheet, canEditDrawings, hasDrawings } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { confirmDialog } from "@/lib/confirm";
@@ -1015,7 +1015,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         order={order}
         open={drawingsOpen}
         onClose={() => setDrawingsOpen(false)}
-        canEdit={profile?.role === "partner" || profile?.role === "accountant"}
+        canEdit={canEditDrawings(order, profile?.role)}
       />
     )}
     <Dialog open onOpenChange={(open) => !open && onClose()}>

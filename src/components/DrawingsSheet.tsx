@@ -1,26 +1,31 @@
 import { useState } from "react";
-import { CheckCircle2, PenLine, Printer, TriangleAlert } from "lucide-react";
+import { CheckCircle2, Eye, PenLine, Printer, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
-import { updateOrder } from "@/lib/db";
+import { setLineShapes } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { printDrawings } from "@/lib/print-docs";
 import { useStore } from "@/lib/store";
-import type { Order } from "@/lib/types";
-import { fromNotes, shapeProblems, type WindowShape } from "@/lib/window-shape";
+import type { Order, UserRole } from "@/lib/types";
+import { fromNotes, parseShapeFixes, shapeProblems, type ShapeFixes, type WindowShape } from "@/lib/window-shape";
 
-/** Orders past approval get a drawings sheet (0059). */
+/** Any job with lines gets a drawings sheet, quotations too (print before approval). */
 export const hasDrawings = (o: Pick<Order, "status" | "quote">) =>
-  !!o.quote?.lines?.length && !["quotation", "rejected", "cancelled"].includes(o.status);
+  !!o.quote?.lines?.length && !["rejected", "cancelled"].includes(o.status);
+
+/** Who may change the drawings (0059): sales until production starts, partners / the accountant always. */
+export const canEditDrawings = (o: Pick<Order, "status">, role: UserRole | undefined) =>
+  role === "partner" || role === "accountant" || (role === "sales" && (o.status === "quotation" || o.status === "approved"));
 
 /**
  * Review every Poz's drawing before printing the drawings sheet: lines with
  * missing details are flagged (they still print, with the type's usual shape).
- * `canEdit`: after approval only partners / the accountant may change the
- * quotation (the database refuses sales).
+ * `canEdit`: see canEditDrawings (the database checks it again). Only the
+ * shapes are saved; prices and totals are never touched here.
  */
 export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order; open: boolean; onClose: () => void; canEdit: boolean }) {
   const s = useStore((st) => st);
@@ -29,6 +34,8 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [fixText, setFixText] = useState("");
+  const [fix, setFix] = useState<ShapeFixes | null>(null);
   const lines = order.quote?.lines ?? [];
   const issues = lines.map((l) => shapeProblems(l));
   const flagged = issues.filter((p) => p.length).length;
@@ -37,9 +44,24 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
     if (!order.quote) return;
     setSaving(true);
     try {
-      await updateOrder(order.id, { quote: { ...order.quote, lines: order.quote.lines.map((l, k) => (k === i ? { ...l, shape } : l)) } });
+      await setLineShapes(order.id, [{ i, shape: shape ?? null }]);
       toast.success(tq("shapeSaved"));
       setEditIdx(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveFixes = async () => {
+    if (!fix?.fixes.length) return;
+    setSaving(true);
+    try {
+      await setLineShapes(order.id, fix.fixes.map((f) => ({ i: f.idx, shape: f.after })));
+      toast.success(tq("fixSaved"));
+      setFix(null);
+      setFixText("");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -68,6 +90,72 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               {!canEdit && <span className="ms-2 text-muted-foreground">· {tq("drawingsViewOnly")}</span>}
             </DialogDescription>
           </DialogHeader>
+          {canEdit && (
+            <div className="rounded-lg border bg-muted/30 p-2 space-y-2" data-drawings-fix>
+              <div className="flex items-center gap-1.5 text-sm font-medium">
+                <Wand2 className="h-4 w-4" /> {tq("fixTitle")}
+              </div>
+              <p className="text-xs text-muted-foreground">{tq("fixHint")}</p>
+              <Textarea
+                dir="rtl"
+                rows={2}
+                value={fixText}
+                data-drawings-fix-text
+                onChange={(e) => {
+                  setFixText(e.target.value);
+                  setFix(null);
+                }}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" data-drawings-fix-preview disabled={!fixText.trim()} onClick={() => setFix(parseShapeFixes(fixText, lines))}>
+                  <Eye className="h-4 w-4 me-1" /> {tq("fixPreview")}
+                </Button>
+                {fix && fix.fixes.length > 0 && (
+                  <Button size="sm" data-drawings-fix-save disabled={saving} onClick={() => void saveFixes()}>
+                    {tq("fixSave")} ({fix.fixes.length})
+                  </Button>
+                )}
+              </div>
+              {fix && (
+                <div className="space-y-2" data-drawings-fix-result>
+                  {!fix.fixes.length && !fix.missing.length && !fix.unread.length && <p className="text-xs text-amber-800">{tq("fixNone")}</p>}
+                  {fix.missing.length > 0 && (
+                    <p className="text-xs text-amber-800" data-fix-missing>
+                      {tq("fixMissing")}: {fix.missing.join("، ")}
+                    </p>
+                  )}
+                  {fix.unread.length > 0 && (
+                    <p className="text-xs text-amber-800" data-fix-unread>
+                      {tq("fixUnread")} Poz {fix.unread.join("، ")}
+                    </p>
+                  )}
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {fix.fixes.map((f) => (
+                      <div key={f.idx} className="rounded border bg-background p-2" data-fix-poz={f.poz}>
+                        <div className="text-xs">
+                          <b>Poz {f.poz}</b> · <span className="text-muted-foreground">{f.phrase}</span>
+                        </div>
+                        <div className="mt-1 grid grid-cols-2 gap-1 text-center text-[11px] text-muted-foreground">
+                          <div>
+                            {tq("fixBefore")}
+                            <div className="flex justify-center rounded bg-white p-1">
+                              <WindowDrawing line={lines[f.idx]} boxW={130} boxH={130} />
+                            </div>
+                          </div>
+                          <div>
+                            {tq("fixAfter")}
+                            <div className="flex justify-center rounded bg-white p-1 ring-1 ring-emerald-400" data-fix-after>
+                              <WindowDrawing line={{ ...lines[f.idx], shape: f.after }} boxW={130} boxH={130} />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {lines.map((l, i) => (
               <div key={i} data-drawing-card={l.poz} className={`rounded-lg border p-2 flex flex-col gap-2 ${issues[i].length ? "border-amber-400" : ""}`}>
