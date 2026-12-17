@@ -1,4 +1,4 @@
-import type { WindowLayout } from "./window-shape";
+import type { Pane, WindowLayout } from "./window-shape";
 
 /**
  * Draws a window as an SVG string (0059): frame, sashes, opening marks,
@@ -105,8 +105,11 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
       out.push(`<path d="M${f1(cx)},${f1(cy)} q ${f1(r * 0.9 * Math.cos(an + 0.6))},${f1(r * 0.9 * Math.sin(an + 0.6))} ${f1(r * 0.85 * Math.cos(an))},${f1(r * 0.85 * Math.sin(an))}" fill="none" stroke="${blue}" stroke-width="${sw}"/>`);
     }
     // The label beside the hole, on the side with room.
-    const lx = h.side === "right" ? cx - r - 4 : cx + r + 4;
-    if (!compact) out.push(`<text x="${f1(lx)}" y="${f1(cy + 3)}" font-size="9" text-anchor="${h.side === "right" ? "end" : "start"}" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${Number(h.size)}</text>`);
+    // Beside the hole when the pane is wide, under it when it is narrow.
+    const wide = gw - 2 * r > 120;
+    const lx = !wide ? cx : h.side === "right" ? cx - r - 4 : cx + r + 4;
+    const ly = !wide ? Math.min(cy + r + 11, gy + gh - 3) : cy + 3;
+    if (!compact) out.push(`<text x="${f1(lx)}" y="${f1(ly)}" font-size="9" text-anchor="${!wide ? "middle" : h.side === "right" ? "end" : "start"}" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${Number(h.size)}</text>`);
   };
   const arrow = (a: number, b: number, cy: number) => {
     ln(a, cy, b, cy, blue, dash);
@@ -203,8 +206,10 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
         const x2 = ci === row.cols.length - 1 ? right : X(xAt + c.w) - M / 2;
         if (ci > 0) rect(X(xAt) - M / 2, top, M, bot - top, fill); // mullion
         xAt += c.w;
-        const p = c.pane, w = x2 - x1, h = bot - top, cx = x1 + w / 2, cy = top + h / 2;
-        if (p.kind === "fixed" || p.kind === "fan") {
+        const p = c.pane, w = x2 - x1, h = bot - top, cx = x1 + w / 2;
+        /** A fixed pane (glass, cross, round hole) or a square fan cell. */
+        const fixedPane = (p: Pane, x1: number, x2: number, top: number, bot: number) => {
+          const w = x2 - x1, h = bot - top, cx = x1 + w / 2, cy = top + h / 2;
           rect(x1, top, w, h, glass, glassClip);
           hole(x1, top, w, h, p.hole);
           if (p.kind === "fixed" && win.family === "custom" && !compact)
@@ -223,6 +228,19 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             if (!compact) out.push(`<text x="${f1(x1 + 4)}" y="${f1(top + 11)}" font-size="9" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${p.fan ?? ""}</text>`);
           }
           label(p.hole && p.hole.side !== "left" ? x1 + 12 : p.hole ? x2 - 12 : cx, top + h - 5, L());
+        };
+        if (c.stack) {
+          // A side column split top to bottom: transoms between its cells.
+          let yy = yAt;
+          c.stack.forEach((cell, k) => {
+            const t = k === 0 ? top : Y(yy) + M / 2;
+            const b = k === c.stack!.length - 1 ? bot : Y(yy + cell.h) - M / 2;
+            if (k > 0) rect(x1, Y(yy) - M / 2, x2 - x1, M, fill);
+            fixedPane(cell.pane, x1, x2, t, b);
+            yy += cell.h;
+          });
+        } else if (p.kind === "fixed" || p.kind === "fan") {
+          fixedPane(p, x1, x2, top, bot);
         } else {
           const g = ring(x1, top, w, h, S);
           if (p.kind === "casement") {

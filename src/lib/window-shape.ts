@@ -24,6 +24,11 @@ export interface WindowShape {
   below?: FixedPanel;
   /** With a دوران: the straight height (العدل); the arch rises from it to the full height. */
   straight?: number;
+  /**
+   * Casements: a fixed column on one side with the fan in it (like a tilt's
+   * fixed pane turned on its side). The sashes share the rest of the width.
+   */
+  side?: SidePanel;
   /** Old form of a round fan (saved briefly): read as a fixed pane with the fan in it. */
   roundFan?: { size: number; v: "top" | "bottom"; side: "left" | "right" | "center" };
 }
@@ -43,6 +48,14 @@ export interface FixedPanel {
    * on one side. Round (usually 15): a hole in the middle of the fixed glass.
    */
   fan?: { size: number; side: "left" | "right" | "center"; round?: boolean };
+}
+
+export interface SidePanel {
+  at: "left" | "right";
+  /** Column width, mm (square fan: its cell; round: fan + 10 cm). */
+  w: number;
+  /** Square: a cell at the top / bottom, fixed glass under / over it. Round: a hole in the middle of the fixed (or of its top / bottom cell). */
+  fan?: { size: number; round?: boolean; v?: "top" | "bottom" | "center" };
 }
 
 /** A round fan's fixed pane: the fan + 10 cm (15 cm fan → 25 cm pane). */
@@ -79,7 +92,8 @@ export interface Pane {
 export interface DrawRow {
   h: number;
   sliding?: boolean;
-  cols: { w: number; pane: Pane }[];
+  /** `stack`: the column is split top to bottom (a side column with a fan cell). */
+  cols: { w: number; pane: Pane; stack?: { h: number; pane: Pane }[] }[];
 }
 /** What the drawing needs: the frame, rows top to bottom, and an arch on top. */
 export interface WindowLayout {
@@ -102,7 +116,8 @@ export type ShapeProblem =
   | "shapeMovingTurnCasementOnly"
   | "shapeTurnWithAbove"
   | "shapeNoSize"
-  | "shapeNotesUnread";
+  | "shapeNotesUnread"
+  | "shapeSideTooWide";
 
 type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
 
@@ -123,7 +138,10 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   if (fam === "custom") out.push("shapeCustom");
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
   if (fam === "casement" && n === 1 && !sh.hinge) out.push("shapeHingeUnset");
-  if (sh.widths?.length && (sh.widths.length !== n || Math.abs(sh.widths.reduce((a, b) => a + (Number(b) || 0), 0) - l.width) > 1)) out.push("shapeWidthsSum");
+  const sideW = fam === "casement" && sh.side && Number(sh.side.w) > 0 ? Number(sh.side.w) : 0;
+  if (sideW && sideW > l.width - 200) out.push("shapeSideTooWide");
+  const avail = sideW && sideW <= l.width - 200 ? l.width - sideW : l.width;
+  if (sh.widths?.length && (sh.widths.length !== n || Math.abs(sh.widths.reduce((a, b) => a + (Number(b) || 0), 0) - avail) > 1)) out.push("shapeWidthsSum");
   const turn = l.turn && l.turn !== "none" ? l.turn : null;
   let straight = l.height;
   if (turn) {
@@ -166,6 +184,21 @@ function panelRow(W: number, p: FixedPanel): DrawRow {
   return { h: p.h, cols: splitWidths(W, n).map((w) => ({ w, pane: { kind: "fixed" as const } })) };
 }
 
+/** A casement's side column: the fan cell and the fixed glass, top to bottom. */
+function sideColumn(sp: SidePanel, h: number): DrawRow["cols"][number] {
+  const w = Number(sp.w);
+  const f = sp.fan && Number(sp.fan.size) > 0 ? sp.fan : undefined;
+  if (!f) return { w, pane: { kind: "fixed" } };
+  const size = Number(f.size);
+  const v = f.v ?? (f.round ? "center" : "top");
+  if (f.round && v === "center") return { w, pane: { kind: "fixed", hole: { size, side: "center" } } };
+  const cellH = Math.min(f.round ? roundPanelH(size) : fanCellWidth(size), h - 150);
+  if (cellH < 100) return { w, pane: { kind: "fixed" } };
+  const cell = { h: cellH, pane: f.round ? ({ kind: "fixed", hole: { size, side: "center" } } as Pane) : ({ kind: "fan", fan: size } as Pane) };
+  const rest = { h: Math.round((h - cellH) * 10) / 10, pane: { kind: "fixed" } as Pane };
+  return { w, pane: { kind: "fixed" }, stack: v === "bottom" ? [rest, cell] : [cell, rest] };
+}
+
 /**
  * The drawing of a line. Anything inconsistent falls back to something safe
  * (equal sashes, no arch) — shapeProblems says what to fix.
@@ -189,7 +222,8 @@ export function layoutOf(l: LineLike): WindowLayout {
   if (!usePanels) mainH = straight;
 
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
-  const widths = splitWidths(W, n, sh.widths);
+  const side = fam === "casement" && sh.side && Number(sh.side.w) > 0 && Number(sh.side.w) <= W - 200 ? sh.side : undefined;
+  const widths = splitWidths(W - (side ? Number(side.w) : 0), n, sh.widths);
   const main: DrawRow =
     fam === "sliding"
       ? { h: mainH, sliding: true, cols: widths.map((w) => ({ w, pane: { kind: "slide" } })) }
@@ -203,6 +237,11 @@ export function layoutOf(l: LineLike): WindowLayout {
             return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
           }),
         };
+  if (side) {
+    const col = sideColumn(side, mainH);
+    if (side.at === "left") main.cols.unshift(col);
+    else main.cols.push(col);
+  }
   const rows: DrawRow[] = [];
   if (usePanels && above) rows.push(panelRow(W, above));
   rows.push(main);
@@ -227,6 +266,7 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
   if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;
   if (Number(sh.straight) > 0) out.straight = Number(sh.straight);
+  if (sh.side && Number(sh.side.w) > 0) out.side = sh.side;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -244,7 +284,7 @@ const mmOf = (n: number) => (n > 0 && n < 400 ? n * 10 : n);
 const SIDE = (w?: string) => (w ? (/يمين/.test(w) ? "right" : "left") : undefined);
 
 /** The shape the notes describe (only what they say). */
-export function notesShape(notes: string | undefined, height = 0): WindowShape {
+export function notesShape(notes: string | undefined, height = 0, type = ""): WindowShape {
   const out: WindowShape = {};
   if (!notes) return out;
   const t = toLatin(notes).replace(/[أإآ]/g, "ا");
@@ -259,7 +299,11 @@ export function notesShape(notes: string | undefined, height = 0): WindowShape {
     if (!round && !size) size = 20;
     const bottom = /تحت/.test(seg);
     const written = SIDE(seg.match(/يمين|شمال|يسار/)?.[0]) as "left" | "right" | undefined;
-    if (size >= 10 && size <= 60) {
+    const vert = /تحت/.test(seg) ? "bottom" : /فوق/.test(seg) ? "top" : undefined;
+    if (size >= 10 && size <= 60 && familyOf(type) === "casement") {
+      // Casement: a fixed column on the written side (right if none), the fan at its top / bottom.
+      out.side = { at: written ?? "right", w: round ? roundPanelH(size) : fanCellWidth(size), fan: { size, round: round || undefined, v: vert ?? (round ? "center" : "top") } };
+    } else if (size >= 10 && size <= 60) {
       {
         // Round: a fixed pane (fan + 10 cm) with the hole in its middle. Square: its own cell on the side.
         const panel: FixedPanel = round
@@ -288,14 +332,14 @@ export function notesShape(notes: string | undefined, height = 0): WindowShape {
   return out;
 }
 
-const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height)).length > 0;
+const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height, l.type)).length > 0;
 
 /**
  * The shape to draw: what the shape editor saved, else what the notes say.
  * (The editor opens with the notes' shape, so saving it keeps them.)
  */
 export function shapeOf(l: LineLike): WindowShape {
-  const sh = l.shape ?? notesShape(l.notes, l.height);
+  const sh = l.shape ?? notesShape(l.notes, l.height, l.type);
   // Old form: a round fan on its own → the fixed pane it sits in.
   if (sh.roundFan && Number(sh.roundFan.size) > 0) {
     const { roundFan: rf, ...rest } = sh;

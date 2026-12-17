@@ -15,6 +15,7 @@ import {
   shapeOf,
   shapeProblems,
   type FixedPanel,
+  type SidePanel,
   type WindowShape,
 } from "@/lib/window-shape";
 import { windowSvg } from "@/lib/window-svg";
@@ -86,6 +87,67 @@ function Seg<T extends string | number>({ value, options, onChange, name }: { va
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Casement: a fixed column on one side with the fan in it. */
+function SideEditor({ side, onChange, tq }: { side?: SidePanel; onChange: (p?: SidePanel) => void; tq: (k: QuoteTKey) => string }) {
+  const fan = side?.fan;
+  const setFan = (round: boolean, size: number) =>
+    onChange({ ...side!, w: round ? roundPanelH(size) : fanCellWidth(size), fan: { size, round: round || undefined, v: round ? "center" : "top" } });
+  return (
+    <div className="rounded-md border p-2 space-y-2">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          data-side
+          className="h-4 w-4"
+          checked={!!side}
+          onChange={(e) => onChange(e.target.checked ? { at: "left", w: fanCellWidth(20), fan: { size: 20, v: "top" } } : undefined)}
+        />
+        {tq("shapeSide")}
+      </label>
+      {side && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Seg
+            name="side-at"
+            value={side.at}
+            options={[
+              { v: "right" as const, label: tq("hingeRight") },
+              { v: "left" as const, label: tq("hingeLeft") },
+            ]}
+            onChange={(v) => onChange({ ...side, at: v })}
+          />
+          <label className="flex items-center gap-1">
+            {tq("sheetWidth")}
+            <input data-side-w className={`${numIn} w-20`} type="number" min={0} value={side.w || ""} onChange={(e) => onChange({ ...side, w: Number(e.target.value) || 0 })} />
+          </label>
+          <Seg
+            name="side-kind"
+            value={fan?.round ? "round" : "square"}
+            options={[
+              { v: "square", label: tq("fanSquare") },
+              { v: "round", label: tq("fanRound") },
+            ]}
+            onChange={(v) => setFan(v === "round", v === "round" ? 15 : 20)}
+          />
+          <label className="flex items-center gap-1">
+            {tq("shapeFanSize")}
+            <input data-side-size className={`${numIn} w-16`} type="number" min={10} value={fan?.size || ""} onChange={(e) => setFan(!!fan?.round, Number(e.target.value) || 0)} />
+          </label>
+          <Seg
+            name="side-v"
+            value={fan?.v ?? "top"}
+            options={[
+              { v: "top" as const, label: tq("posTop") },
+              ...(fan?.round ? [{ v: "center" as const, label: tq("posCenter") }] : []),
+              { v: "bottom" as const, label: tq("posBottom") },
+            ]}
+            onChange={(v) => onChange({ ...side, fan: { ...(fan ?? { size: 20 }), v } })}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -267,6 +329,7 @@ export function WindowShapeDialog({
                     />
                   </div>
                 )}
+                {fam === "casement" && <SideEditor side={sh.side} onChange={(p) => set({ side: p })} tq={tq} />}
                 {fam === "casement" && (
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" className="h-4 w-4" checked={!!sh.opensOut} onChange={(e) => set({ opensOut: e.target.checked || undefined })} />
