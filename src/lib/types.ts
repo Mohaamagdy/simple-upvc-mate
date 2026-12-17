@@ -1,3 +1,5 @@
+import type { WindowShape } from "./window-shape";
+
 export type OrderStatus =
   | "quotation"
   /** A quotation the customer turned down (0030). Kept, with its reason. */
@@ -105,6 +107,8 @@ export interface QuoteLine {
   price: number;
   /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
   notes?: string;
+  /** How the window looks, for the drawing sheet (0059). Never priced. */
+  shape?: WindowShape;
 }
 
 export interface Quote {
@@ -185,6 +189,8 @@ export interface QuoteConfig {
    * قلاب → single frosted glass, fixed mesh. "" / missing = no rule.
    */
   typeDefaults: Record<string, TypeDefaults>;
+  /** A small logo per profile name (data URL) for the drawing sheet (0059). */
+  profileLogos?: Record<string, string>;
 }
 
 /** Defaults for one window type (see QuoteConfig.typeDefaults). */

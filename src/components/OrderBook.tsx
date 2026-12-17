@@ -28,6 +28,7 @@ import {
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printQuotation, printReceipt } from "@/lib/print-docs";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
+import { DrawingsSheet, hasDrawings } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { confirmDialog } from "@/lib/confirm";
@@ -809,6 +810,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const [matQty, setMatQty] = useState(0);
   const [matNote, setMatNote] = useState("");
   const [editing, setEditing] = useState(false);
+  const [drawingsOpen, setDrawingsOpen] = useState(false);
   const [showDeposit, setShowDeposit] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState<(typeof LOST_REASONS)[number] | "">("");
@@ -1007,6 +1009,15 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   };
 
   return (
+    <>
+    {drawingsOpen && (
+      <DrawingsSheet
+        order={order}
+        open={drawingsOpen}
+        onClose={() => setDrawingsOpen(false)}
+        canEdit={profile?.role === "partner" || profile?.role === "accountant"}
+      />
+    )}
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>{order.number}</DialogTitle></DialogHeader>
@@ -1470,7 +1481,12 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           ) : (
             <span />
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {hasDrawings(order) && (
+              <Button variant="outline" data-drawings-btn onClick={() => setDrawingsOpen(true)}>
+                <Printer className="h-4 w-4 me-1" /> {QUOTE_T[lang].drawings}
+              </Button>
+            )}
             {order.quote && (
               // Prices on every line, or only the average price per m² under them.
               <DropdownMenu>
@@ -1507,6 +1523,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         )}
       </DialogContent>
     </Dialog>
+    </>
   );
 }
 

@@ -1,0 +1,209 @@
+import type { QuoteLine } from "./types";
+
+/**
+ * The shape of a window on a quotation line, for its drawing (0059).
+ *
+ * Every field is optional: a line with no shape is drawn with its type's
+ * usual shape (sliding = two equal sashes, casement = one sash, tilt = one
+ * sash, fixed = one pane). The quotation price never reads the shape.
+ *
+ * Seen from inside the room. Sizes in mm.
+ */
+export interface WindowShape {
+  /** Sliding 2–4, casement 1–2, tilt / fixed 1–3. */
+  sashes?: number;
+  /** One width per sash when they are not equal; must add up to the width. */
+  widths?: number[];
+  /** Casement, one sash: the hinge side. Two sashes hinge on the outer sides. */
+  hinge?: "left" | "right";
+  /** Casement opening out (the usual is in). */
+  opensOut?: boolean;
+  /** A fixed pane above / below the opening part. */
+  above?: FixedPanel;
+  below?: FixedPanel;
+  /** With a دوران: the straight height (العدل); the arch rises from it to the full height. */
+  straight?: number;
+}
+
+export interface FixedPanel {
+  h: number;
+  /** Split into this many equal panes (1–2). */
+  split?: number;
+  /** An extractor fan hole (شفاط), size in cm (20, 25, 30...), on one side. */
+  fan?: { size: number; side: "left" | "right" };
+}
+
+export type ShapeFamily = "sliding" | "casement" | "tilt" | "fixed" | "custom";
+
+/** The drawing family of a window type, by its name. */
+export function familyOf(type: string): ShapeFamily {
+  const t = type.trim();
+  if (/جرار|سحاب|سلايد|sliding/i.test(t)) return "sliding";
+  if (/قلاب|tilt/i.test(t)) return "tilt";
+  if (/مفصل|باب|ضلف\S*\s+(?:داخل|جوه|جوا|في)|casement|door/i.test(t)) return "casement";
+  if (/ثابت|fixed/i.test(t)) return "fixed";
+  return "custom";
+}
+
+export const SASH_RANGE: Record<ShapeFamily, [number, number]> = {
+  sliding: [2, 4],
+  casement: [1, 2],
+  tilt: [1, 3],
+  fixed: [1, 3],
+  custom: [1, 1],
+};
+
+/** What a drawn pane is. */
+export interface Pane {
+  kind: "fixed" | "slide" | "casement" | "tilt" | "fan";
+  hinge?: "left" | "right";
+  fan?: number;
+}
+export interface DrawRow {
+  h: number;
+  sliding?: boolean;
+  cols: { w: number; pane: Pane }[];
+}
+/** What the drawing needs: the frame, rows top to bottom, and an arch on top. */
+export interface WindowLayout {
+  W: number;
+  H: number;
+  rows: DrawRow[];
+  arch?: { rise: number; kind: "fixed" | "moving" };
+  family: ShapeFamily;
+  opensOut?: boolean;
+}
+
+/** Problems with a line's shape, as i18n keys (see QUOTE_T). Blocking ones make a wrong drawing. */
+export type ShapeProblem =
+  | "shapeCustom"
+  | "shapeHingeUnset"
+  | "shapeWidthsSum"
+  | "shapePanelsTooTall"
+  | "shapeStraightMissing"
+  | "shapeStraightTooBig"
+  | "shapeMovingTurnCasementOnly"
+  | "shapeTurnWithAbove"
+  | "shapeNoSize";
+
+type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape">>;
+
+const clampInt = (n: unknown, lo: number, hi: number, dflt: number) => {
+  const v = Math.round(Number(n));
+  return Number.isFinite(v) && v >= lo && v <= hi ? v : dflt;
+};
+
+/** The size of a fan's cell: a 20 cm fan sits in a 265 mm pane, 25 in 315... */
+export const fanCellWidth = (size: number) => size * 10 + 65;
+
+/** Everything wrong or missing in a line's shape, for the review before printing. */
+export function shapeProblems(l: LineLike): ShapeProblem[] {
+  const out: ShapeProblem[] = [];
+  const fam = familyOf(l.type);
+  const sh = l.shape ?? {};
+  if (!(l.width > 0) || !(l.height > 0)) return ["shapeNoSize"];
+  if (fam === "custom") out.push("shapeCustom");
+  const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
+  if (fam === "casement" && n === 1 && !sh.hinge) out.push("shapeHingeUnset");
+  if (sh.widths?.length && (sh.widths.length !== n || Math.abs(sh.widths.reduce((a, b) => a + (Number(b) || 0), 0) - l.width) > 1)) out.push("shapeWidthsSum");
+  const turn = l.turn && l.turn !== "none" ? l.turn : null;
+  let straight = l.height;
+  if (turn) {
+    if (!(Number(sh.straight) > 0)) out.push("shapeStraightMissing");
+    else if (Number(sh.straight) >= l.height) out.push("shapeStraightTooBig");
+    else straight = Number(sh.straight);
+    if (turn === "moving" && fam !== "casement") out.push("shapeMovingTurnCasementOnly");
+    if (sh.above) out.push("shapeTurnWithAbove");
+  }
+  const panels = (sh.above?.h ?? 0) + (sh.below?.h ?? 0);
+  if (panels > 0 && panels >= straight - 150) out.push("shapePanelsTooTall");
+  return out;
+}
+
+const defaultSashes = (fam: ShapeFamily) => (fam === "sliding" ? 2 : 1);
+
+/** Split `total` into `n` parts: the given widths when they fit, else equal. */
+function splitWidths(total: number, n: number, widths?: number[]): number[] {
+  if (widths && widths.length === n && Math.abs(widths.reduce((a, b) => a + (Number(b) || 0), 0) - total) <= 1 && widths.every((w) => Number(w) > 0)) {
+    return widths.map(Number);
+  }
+  const each = Math.round((total / n) * 10) / 10;
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? Math.round((total - each * (n - 1)) * 10) / 10 : each));
+}
+
+function panelRow(W: number, p: FixedPanel): DrawRow {
+  const fan = p.fan && Number(p.fan.size) > 0 ? p.fan : undefined;
+  if (fan) {
+    const fw = Math.min(fanCellWidth(Number(fan.size)), W * 0.6);
+    const rest = Math.round((W - fw) * 10) / 10;
+    const fanCol = { w: fw, pane: { kind: "fan" as const, fan: Number(fan.size) } };
+    const fixedCol = { w: rest, pane: { kind: "fixed" as const } };
+    return { h: p.h, cols: fan.side === "left" ? [fanCol, fixedCol] : [fixedCol, fanCol] };
+  }
+  const n = clampInt(p.split, 1, 2, 1);
+  return { h: p.h, cols: splitWidths(W, n).map((w) => ({ w, pane: { kind: "fixed" as const } })) };
+}
+
+/**
+ * The drawing of a line. Anything inconsistent falls back to something safe
+ * (equal sashes, no arch) — shapeProblems says what to fix.
+ */
+export function layoutOf(l: LineLike): WindowLayout {
+  const fam = familyOf(l.type);
+  const sh = l.shape ?? {};
+  const W = Math.max(1, Number(l.width) || 0), H = Math.max(1, Number(l.height) || 0);
+  const turn = l.turn && l.turn !== "none" ? l.turn : null;
+  const straightOk = turn && Number(sh.straight) > 0 && Number(sh.straight) < H;
+  const rise = straightOk ? H - Number(sh.straight) : 0;
+  const arch = rise ? { rise, kind: turn === "moving" && fam === "casement" ? ("moving" as const) : ("fixed" as const) } : undefined;
+  const straight = H - rise;
+
+  if (fam === "custom") return { W, H, family: fam, rows: [{ h: straight, cols: [{ w: W, pane: { kind: "fixed" } }] }], arch };
+
+  const above = sh.above && Number(sh.above.h) > 0 && !arch ? sh.above : undefined;
+  const below = sh.below && Number(sh.below.h) > 0 ? sh.below : undefined;
+  let mainH = straight - (above?.h ?? 0) - (below?.h ?? 0);
+  const usePanels = mainH >= 150;
+  if (!usePanels) mainH = straight;
+
+  const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
+  const widths = splitWidths(W, n, sh.widths);
+  const main: DrawRow =
+    fam === "sliding"
+      ? { h: mainH, sliding: true, cols: widths.map((w) => ({ w, pane: { kind: "slide" } })) }
+      : {
+          h: mainH,
+          cols: widths.map((w, i) => {
+            if (fam === "casement") {
+              const hinge = n === 1 ? (sh.hinge ?? "right") : i === 0 ? "left" : i === n - 1 ? "right" : sh.hinge ?? "right";
+              return { w, pane: { kind: "casement", hinge } };
+            }
+            return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
+          }),
+        };
+  const rows: DrawRow[] = [];
+  if (usePanels && above) rows.push(panelRow(W, above));
+  rows.push(main);
+  if (usePanels && below) rows.push(panelRow(W, below));
+  return { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
+}
+
+/** The straight height printed under the full height (العدل), when the line has a دوران. */
+export function straightOf(l: LineLike): number | null {
+  const s = Number(l.shape?.straight);
+  return l.turn && l.turn !== "none" && s > 0 && s < l.height ? s : null;
+}
+
+/** A shape with nothing in it is stored as no shape. */
+export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined {
+  if (!sh) return undefined;
+  const out: WindowShape = {};
+  if (sh.sashes) out.sashes = sh.sashes;
+  if (sh.widths?.length) out.widths = sh.widths.map(Number);
+  if (sh.hinge) out.hinge = sh.hinge;
+  if (sh.opensOut) out.opensOut = true;
+  if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
+  if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;
+  if (Number(sh.straight) > 0) out.straight = Number(sh.straight);
+  return Object.keys(out).length ? out : undefined;
+}

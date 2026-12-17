@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Plus, Star, Trash2 } from "lucide-react";
+import { Copy, Plus, Star, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { renameStockProfile, updateCompany } from "@/lib/db";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { profileLogo } from "@/lib/print-docs";
 
 /**
  * Quotation price lists (0035): one or more per profile, one of them the
@@ -113,12 +114,23 @@ function PriceListsPage() {
   const [lists, setLists] = useState<PriceList[]>(cfg.priceLists);
   const [g, setG] = useState(() => toForm(cfg));
   const [typeDefs, setTypeDefs] = useState<Record<string, TypeDefaults>>(cfg.typeDefaults);
+  const [logos, setLogos] = useState<Record<string, string>>(cfg.profileLogos ?? {});
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     setLists(cfg.priceLists);
     setG(toForm(cfg));
     setTypeDefs(cfg.typeDefaults);
+    setLogos(cfg.profileLogos ?? {});
   }, [cfg]);
+  const uploadLogo = async (profile: string, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const url = await shrinkLogo(file);
+      setLogos((m) => ({ ...m, [profile]: url }));
+    } catch {
+      toast.error(tq("profileLogoUpload"));
+    }
+  };
   const patchType = (type: string, patch: TypeDefaults) =>
     setTypeDefs((d) => ({ ...d, [type]: { ...d[type], ...patch } }));
 
@@ -171,8 +183,13 @@ function PriceListsPage() {
     if (split.some((p) => p < 0) || Math.abs(split[0] + split[1] + split[2] - 100) > 0.001) return toast.error(t("splitMust100"));
     const types = textToList(g.types);
     const typeDefaults = Object.fromEntries(types.filter((x) => typeDefs[x]).map((x) => [x, typeDefs[x]]));
+    const names = new Set(priceLists.map((l) => l.profile));
+    const profileLogos = Object.fromEntries(Object.entries(logos).filter(([k, v]) => names.has(k) && v));
     const next: QuoteConfig = {
+      // Keep what this page does not edit (e.g. the operating rate set on reports).
+      ...((company.quoteConfig ?? {}) as Partial<QuoteConfig>),
       priceLists,
+      profileLogos,
       types,
       typeDefaults,
       maxDiscountPct: num(g.maxDiscountPct),
@@ -311,6 +328,31 @@ function PriceListsPage() {
         ))}
       </div>
 
+      <div className="card-surface mt-4 space-y-2 p-4" data-profile-logos>
+        <h2 className="font-semibold">{tq("profileLogos")}</h2>
+        <p className="text-xs text-muted-foreground">{tq("profileLogoHint")}</p>
+        <div className="flex flex-wrap gap-3">
+          {profiles.filter(Boolean).map((p) => {
+            const src = profileLogo({ profileLogos: logos }, p);
+            return (
+              <div key={p} data-logo-profile={p} className="flex items-center gap-2 rounded-md border p-2">
+                <span className="text-sm font-medium">{p}</span>
+                {src ? <img src={src} alt={p} className="h-8 max-w-[120px] object-contain" /> : <span className="text-xs text-muted-foreground">—</span>}
+                <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs hover:bg-muted">
+                  <Upload className="h-3.5 w-3.5" /> {tq("profileLogoUpload")}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => void uploadLogo(p, e.target.files?.[0])} />
+                </label>
+                {logos[p] && (
+                  <Button size="sm" variant="ghost" onClick={() => setLogos((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== p)))}>
+                    {tq("profileLogoRemove")}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="card-surface mt-4 space-y-3 p-4">
         <h2 className="font-semibold">{tq("generalQuote")}</h2>
         <div className="grid gap-3 md:grid-cols-2">
@@ -406,6 +448,29 @@ function PriceListsPage() {
       </div>
     </div>
   );
+}
+
+/** A logo small enough to live in the settings row: at most 360×120 px. */
+async function shrinkLogo(file: File): Promise<string> {
+  const src = await new Promise<string>((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = rej;
+    i.src = src;
+  });
+  const k = Math.min(1, 360 / img.width, 120 / img.height);
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.width * k));
+  c.height = Math.max(1, Math.round(img.height * k));
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  const png = c.toDataURL("image/png");
+  return png.length < 120_000 ? png : c.toDataURL("image/jpeg", 0.85);
 }
 
 function toForm(c: QuoteConfig) {

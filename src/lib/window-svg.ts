@@ -1,0 +1,293 @@
+import type { WindowLayout } from "./window-shape";
+
+/**
+ * Draws a window as an SVG string (0059): frame, sashes, opening marks,
+ * handles, fixed panes, fan, arch and the sizes. Used by the drawing sheet,
+ * the thumbnails on quotation lines and the shape editor. PURE.
+ *
+ * Opening marks (seen from inside):
+ *   sliding   dashed arrow the way the sash moves; inner track drawn on top
+ *   casement  dashed lines from the hinge-side corners to the handle side
+ *   tilt      dashed lines from the bottom corners to the top (handle on top)
+ *   fixed     a small dashed cross
+ */
+
+/** Frame colour from the profile colour's name. */
+export function profileFill(color: string): string {
+  const c = color.trim();
+  if (/اوف|أوف|off|كريم|cream|ivory/i.test(c)) return "#F4EFE2";
+  if (/بني|خشب|جوز|بلوط|ماهوجن|golden|oak|brown|wood/i.test(c)) return "#7A5536";
+  if (/جراي|رمادي|رصاصي|انثراسيت|أنثراسيت|grey|gray|anthracite/i.test(c)) return "#80868D";
+  if (/أسود|اسود|black/i.test(c)) return "#2F2F2F";
+  return "#FFFFFF";
+}
+
+export interface SvgOptions {
+  /** Box the drawing must fit, in px. */
+  boxW: number;
+  boxH: number;
+  /** Profile colour name (frame fill). */
+  color?: string;
+  /** Frosted glass (مصنفر): dotted. */
+  frosted?: boolean;
+  /** Thumbnail: no sizes, no letters. */
+  compact?: boolean;
+  /** Unique id prefix for clip paths (several drawings on one page). */
+  id: string;
+  /** Words printed in the drawing (a fan's label). */
+  fanWord?: string;
+  /** Written across a type we cannot draw (شكل خاص). */
+  customWord?: string;
+}
+
+const f1 = (n: number) => n.toFixed(1);
+
+export function windowSvg(win: WindowLayout, o: SvgOptions): string {
+  const compact = !!o.compact;
+  const padL = compact ? 2 : 58, padB = compact ? 2 : 46, padT = compact ? 2 : 22, padR = compact ? 2 : 6;
+  const s = Math.min((o.boxW - padL - padR) / win.W, (o.boxH - padT - padB) / win.H);
+  const ox = padL, oy = padT;
+  const X = (mm: number) => ox + mm * s, Y = (mm: number) => oy + mm * s;
+  const minF = compact ? 1.6 : 5;
+  const F = Math.max(minF, 62 * s), S = Math.max(compact ? 1.4 : 4, 52 * s), M = Math.max(minF, 70 * s);
+  const fill = profileFill(o.color ?? "");
+  const dark = fill === "#7A5536" || fill === "#80868D" || fill === "#2F2F2F";
+  const line = dark ? "#2b2b2b" : "#4B5563";
+  const sw = compact ? 0.6 : 0.9;
+  const glass = o.frosted ? `url(#${o.id}fr)` : `url(#${o.id}gl)`;
+  const blue = "#2563EB";
+  const dash = compact ? `stroke-dasharray="2 1.5"` : `stroke-dasharray="5 3"`;
+  const out: string[] = [];
+  let glassClip = "";
+  const rect = (x: number, y: number, w: number, h: number, f: string, extra = "") =>
+    out.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(Math.max(0, w))}" height="${f1(Math.max(0, h))}" fill="${f}" stroke="${line}" stroke-width="${sw}" ${extra}/>`);
+  const ln = (x1: number, y1: number, x2: number, y2: number, st = line, extra = "") =>
+    out.push(`<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${f1(x2)}" y2="${f1(y2)}" stroke="${st}" stroke-width="${sw}" ${extra}/>`);
+  /** A profile ring (sash) with mitred corners, then its glass. */
+  const ring = (x: number, y: number, w: number, h: number, t: number) => {
+    rect(x, y, w, h, fill);
+    rect(x + t, y + t, w - 2 * t, h - 2 * t, glass, glassClip);
+    ln(x, y, x + t, y + t); ln(x + w, y, x + w - t, y + t); ln(x, y + h, x + t, y + h - t); ln(x + w, y + h, x + w - t, y + h - t);
+    return { gx: x + t, gy: y + t, gw: w - 2 * t, gh: h - 2 * t };
+  };
+  const handleV = (x: number, cy: number) => {
+    if (compact) return;
+    out.push(`<rect x="${f1(x - 2)}" y="${f1(cy - 9)}" width="4" height="18" rx="2" fill="#9CA3AF" stroke="#4B5563" stroke-width="0.6"/>`);
+  };
+  const handleH = (cx: number, y: number) => {
+    if (compact) return;
+    out.push(`<rect x="${f1(cx - 12)}" y="${f1(y - 2)}" width="24" height="4" rx="2" fill="#9CA3AF" stroke="#4B5563" stroke-width="0.6"/>`);
+  };
+  const oval = (x: number, cy: number) => {
+    if (compact) return;
+    out.push(`<ellipse cx="${f1(x)}" cy="${f1(cy)}" rx="3" ry="8" fill="#E5E7EB" stroke="#4B5563" stroke-width="0.7"/>`);
+  };
+  let letter = 0;
+  const L = () => String.fromCharCode(65 + letter++);
+  const label = (cx: number, y: number, t: string) => {
+    if (compact) return;
+    out.push(`<text x="${f1(cx)}" y="${f1(y)}" font-size="12" font-weight="700" text-anchor="middle" fill="#111827" font-family="Arial, sans-serif">${t}</text>`);
+  };
+  const cross = (cx: number, cy: number, r: number) => {
+    ln(cx - r, cy, cx + r, cy, blue, dash);
+    ln(cx, cy - r, cx, cy + r, blue, dash);
+  };
+  const arrow = (a: number, b: number, cy: number) => {
+    ln(a, cy, b, cy, blue, dash);
+    const d = b > a ? -1 : 1, k = compact ? 2.5 : 6, kk = compact ? 2 : 5;
+    ln(b, cy, b + d * k, cy - kk, blue);
+    ln(b, cy, b + d * k, cy + kk, blue);
+  };
+
+  // ---- frame (arched when the line has a دوران) ----
+  const rise = win.arch?.rise ?? 0;
+  const R = rise ? (win.W * win.W) / 4 / (2 * rise) + rise / 2 : 0;
+  /** The region under the arch, `off` mm in from the outside. */
+  const archPath = (off: number) => {
+    const r = R - off, half = win.W / 2 - off;
+    const yA = R - Math.sqrt(Math.max(0, r * r - half * half));
+    return `M${f1(X(off))},${f1(Y(win.H - off))} L${f1(X(off))},${f1(Y(yA))} A${f1(r * s)},${f1(r * s)} 0 0 1 ${f1(X(win.W - off))},${f1(Y(yA))} L${f1(X(win.W - off))},${f1(Y(win.H - off))} Z`;
+  };
+  const arcOnly = (off: number) => {
+    const r = R - off, half = win.W / 2 - off;
+    const yA = R - Math.sqrt(Math.max(0, r * r - half * half));
+    return `M${f1(X(off))},${f1(Y(yA))} A${f1(r * s)},${f1(r * s)} 0 0 1 ${f1(X(win.W - off))},${f1(Y(yA))}`;
+  };
+  const Fmm = F / s, Smm = S / s;
+  const moving = win.arch?.kind === "moving";
+  if (rise) {
+    out.push(`<clipPath id="${o.id}cF"><path d="${archPath(Fmm)}"/></clipPath><clipPath id="${o.id}cS"><path d="${archPath(Fmm + Smm)}"/></clipPath>`);
+    out.push(`<path d="${archPath(0)}" fill="${fill}" stroke="${line}" stroke-width="${sw}"/>`);
+    out.push(`<path d="${archPath(Fmm)}" fill="${moving ? "#F9FAFB" : glass}" stroke="${line}" stroke-width="${sw}"/>`);
+  } else {
+    rect(X(0), Y(0), win.W * s, win.H * s, fill);
+    rect(X(0) + F, Y(0) + F, win.W * s - 2 * F, win.H * s - 2 * F, "#F9FAFB");
+    ln(X(0), Y(0), X(0) + F, Y(0) + F);
+    ln(X(win.W), Y(0), X(win.W) - F, Y(0) + F);
+  }
+  ln(X(0), Y(win.H), X(0) + F, Y(win.H) - F);
+  ln(X(win.W), Y(win.H), X(win.W) - F, Y(win.H) - F);
+
+  if (rise && !moving) {
+    const cx = X(win.W / 2);
+    cross(cx, Y(rise * 0.6), compact ? 3 : 12);
+    label(cx, Y(rise) - M / 2 - 4, L());
+    rect(X(0) + F, Y(rise) - M / 2, win.W * s - 2 * F, M, fill);
+  }
+
+  // ---- rows, top to bottom ----
+  let yAt = rise;
+  win.rows.forEach((row, ri) => {
+    const archRow = moving && ri === 0;
+    if (archRow) {
+      out.push(`<g clip-path="url(#${o.id}cF)">`);
+      glassClip = `clip-path="url(#${o.id}cS)"`;
+    }
+    const top = ri === 0 ? (rise && !moving ? Y(rise) + M / 2 : Y(0) + F) : Y(yAt) + M / 2;
+    const bot = ri === win.rows.length - 1 ? Y(win.H) - F : Y(yAt + row.h) - M / 2;
+    if (ri > 0) rect(X(0) + F, Y(yAt) - M / 2, win.W * s - 2 * F, M, fill); // transom
+    const left = X(0) + F, right = X(win.W) - F;
+    const cy0 = (top + bot) / 2;
+
+    if (row.sliding) {
+      const n = row.cols.length, ov = 34 * s;
+      let xAt = 0;
+      const sashes = row.cols.map((c, i) => {
+        const x1 = i === 0 ? left : X(xAt) - ov / 2;
+        const x2 = i === n - 1 ? right : X(xAt + c.w) + ov / 2;
+        xAt += c.w;
+        return { x1, x2 };
+      });
+      // Outer track first, the inner (middle) sashes on top.
+      const order = n === 3 ? [0, 2, 1] : n === 4 ? [0, 3, 1, 2] : sashes.map((_, i) => i);
+      const dirs: ("r" | "l" | "both")[] =
+        n === 3 ? ["r", "both", "l"] : n === 4 ? ["r", "l", "r", "l"] : sashes.map((_, i) => (i < n / 2 ? "r" : "l"));
+      const letters = sashes.map(() => L());
+      const a = compact ? 6 : 22;
+      order.forEach((i) => {
+        const { x1, x2 } = sashes[i];
+        const g = ring(x1, top, x2 - x1, bot - top, S);
+        const mid = g.gx + g.gw / 2;
+        if (dirs[i] === "r") arrow(mid - a, mid + a, cy0);
+        else if (dirs[i] === "l") arrow(mid + a, mid - a, cy0);
+        else {
+          arrow(mid, mid + a, cy0);
+          arrow(mid, mid - a, cy0);
+        }
+        label(mid, g.gy + g.gh - 6, letters[i]);
+      });
+      oval(sashes[0].x1 + S / 2, cy0);
+      oval(sashes[n - 1].x2 - S / 2, cy0);
+      if (n === 4) oval(sashes[2].x1 + S / 2, cy0);
+    } else {
+      let xAt = 0;
+      row.cols.forEach((c, ci) => {
+        const x1 = ci === 0 ? left : X(xAt) + M / 2;
+        const x2 = ci === row.cols.length - 1 ? right : X(xAt + c.w) - M / 2;
+        if (ci > 0) rect(X(xAt) - M / 2, top, M, bot - top, fill); // mullion
+        xAt += c.w;
+        const p = c.pane, w = x2 - x1, h = bot - top, cx = x1 + w / 2, cy = top + h / 2;
+        if (p.kind === "fixed" || p.kind === "fan") {
+          rect(x1, top, w, h, glass, glassClip);
+          if (p.kind === "fixed" && win.family === "custom" && !compact)
+            out.push(`<text x="${f1(cx)}" y="${f1(cy + 6)}" font-size="16" font-weight="700" text-anchor="middle" fill="#B45309" font-family="Cairo, Arial, sans-serif">${o.customWord ?? "?"}</text>`);
+          else if (p.kind === "fixed" && win.family === "custom") out.push(`<text x="${f1(cx)}" y="${f1(cy + 4)}" font-size="11" font-weight="700" text-anchor="middle" fill="#B45309">?</text>`);
+          else if (p.kind === "fixed") cross(cx, cy, compact ? Math.min(3, w / 4) : Math.min(14, w / 4));
+          else {
+            const r = Math.min(w, h) * 0.26;
+            out.push(`<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="#fff" stroke="${blue}" stroke-width="${sw}"/>`);
+            for (let k = 0; k < 3; k++) {
+              const an = (k * 120 * Math.PI) / 180;
+              out.push(
+                `<path d="M${f1(cx)},${f1(cy)} q ${f1(r * 0.9 * Math.cos(an + 0.6))},${f1(r * 0.9 * Math.sin(an + 0.6))} ${f1(r * 0.85 * Math.cos(an))},${f1(r * 0.85 * Math.sin(an))}" fill="none" stroke="${blue}" stroke-width="${sw}"/>`,
+              );
+            }
+            if (!compact) out.push(`<text x="${f1(x1 + 4)}" y="${f1(top + 11)}" font-size="9" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${p.fan ?? ""}</text>`);
+          }
+          label(cx, top + h - 5, L());
+        } else {
+          const g = ring(x1, top, w, h, S);
+          if (p.kind === "casement") {
+            const hr = p.hinge !== "left";
+            const hingeX = hr ? g.gx + g.gw : g.gx, handleX = hr ? g.gx : g.gx + g.gw;
+            const outDash = win.opensOut ? (compact ? `stroke-dasharray="0.8 1.6"` : `stroke-dasharray="1.5 3"`) : dash;
+            ln(hingeX, g.gy, handleX, g.gy + g.gh / 2, blue, outDash);
+            ln(hingeX, g.gy + g.gh, handleX, g.gy + g.gh / 2, blue, outDash);
+            handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
+            if (!compact) {
+              const hx = hr ? x2 - 2 : x1 - 2;
+              out.push(`<rect x="${f1(hx)}" y="${f1(top + 8)}" width="4" height="10" fill="#9CA3AF"/><rect x="${f1(hx)}" y="${f1(bot - 18)}" width="4" height="10" fill="#9CA3AF"/>`);
+            }
+          } else {
+            ln(g.gx, g.gy + g.gh, g.gx + g.gw / 2, g.gy, blue, dash);
+            ln(g.gx + g.gw, g.gy + g.gh, g.gx + g.gw / 2, g.gy, blue, dash);
+            handleH(cx, top + S / 2);
+          }
+          label(cx, g.gy + g.gh - 5, L());
+        }
+      });
+    }
+    yAt += row.h;
+    if (archRow) {
+      out.push(`</g>`);
+      glassClip = "";
+      out.push(`<path d="${arcOnly(Fmm)}" fill="none" stroke="${line}" stroke-width="${sw}"/><path d="${arcOnly(Fmm + Smm)}" fill="none" stroke="${line}" stroke-width="${sw}"/>`);
+    }
+  });
+
+  // ---- sizes ----
+  if (!compact) {
+    const grey = "#6B7280";
+    const n1 = (v: number) => String(Math.round(v * 10) / 10);
+    const dim = (x1: number, y1: number, x2: number, y2: number, txt: string, vertical: boolean) => {
+      ln(x1, y1, x2, y2, grey);
+      if (vertical) {
+        ln(x1 - 4, y1, x1 + 4, y1, grey);
+        ln(x2 - 4, y2, x2 + 4, y2, grey);
+      } else {
+        ln(x1, y1 - 4, x1, y1 + 4, grey);
+        ln(x2, y2 - 4, x2, y2 + 4, grey);
+      }
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      out.push(
+        vertical
+          ? `<text transform="translate(${f1(mx - 4)},${f1(my)}) rotate(-90)" font-size="10" text-anchor="middle" fill="#111827" font-family="Arial, sans-serif">${txt}</text>`
+          : `<text x="${f1(mx)}" y="${f1(my - 3)}" font-size="10" text-anchor="middle" fill="#111827" font-family="Arial, sans-serif">${txt}</text>`,
+      );
+    };
+    const base = Y(win.H);
+    const last = win.rows[win.rows.length - 1];
+    const first = win.rows[0];
+    const widthsOf = (r: typeof last) => r.cols.map((c) => c.w).join(",");
+    if (last.cols.length > 1) {
+      let a = 0;
+      last.cols.forEach((c) => {
+        dim(X(a), base + 16, X(a + c.w), base + 16, n1(c.w), false);
+        a += c.w;
+      });
+    }
+    // The top row's widths too, above the drawing, when they differ.
+    const top = win.rows.find((r) => r.cols.length > 1 && widthsOf(r) !== widthsOf(last));
+    if (top && top === first && !rise) {
+      let a = 0;
+      top.cols.forEach((c) => {
+        dim(X(a), oy - 10, X(a + c.w), oy - 10, n1(c.w), false);
+        a += c.w;
+      });
+    }
+    dim(X(0), base + 34, X(win.W), base + 34, `W = ${n1(win.W)}`, false);
+    const vparts = [...(rise ? [rise] : []), ...win.rows.map((r) => r.h)];
+    if (vparts.length > 1) {
+      let a = 0;
+      vparts.forEach((h) => {
+        dim(ox - 18, Y(a), ox - 18, Y(a + h), n1(h), true);
+        a += h;
+      });
+    }
+    dim(ox - 40, Y(0), ox - 40, Y(win.H), `H = ${n1(win.H)}`, true);
+  }
+
+  const totalW = ox + win.W * s + padR;
+  const totalH = oy + win.H * s + padB;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${f1(totalW)}" height="${f1(totalH)}" viewBox="0 0 ${f1(totalW)} ${f1(totalH)}" direction="ltr"><defs><linearGradient id="${o.id}gl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3F6FB"/><stop offset="1" stop-color="#C9ECF5"/></linearGradient><pattern id="${o.id}fr" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#EEF1F4"/><circle cx="1.5" cy="1.5" r="0.8" fill="#CBD2D9"/><circle cx="4.5" cy="4.5" r="0.8" fill="#CBD2D9"/></pattern></defs>${out.join("")}</svg>`;
+}

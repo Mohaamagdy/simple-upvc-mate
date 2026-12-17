@@ -41,6 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ReferrerPicker } from "@/components/ReferrerPicker";
 import { QuoteAiImport, customerFromChoice, type AiCustomerChoice } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
+import { WindowShapeDialog, WindowThumb } from "@/components/WindowShapeDialog";
 import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
@@ -213,6 +214,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   });
   const [saving, setSaving] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  /** The line whose shape (drawing) is being edited (0059). */
+  const [shapeIdx, setShapeIdx] = useState<number | null>(null);
 
   const blank = (from: string): Quote => {
     const first = newLine(cfg, 1);
@@ -562,7 +565,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const k = onKey(i);
     return (
       <tr key={i} className={`border-t border-border transition-colors hover:bg-primary/10 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
-        <td className="p-1 font-medium">{l.poz}</td>
+        <td className="p-1 font-medium">
+          <div className="flex flex-col items-center gap-0.5">
+            <span>{l.poz}</span>
+            <WindowThumb line={l} size={28} onClick={() => setShapeIdx(i)} />
+          </div>
+        </td>
         <td className="p-1 align-top">
           <input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} />
           <input
@@ -656,6 +664,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       <div key={i} className={`rounded-lg border border-border p-3 space-y-2 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <div className="flex items-center gap-2">
           <span className="w-6 shrink-0 text-center font-semibold">{l.poz}</span>
+          <WindowThumb line={l} size={30} onClick={() => setShapeIdx(i)} />
           <input
             data-qrow={i}
             className={`${cell} h-10 text-base`}
@@ -850,6 +859,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   return (
     <div className={isMobile ? "pb-24" : ""}>
+      <WindowShapeDialog
+        line={shapeIdx !== null ? (quote.lines[shapeIdx] ?? null) : null}
+        open={shapeIdx !== null}
+        onClose={() => setShapeIdx(null)}
+        onSave={(shape) => {
+          if (shapeIdx !== null) patchLine(shapeIdx, { shape });
+          setShapeIdx(null);
+        }}
+      />
       <PageHeader
         title={order ? `${t("edit")} · ${order.number}` : t("newQuotation")}
         action={

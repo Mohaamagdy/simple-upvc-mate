@@ -5,10 +5,12 @@
  * report, no dependencies.
  */
 import { todayISO } from "./format";
-import type { AppState, EmployeeAdvance, Order, Payment } from "./types";
+import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./types";
 import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
 import { MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
-import { SUPPLIER_LOGOS } from "./supplier-logos";
+import { LOGO_EMAPEN, SUPPLIER_LOGOS } from "./supplier-logos";
+import { layoutOf, straightOf } from "./window-shape";
+import { windowSvg } from "./window-svg";
 import { monthsFor } from "./advances";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
 import { customerLines, customerOrders, partyStatement, supplierLines, type PartyStatement } from "./statements";
@@ -382,4 +384,125 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   <div class="logos">${SUPPLIER_LOGOS.map((src) => `<img src="${src}" alt="" />`).join("")}</div>
 </div>`;
   return open(page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape"));
+}
+
+// ---------------------------------------------------------------------------
+// Drawings sheet (0059): one A4 page per Poz, for the customer to sign after
+// approval. The drawing comes from the line's size, type and shape.
+// ---------------------------------------------------------------------------
+
+/** A profile's logo for the drawings sheet: uploaded on the price lists page, else the known ones. */
+export function profileLogo(cfg: Pick<QuoteConfig, "profileLogos">, profile: string): string | null {
+  const up = cfg.profileLogos?.[profile];
+  if (up && /^data:image\/(png|jpeg|webp);base64,/.test(up)) return up;
+  if (/ema\s*pen|[اإأ]يما\s*بن|[اإأ]يمابن/i.test(profile)) return LOGO_EMAPEN;
+  return null;
+}
+
+export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"): string | null {
+  const q = order.quote;
+  if (!q || !q.lines?.length) return null;
+  const cfg = quoteConfig(s.company);
+  const c = s.customers.find((x) => x.id === order.customerId);
+  const tq = QUOTE_T[lang];
+  const rtl = lang === "ar";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const meshText = (m: any) => (!m || m === "none" ? "—" : (tq[MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—"));
+  const n = q.lines.length;
+  const pages = q.lines
+    .map((l, i) => {
+      const logo = profileLogo(cfg, l.profile);
+      const straight = straightOf(l);
+      const turn = l.turn === "fixed" || l.turn === "moving" ? tq[TURN_KEY[l.turn]] : "";
+      const glass = `${l.glass === "double" ? t("glassDouble") : t("glassSingle")} ${l.glassColor ?? ""}`.trim();
+      const svg = windowSvg(layoutOf(l), {
+        boxW: 400,
+        boxH: 560,
+        id: `d${i}`,
+        color: l.profileColor,
+        frosted: /مصنفر|frost/i.test(l.glassColor ?? ""),
+        fanWord: tq.fanWord,
+        customWord: tq.customWord,
+      });
+      return `<section class="pg">
+  <div class="top"><span>${esc(tq.sheetContract)}: <i></i></span><span>${esc(tq.sheetApproval)}: <i></i></span><span>${esc(tq.sheetOwner)}: <i></i></span></div>
+  <div class="box">
+    <div class="logos">
+      <div class="brand"><img src="${PRINT_MARK}" alt="" /><b>${esc(brandName(lang))}</b></div>
+      ${logo ? `<img class="prof" src="${esc(logo)}" alt="${esc(l.profile)}" />` : `<b class="profn">${esc(l.profile)}</b>`}
+    </div>
+    <div class="cust">${esc(c?.name ?? "—")}${c?.address ? ` — ${esc(c.address)}` : ""}<small>${esc(tq.sheetOrder)} ${esc(order.number)}</small></div>
+    <div class="main">
+      <div class="info">
+        <div class="poz">Poz ${l.poz}<span>${esc(l.location)}</span></div>
+        <table class="dims">
+          <tr><th>${esc(tq.sheetCount)}</th><th>${esc(tq.sheetLength)}</th><th>${esc(tq.sheetWidth)}</th></tr>
+          <tr><td>${l.count}</td><td>${Math.round(l.height)}</td><td>${Math.round(l.width)}</td></tr>
+          <tr><td class="nb"></td><td class="turn">${straight ?? ""}</td><td class="nb"></td></tr>
+        </table>
+        <div class="color">${esc(l.profileColor)}</div>
+        <dl>
+          <dt>${esc(tq.sheetProfile)}</dt><dd>${esc(l.profile)}</dd>
+          <dt>${esc(t("windowType"))}</dt><dd>${esc(l.type)}</dd>
+          <dt>${esc(tq.sheetGlass)}</dt><dd>${esc(glass)}</dd>
+          <dt>${esc(tq.sheetMesh)}</dt><dd>${esc(meshText(l.mesh))}</dd>
+          ${turn ? `<dt>${esc(tq.turn)}</dt><dd>${esc(turn)}</dd>` : ""}
+        </dl>
+        ${l.notes ? `<div class="lnote">${esc(l.notes)}</div>` : ""}
+      </div>
+      <div class="drw">${svg}</div>
+    </div>
+    <div class="note">${esc(tq.sheetConsent)}</div>
+    <div class="foot"><div class="sig">${esc(tq.sheetSign)}</div><div>${esc(tq.sheetPage)} ${i + 1} ${esc(tq.sheetOf)} ${n}</div></div>
+  </div>
+</section>`;
+    })
+    .join("");
+  return `<!doctype html>
+<html lang="${lang}" dir="${rtl ? "rtl" : "ltr"}">
+<head>
+<meta charset="utf-8" />
+<title>${esc(tq.drawings)} ${esc(order.number)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Cairo, system-ui, sans-serif; color: #111827; background: #e5e7eb; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.pg { width: 210mm; height: 297mm; padding: 12mm 14mm; background: #fff; margin: 0 auto 8mm; page-break-after: always; display: flex; flex-direction: column; overflow: hidden; }
+.pg:last-child { page-break-after: auto; }
+.top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 4mm; }
+.top i { display: inline-block; width: 32mm; border-bottom: 1px solid #111; }
+.box { border: 1.5px solid #111827; flex: 1; display: flex; flex-direction: column; padding: 6mm 7mm; min-height: 0; }
+.logos { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #D4A23A; padding-bottom: 4mm; }
+.brand { display: flex; align-items: center; gap: 8px; } .brand img { height: 16mm; } .brand b { font-size: 18px; }
+.prof { height: 11mm; max-width: 50mm; object-fit: contain; } .profn { font-size: 18px; }
+.cust { font-size: 22px; font-weight: 700; margin: 6mm 0 2mm; } .cust small { display: block; font-size: 11px; color: #6B7280; font-weight: 400; }
+.main { display: flex; gap: 6mm; flex: 1; align-items: flex-start; margin-top: 4mm; min-height: 0; }
+.info { width: 72mm; flex-shrink: 0; }
+.poz { font-size: 26px; font-weight: 700; } .poz span { font-size: 16px; color: #B45309; margin-inline-start: 10px; }
+table.dims { border-collapse: collapse; margin-top: 3mm; width: 100%; }
+.dims th, .dims td { border: 1.4px solid #111827; text-align: center; padding: 3px 6px; font-size: 15px; font-weight: 700; }
+.dims th { font-size: 12px; background: #F7F8FA; }
+.dims td.nb { border: none; } .dims td.turn { font-size: 15px; height: 24px; }
+.color { margin: 7mm 0 2mm; font-size: 22px; font-weight: 700; text-align: center; border-bottom: 3px double #111; padding-bottom: 2px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; margin-top: 7mm; font-size: 15px; }
+dt { color: #6B7280; } dd { margin: 0; font-weight: 700; }
+.lnote { margin-top: 5mm; font-size: 13px; color: #374151; border: 1px dashed #9CA3AF; padding: 2mm 3mm; }
+.drw { flex: 1; display: flex; justify-content: center; padding-top: 4mm; }
+.drw svg { max-width: 100%; height: auto; }
+.note { border-top: 1.5px solid #111827; padding-top: 3mm; font-size: 12.5px; font-weight: 600; text-align: center; line-height: 1.7; }
+.foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4mm; font-size: 12px; }
+.sig { width: 60mm; height: 14mm; border: 1.2px solid #111; display: flex; align-items: flex-end; justify-content: center; color: #6B7280; font-size: 11px; }
+@media print { body { background: #fff; } .pg { margin: 0; } }
+</style>
+</head>
+<body>${pages}
+<script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 500); });<\/script>
+</body>
+</html>`;
+}
+
+export function printDrawings(s: AppState, order: Order, t: T, lang: "ar" | "en"): boolean {
+  const html = drawingsHtml(s, order, t, lang);
+  return html ? open(html) : false;
 }

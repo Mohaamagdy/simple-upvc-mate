@@ -1,0 +1,289 @@
+import { useEffect, useId, useMemo, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useLang, useT } from "@/lib/i18n";
+import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import type { QuoteLine } from "@/lib/types";
+import {
+  SASH_RANGE,
+  cleanShape,
+  familyOf,
+  layoutOf,
+  shapeProblems,
+  type FixedPanel,
+  type WindowShape,
+} from "@/lib/window-shape";
+import { windowSvg } from "@/lib/window-svg";
+
+/**
+ * The window's drawing on a quotation line (0059): a thumbnail that opens the
+ * shape editor, and the editor itself with a live preview. The shape is
+ * optional and never changes the price.
+ */
+
+const svgId = (raw: string) => "w" + raw.replace(/[^a-zA-Z0-9]/g, "");
+const isFrosted = (l: Pick<QuoteLine, "glassColor">) => /مصنفر|frost/i.test(l.glassColor ?? "");
+
+/** The drawing of a line, small (no sizes) or full. */
+export function WindowDrawing({ line, compact, boxW, boxH }: { line: QuoteLine; compact?: boolean; boxW: number; boxH: number }) {
+  const lang = useLang();
+  const id = svgId(useId());
+  const html = useMemo(
+    () =>
+      windowSvg(layoutOf(line), {
+        boxW,
+        boxH,
+        id,
+        compact,
+        color: line.profileColor,
+        frosted: isFrosted(line),
+        fanWord: QUOTE_T[lang].fanWord,
+        customWord: QUOTE_T[lang].customWord,
+      }),
+    [line, compact, boxW, boxH, id, lang],
+  );
+  return <span className="inline-block leading-none [&>svg]:max-w-full [&>svg]:h-auto" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** Thumbnail button on a line; a dot when the drawing needs a look. */
+export function WindowThumb({ line, onClick, size = 34 }: { line: QuoteLine; onClick: () => void; size?: number }) {
+  const lang = useLang();
+  const problems = line.width > 0 && line.height > 0 ? shapeProblems(line) : [];
+  return (
+    <button
+      type="button"
+      data-shape-thumb
+      onClick={onClick}
+      title={QUOTE_T[lang].shapeBtn}
+      className="relative inline-flex items-center justify-center rounded border border-transparent hover:border-[color:var(--brand-gold)] p-0.5 align-middle"
+      style={{ width: size + 6, height: size + 6 }}
+    >
+      {line.width > 0 && line.height > 0 ? <WindowDrawing line={line} compact boxW={size} boxH={size} /> : <span className="text-[10px] text-muted-foreground">{QUOTE_T[lang].shapeBtn}</span>}
+      {problems.length > 0 && line.shape && <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-500" />}
+    </button>
+  );
+}
+
+const numIn = "h-9 w-24 rounded-md border border-input bg-background px-2 text-sm tabular-nums";
+
+function Seg<T extends string | number>({ value, options, onChange, name }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; name: string }) {
+  return (
+    <div className="inline-flex rounded-md border overflow-hidden" role="radiogroup">
+      {options.map((o) => (
+        <button
+          key={String(o.v)}
+          type="button"
+          role="radio"
+          aria-checked={value === o.v}
+          data-seg={`${name}-${o.v}`}
+          onClick={() => onChange(o.v)}
+          className={`px-3 h-9 text-sm border-e last:border-e-0 ${value === o.v ? "bg-[color:var(--brand-navy,#1f2a44)] text-white" : "bg-background hover:bg-muted"}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PanelEditor({ label, panel, onChange, tq, name }: { label: string; panel?: FixedPanel; onChange: (p?: FixedPanel) => void; tq: (k: QuoteTKey) => string; name: string }) {
+  const on = !!panel;
+  return (
+    <div className="rounded-md border p-2 space-y-2">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" data-panel={name} className="h-4 w-4" checked={on} onChange={(e) => onChange(e.target.checked ? { h: 0 } : undefined)} />
+        {label}
+      </label>
+      {on && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <label className="flex items-center gap-1">
+            {tq("shapePanelH")}
+            <input data-panel-h={name} className={numIn} type="number" inputMode="numeric" min={0} value={panel.h || ""} onChange={(e) => onChange({ ...panel, h: Number(e.target.value) || 0 })} />
+          </label>
+          {!panel.fan && (
+            <label className="flex items-center gap-1">
+              <input type="checkbox" className="h-4 w-4" checked={(panel.split ?? 1) === 2} onChange={(e) => onChange({ ...panel, split: e.target.checked ? 2 : undefined })} />
+              {tq("shapeSplit")}
+            </label>
+          )}
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              data-panel-fan={name}
+              className="h-4 w-4"
+              checked={!!panel.fan}
+              onChange={(e) => onChange({ ...panel, split: undefined, fan: e.target.checked ? { size: 20, side: "right" } : undefined })}
+            />
+            {tq("shapeFan")}
+          </label>
+          {panel.fan && (
+            <>
+              <label className="flex items-center gap-1">
+                {tq("shapeFanSize")}
+                <input className={`${numIn} w-16`} type="number" min={10} value={panel.fan.size || ""} onChange={(e) => onChange({ ...panel, fan: { ...panel.fan!, size: Number(e.target.value) || 0 } })} />
+              </label>
+              <Seg
+                name={`${name}-fan`}
+                value={panel.fan.side}
+                options={[
+                  { v: "right", label: tq("hingeRight") },
+                  { v: "left", label: tq("hingeLeft") },
+                ]}
+                onChange={(v) => onChange({ ...panel, fan: { ...panel.fan!, side: v } })}
+              />
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Edit one line's shape. `onSave(undefined)` clears it. Read-only shows the drawing only. */
+export function WindowShapeDialog({
+  line,
+  open,
+  onClose,
+  onSave,
+  readOnly,
+}: {
+  line: QuoteLine | null;
+  open: boolean;
+  onClose: () => void;
+  onSave: (shape: WindowShape | undefined) => void;
+  readOnly?: boolean;
+}) {
+  const lang = useLang();
+  const t = useT();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const [sh, setSh] = useState<WindowShape>({});
+  useEffect(() => {
+    if (open && line) setSh(line.shape ? structuredClone(line.shape) : {});
+  }, [open, line]);
+  if (!line) return null;
+  const fam = familyOf(line.type);
+  const [lo, hi] = SASH_RANGE[fam];
+  const n = Math.min(hi, Math.max(lo, sh.sashes ?? (fam === "sliding" ? 2 : 1)));
+  const draft: QuoteLine = { ...line, shape: cleanShape(sh) };
+  const problems = shapeProblems(draft);
+  const hasTurn = !!line.turn && line.turn !== "none";
+  const set = (p: Partial<WindowShape>) => setSh((s) => ({ ...s, ...p }));
+  const widths = sh.widths?.length === n ? sh.widths : null;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto" data-shape-dialog>
+        <DialogHeader>
+          <DialogTitle>
+            {tq("shapeTitle")} — Poz {line.poz}
+            {line.location ? ` · ${line.location}` : ""}
+          </DialogTitle>
+          <DialogDescription>
+            {line.type} · {line.width} × {line.height} · {readOnly ? tq("drawingsViewOnly") : tq("shapeHint")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 md:grid-cols-[1fr_300px]">
+          <div className="space-y-3 order-2 md:order-1">
+            {!readOnly && fam !== "custom" && (
+              <>
+                {hi > lo && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm w-28">{tq("shapeSashes")}</span>
+                    <Seg
+                      name="sashes"
+                      value={n}
+                      options={Array.from({ length: hi - lo + 1 }, (_, k) => ({ v: lo + k, label: String(lo + k) }))}
+                      onChange={(v) => set({ sashes: v, widths: undefined })}
+                    />
+                  </div>
+                )}
+                {n > 1 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm w-28">{tq("shapeWidths")}</span>
+                    {Array.from({ length: n }, (_, k) => (
+                      <input
+                        key={k}
+                        data-sash-w={k}
+                        className={`${numIn} w-20`}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        placeholder={String(Math.round((line.width / n) * 10) / 10)}
+                        value={widths ? widths[k] || "" : ""}
+                        onChange={(e) => {
+                          const base = widths ? [...widths] : Array.from({ length: n }, () => 0);
+                          base[k] = Number(e.target.value) || 0;
+                          // The last one fills what is left, once the others are typed.
+                          if (k < n - 1 && n > 1) {
+                            const rest = line.width - base.slice(0, n - 1).reduce((a, b) => a + b, 0);
+                            if (base.slice(0, n - 1).every((w) => w > 0) && rest > 0) base[n - 1] = Math.round(rest * 10) / 10;
+                          }
+                          set({ widths: base });
+                        }}
+                      />
+                    ))}
+                    <Button type="button" size="sm" variant="outline" onClick={() => set({ widths: undefined })}>
+                      {tq("shapeEqual")}
+                    </Button>
+                  </div>
+                )}
+                {fam === "casement" && n === 1 && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm w-28">{tq("shapeHinge")}</span>
+                    <Seg
+                      name="hinge"
+                      value={sh.hinge ?? ("" as "left" | "right")}
+                      options={[
+                        { v: "right", label: tq("hingeRight") },
+                        { v: "left", label: tq("hingeLeft") },
+                      ]}
+                      onChange={(v) => set({ hinge: v })}
+                    />
+                  </div>
+                )}
+                {fam === "casement" && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-4 w-4" checked={!!sh.opensOut} onChange={(e) => set({ opensOut: e.target.checked || undefined })} />
+                    {tq("shapeOpensOut")}
+                  </label>
+                )}
+                {!hasTurn && <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} />}
+                <PanelEditor name="below" label={tq("shapeBelow")} panel={sh.below} onChange={(p) => set({ below: p })} tq={tq} />
+              </>
+            )}
+            {!readOnly && hasTurn && (
+              <label className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="w-28">{tq("shapeStraight")}</span>
+                <input data-shape-straight className={numIn} type="number" inputMode="numeric" min={0} value={sh.straight || ""} onChange={(e) => set({ straight: Number(e.target.value) || undefined })} />
+              </label>
+            )}
+            {problems.length > 0 && (
+              <ul className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 space-y-1" data-shape-problems>
+                {problems.map((p) => (
+                  <li key={p} className="flex items-start gap-1.5">
+                    <TriangleAlert className="h-4 w-4 mt-0.5 shrink-0" />
+                    {tq(p)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="order-1 md:order-2 flex justify-center rounded-md border bg-white p-2 [&_svg]:max-h-[38vh] [&_svg]:w-auto md:[&_svg]:max-h-none" data-shape-preview>
+            <WindowDrawing line={draft} boxW={290} boxH={400} />
+          </div>
+        </div>
+        {!readOnly && (
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button type="button" variant="ghost" onClick={() => onSave(undefined)}>
+              {tq("shapeClear")}
+            </Button>
+            <Button type="button" data-shape-save onClick={() => onSave(cleanShape(sh))}>
+              {t("save")}
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
