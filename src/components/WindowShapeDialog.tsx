@@ -10,6 +10,7 @@ import {
   cleanShape,
   familyOf,
   layoutOf,
+  shapeOf,
   shapeProblems,
   type FixedPanel,
   type WindowShape,
@@ -159,7 +160,8 @@ export function WindowShapeDialog({
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const [sh, setSh] = useState<WindowShape>({});
   useEffect(() => {
-    if (open && line) setSh(line.shape ? structuredClone(line.shape) : {});
+    // A line without a shape opens with what its notes say (saving keeps it).
+    if (open && line) setSh(structuredClone(shapeOf(line)));
   }, [open, line]);
   if (!line) return null;
   const fam = familyOf(line.type);
@@ -250,6 +252,44 @@ export function WindowShapeDialog({
                 )}
                 {!hasTurn && <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} />}
                 <PanelEditor name="below" label={tq("shapeBelow")} panel={sh.below} onChange={(p) => set({ below: p })} tq={tq} />
+                <div className="rounded-md border p-2 space-y-2">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      data-round-fan
+                      className="h-4 w-4"
+                      checked={!!sh.roundFan}
+                      onChange={(e) => set({ roundFan: e.target.checked ? { size: 20, v: "top", side: "right" } : undefined })}
+                    />
+                    {tq("shapeRoundFan")}
+                  </label>
+                  {sh.roundFan && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                      <label className="flex items-center gap-1">
+                        {tq("shapeFanSize")}
+                        <input data-round-fan-size className={`${numIn} w-16`} type="number" min={10} value={sh.roundFan.size || ""} onChange={(e) => set({ roundFan: { ...sh.roundFan!, size: Number(e.target.value) || 0 } })} />
+                      </label>
+                      <Seg
+                        name="rf-v"
+                        value={sh.roundFan.v}
+                        options={[
+                          { v: "top", label: tq("posTop") },
+                          { v: "bottom", label: tq("posBottom") },
+                        ]}
+                        onChange={(v) => set({ roundFan: { ...sh.roundFan!, v } })}
+                      />
+                      <Seg
+                        name="rf-side"
+                        value={sh.roundFan.side}
+                        options={[
+                          { v: "right", label: tq("hingeRight") },
+                          { v: "left", label: tq("hingeLeft") },
+                        ]}
+                        onChange={(v) => set({ roundFan: { ...sh.roundFan!, side: v } })}
+                      />
+                    </div>
+                  )}
+                </div>
               </>
             )}
             {!readOnly && hasTurn && (

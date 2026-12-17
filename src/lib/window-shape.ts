@@ -3,7 +3,8 @@ import type { QuoteLine } from "./types";
 /**
  * The shape of a window on a quotation line, for its drawing (0059).
  *
- * Every field is optional: a line with no shape is drawn with its type's
+ * Every field is optional. A line with no shape is drawn from its notes
+ * (see notesShape), else with its type's
  * usual shape (sliding = two equal sashes, casement = one sash, tilt = one
  * sash, fixed = one pane). The quotation price never reads the shape.
  *
@@ -23,6 +24,14 @@ export interface WindowShape {
   below?: FixedPanel;
   /** With a دوران: the straight height (العدل); the arch rises from it to the full height. */
   straight?: number;
+  /** A round fan hole cut in the glass (شفاط مدور), size in cm, in one corner of the sash. */
+  roundFan?: RoundFan;
+}
+
+export interface RoundFan {
+  size: number;
+  v: "top" | "bottom";
+  side: "left" | "right";
 }
 
 export interface FixedPanel {
@@ -58,6 +67,8 @@ export interface Pane {
   kind: "fixed" | "slide" | "casement" | "tilt" | "fan";
   hinge?: "left" | "right";
   fan?: number;
+  /** A round fan hole in this pane's glass. */
+  hole?: RoundFan;
 }
 export interface DrawRow {
   h: number;
@@ -84,9 +95,10 @@ export type ShapeProblem =
   | "shapeStraightTooBig"
   | "shapeMovingTurnCasementOnly"
   | "shapeTurnWithAbove"
-  | "shapeNoSize";
+  | "shapeNoSize"
+  | "shapeNotesUnread";
 
-type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape">>;
+type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
 
 const clampInt = (n: unknown, lo: number, hi: number, dflt: number) => {
   const v = Math.round(Number(n));
@@ -100,7 +112,7 @@ export const fanCellWidth = (size: number) => size * 10 + 65;
 export function shapeProblems(l: LineLike): ShapeProblem[] {
   const out: ShapeProblem[] = [];
   const fam = familyOf(l.type);
-  const sh = l.shape ?? {};
+  const sh = shapeOf(l);
   if (!(l.width > 0) || !(l.height > 0)) return ["shapeNoSize"];
   if (fam === "custom") out.push("shapeCustom");
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
@@ -117,6 +129,7 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   }
   const panels = (sh.above?.h ?? 0) + (sh.below?.h ?? 0);
   if (panels > 0 && panels >= straight - 150) out.push("shapePanelsTooTall");
+  if (!l.shape && l.notes && SHAPE_WORDS.test(l.notes) && !notesFound(l)) out.push("shapeNotesUnread");
   return out;
 }
 
@@ -150,7 +163,7 @@ function panelRow(W: number, p: FixedPanel): DrawRow {
  */
 export function layoutOf(l: LineLike): WindowLayout {
   const fam = familyOf(l.type);
-  const sh = l.shape ?? {};
+  const sh = shapeOf(l);
   const W = Math.max(1, Number(l.width) || 0), H = Math.max(1, Number(l.height) || 0);
   const turn = l.turn && l.turn !== "none" ? l.turn : null;
   const straightOk = turn && Number(sh.straight) > 0 && Number(sh.straight) < H;
@@ -181,6 +194,12 @@ export function layoutOf(l: LineLike): WindowLayout {
             return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
           }),
         };
+  // A round fan hole goes in the sash on its side.
+  const rf = sh.roundFan && Number(sh.roundFan.size) > 0 ? sh.roundFan : undefined;
+  if (rf) {
+    const c = main.cols[rf.side === "left" ? 0 : main.cols.length - 1];
+    c.pane = { ...c.pane, hole: rf };
+  }
   const rows: DrawRow[] = [];
   if (usePanels && above) rows.push(panelRow(W, above));
   rows.push(main);
@@ -190,7 +209,7 @@ export function layoutOf(l: LineLike): WindowLayout {
 
 /** The straight height printed under the full height (العدل), when the line has a دوران. */
 export function straightOf(l: LineLike): number | null {
-  const s = Number(l.shape?.straight);
+  const s = Number(shapeOf(l).straight);
   return l.turn && l.turn !== "none" && s > 0 && s < l.height ? s : null;
 }
 
@@ -205,5 +224,72 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
   if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;
   if (Number(sh.straight) > 0) out.straight = Number(sh.straight);
+  if (sh.roundFan && Number(sh.roundFan.size) > 0) out.roundFan = sh.roundFan;
   return Object.keys(out).length ? out : undefined;
 }
+
+// ---------------------------------------------------------------------------
+// The line's notes (e.g. «فتحة شفاط مربع 25 فوق يمين»): read with fixed rules,
+// no AI. What the shape editor set always wins over what the notes say.
+// ---------------------------------------------------------------------------
+
+/** Words in notes that talk about the shape. */
+const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|ضلف|يفتح|بيفتح/;
+
+const toLatin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+/** A size from notes: small numbers are cm (60 → 600 mm). */
+const mmOf = (n: number) => (n > 0 && n < 400 ? n * 10 : n);
+const SIDE = (w?: string) => (w ? (/يمين/.test(w) ? "right" : "left") : undefined);
+
+/** The shape the notes describe (only what they say). */
+export function notesShape(notes: string | undefined, height = 0): WindowShape {
+  const out: WindowShape = {};
+  if (!notes) return out;
+  const t = toLatin(notes).replace(/[أإآ]/g, "ا");
+  // Fan: «شفاط مربع 25 فوق يمين» = a fixed pane with the fan in it; «شفاط مدور 20» = a hole in the glass.
+  const fm = t.match(/شفاط([^\n،,.؛]{0,40})/);
+  if (fm) {
+    const seg = fm[1];
+    const size = Number(seg.match(/(\d{2})/)?.[1] ?? 0);
+    const round = /مدور|دائر|داير|دايره|دائري/.test(seg);
+    const bottom = /تحت/.test(seg);
+    const side = (SIDE(seg.match(/يمين|شمال|يسار/)?.[0]) ?? "right") as "left" | "right";
+    if (size >= 10 && size <= 60) {
+      if (round) out.roundFan = { size, v: bottom ? "bottom" : "top", side };
+      else {
+        const panel: FixedPanel = { h: fanCellWidth(size), fan: { size, side } };
+        if (bottom) out.below = panel;
+        else out.above = panel;
+      }
+    }
+  }
+  const hinge = t.match(/مفصل\S*\s*(?:على\s*|ع\s*)?(?:ال)?(يمين|شمال|يسار)/);
+  if (hinge) out.hinge = SIDE(hinge[1]) as "left" | "right";
+  const straight = t.match(/عدل\S*\s*(\d+(?:\.\d+)?)/);
+  if (straight) {
+    const v = mmOf(Number(straight[1]));
+    if (v > 0 && (!height || v < height)) out.straight = v;
+  }
+  for (const m of t.matchAll(/ثابت\s*(فوق|تحت)\s*(\d+)/g)) {
+    const p: FixedPanel = { h: mmOf(Number(m[2])) };
+    if (m[1] === "فوق" && !out.above) out.above = p;
+    if (m[1] === "تحت" && !out.below) out.below = p;
+  }
+  if (/(?:يفتح|بيفتح|فتح)\s*(?:ل|لل)?(?:بر|برا|بره|برة|خارج)/.test(t)) out.opensOut = true;
+  const words: Record<string, number> = { ضلفتين: 2, "2 ضلف": 2, "3 ضلف": 3, "4 ضلف": 4, "تلات ضلف": 3, "ثلاث ضلف": 3, "اربع ضلف": 4, "اربعه ضلف": 4 };
+  for (const [w, n] of Object.entries(words)) if (t.includes(w)) out.sashes = n;
+  return out;
+}
+
+const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height)).length > 0;
+
+/**
+ * The shape to draw: what the shape editor saved, else what the notes say.
+ * (The editor opens with the notes' shape, so saving it keeps them.)
+ */
+export function shapeOf(l: LineLike): WindowShape {
+  return l.shape ?? notesShape(l.notes, l.height);
+}
+
+/** The drawing came from the notes (shown in the review, to check). */
+export const fromNotes = (l: LineLike) => !l.shape && notesFound(l);

@@ -10,7 +10,7 @@ import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { printDrawings } from "@/lib/print-docs";
 import { useStore } from "@/lib/store";
 import type { Order } from "@/lib/types";
-import { shapeProblems, type WindowShape } from "@/lib/window-shape";
+import { fromNotes, shapeProblems, type WindowShape } from "@/lib/window-shape";
 
 /** Orders past approval get a drawings sheet (0059). */
 export const hasDrawings = (o: Pick<Order, "status" | "quote">) =>
@@ -81,6 +81,11 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
                 <div className="flex justify-center rounded bg-white p-1">
                   <WindowDrawing line={l} boxW={240} boxH={240} />
                 </div>
+                {fromNotes(l) && (
+                  <div className="text-xs text-sky-800 bg-sky-50 rounded px-1.5 py-1" data-drawing-from-notes>
+                    {tq("shapeFromNotes")}: {l.notes}
+                  </div>
+                )}
                 {issues[i].length > 0 && (
                   <ul className="text-xs text-amber-900 space-y-0.5" data-drawing-issues>
                     {issues[i].map((p) => (

@@ -417,7 +417,7 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
       const glass = `${l.glass === "double" ? t("glassDouble") : t("glassSingle")} ${l.glassColor ?? ""}`.trim();
       const svg = windowSvg(layoutOf(l), {
         boxW: 400,
-        boxH: 560,
+        boxH: 520,
         id: `d${i}`,
         color: l.profileColor,
         frosted: /مصنفر|frost/i.test(l.glassColor ?? ""),
@@ -465,11 +465,13 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
 <title>${esc(tq.drawings)} ${esc(order.number)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
 <style>
-@page { size: A4; margin: 0; }
+/* A page a little smaller than A4 inside fixed margins: browsers that add
+   their own margins (Safari, mobile) still fit one Poz per sheet, no blank pages. */
+@page { size: A4; margin: 8mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Cairo, system-ui, sans-serif; color: #111827; background: #e5e7eb; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.pg { width: 210mm; height: 297mm; padding: 12mm 14mm; background: #fff; margin: 0 auto 8mm; page-break-after: always; display: flex; flex-direction: column; overflow: hidden; }
-.pg:last-child { page-break-after: auto; }
+.pg { width: 190mm; height: 266mm; padding: 4mm 6mm; background: #fff; margin: 0 auto 8mm; break-after: page; page-break-after: always; break-inside: avoid; page-break-inside: avoid; display: flex; flex-direction: column; overflow: hidden; }
+.pg:last-child { break-after: auto; page-break-after: auto; }
 .top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; margin-bottom: 4mm; }
 .top i { display: inline-block; width: 32mm; border-bottom: 1px solid #111; }
 .box { border: 1.5px solid #111827; flex: 1; display: flex; flex-direction: column; padding: 6mm 7mm; min-height: 0; }
@@ -493,7 +495,7 @@ dt { color: #6B7280; } dd { margin: 0; font-weight: 700; }
 .note { border-top: 1.5px solid #111827; padding-top: 3mm; font-size: 12.5px; font-weight: 600; text-align: center; line-height: 1.7; }
 .foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 4mm; font-size: 12px; }
 .sig { width: 60mm; height: 14mm; border: 1.2px solid #111; display: flex; align-items: flex-end; justify-content: center; color: #6B7280; font-size: 11px; }
-@media print { body { background: #fff; } .pg { margin: 0; } }
+@media print { body { background: #fff; } .pg { margin: 0 auto; } }
 </style>
 </head>
 <body>${pages}
