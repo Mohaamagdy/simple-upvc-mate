@@ -8,7 +8,7 @@ import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { MESH_TYPES, SASH_TYPE_NAME, TILT_TURN_TYPE_NAME, TURN_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
-import type { GlassCost, MeshType, PriceList, PricedOption, QuoteConfig, TurnType, TypeDefaults } from "@/lib/types";
+import type { MeshType, PriceList, PricedOption, QuoteConfig, TurnType, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -123,14 +123,12 @@ function PriceListsPage() {
   const [g, setG] = useState(() => toForm(cfg));
   const [typeDefs, setTypeDefs] = useState<Record<string, TypeDefaults>>(cfg.typeDefaults);
   const [logos, setLogos] = useState<Record<string, string>>(cfg.profileLogos ?? {});
-  const [glassCosts, setGlassCosts] = useState<GlassCost[]>(cfg.glassCosts ?? []);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     setLists(cfg.priceLists);
     setG(toForm(cfg));
     setTypeDefs(cfg.typeDefaults);
     setLogos(cfg.profileLogos ?? {});
-    setGlassCosts(cfg.glassCosts ?? []);
   }, [cfg]);
   const uploadLogo = async (profile: string, file: File | undefined) => {
     if (!file) return;
@@ -201,9 +199,6 @@ function PriceListsPage() {
       ...((company.quoteConfig ?? {}) as Partial<QuoteConfig>),
       priceLists,
       profileLogos,
-      glassCosts: glassCosts
-        .map((c) => ({ name: c.name.trim(), single: num(String(c.single)), double: num(String(c.double)) }))
-        .filter((c) => c.name && (c.single > 0 || c.double > 0)),
       types,
       typeDefaults,
       maxDiscountPct: num(g.maxDiscountPct),
@@ -369,40 +364,6 @@ function PriceListsPage() {
               </div>
             );
           })}
-        </div>
-      </div>
-
-      <div className="card-surface mt-4 space-y-2 p-4" data-glass-costs>
-        <h2 className="font-semibold">{tq("glassCosts")}</h2>
-        <p className="text-xs text-muted-foreground">{tq("glassCostsHint")}</p>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[360px] text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="p-1 text-start">{t("glassColor")}</th>
-                <th className="p-1 text-start">{tq("glassCostSingle")}</th>
-                <th className="p-1 text-start">{tq("glassCostDouble")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...new Set([...allGlass, ...glassCosts.map((c) => c.name)])].filter(Boolean).map((name) => {
-                const c = glassCosts.find((x) => x.name === name) ?? { name, single: 0, double: 0 };
-                const set = (patch: Partial<GlassCost>) =>
-                  setGlassCosts((list) => [...list.filter((x) => x.name !== name), { ...c, ...patch }]);
-                return (
-                  <tr key={name} data-glass-cost={name} className="border-t">
-                    <td className="p-1 font-medium">{name}</td>
-                    <td className="p-1">
-                      <Input type="number" min={0} value={c.single || ""} onChange={(e) => set({ single: num(e.target.value) })} />
-                    </td>
-                    <td className="p-1">
-                      <Input type="number" min={0} value={c.double || ""} onChange={(e) => set({ double: num(e.target.value) })} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         </div>
       </div>
 

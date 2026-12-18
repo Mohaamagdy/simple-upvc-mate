@@ -206,6 +206,7 @@ const mapInventory = (r: any): InventoryItem => ({
   width: r.width == null ? undefined : Number(r.width),
   profile: r.profile ?? "",
   unit: r.unit ?? "",
+  perJob: !!r.per_job,
 });
 
 const mapSupplierPayment = (r: any): SupplierPayment => ({
@@ -482,6 +483,7 @@ async function refreshForTechnician(): Promise<void> {
     transfers: [],
     capitalMovements: [],
     inventory: [],
+    jobItems: [],
     purchases: [],
     supplierPayments: [],
     expenses: [],
@@ -641,6 +643,7 @@ export async function refreshAll(): Promise<void> {
       description: pi.description ?? "",
       jobNote: pi.job_note ?? "",
       expenseCategory: pi.expense_category ?? "",
+      refItemId: pi.ref_item_id ?? null,
       quantity: Number(pi.quantity),
       price: Number(pi.price),
     });
@@ -719,7 +722,8 @@ export async function refreshAll(): Promise<void> {
     closedMonths: (closed.data ?? []).map((r: any) => ({ month: r.month, closedAt: r.closed_at, closedBy: r.closed_by ?? null })),
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
-    inventory: (inv.data ?? []).map(mapInventory),
+    inventory: (inv.data ?? []).map(mapInventory).filter((i) => !i.perJob),
+    jobItems: (inv.data ?? []).map(mapInventory).filter((i) => i.perJob),
     purchases,
     supplierPayments,
     expenses: (exps.data ?? []).map(mapExpense),
@@ -1432,6 +1436,7 @@ export async function addInventoryItem(i: Omit<InventoryItem, "id">) {
     purchase_price: i.purchasePrice, min_stock: i.minStock,
     item_code: i.itemCode?.trim() || null, brand: i.brand ?? null,
     length: i.length ?? null, width: i.width ?? null, profile: i.profile ?? "", unit: i.unit ?? "",
+    per_job: !!i.perJob,
   });
   fail(error);
   await refreshAll();
@@ -1471,6 +1476,7 @@ export async function updateInventoryItem(id: string, i: Partial<InventoryItem>)
   if (i.brand !== undefined) patch.brand = i.brand || null;
   if (i.length !== undefined) patch.length = i.length;
   if (i.width !== undefined) patch.width = i.width;
+  if (i.perJob !== undefined) patch.per_job = i.perJob;
   const { error } = await supabase.from("inventory_items").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
@@ -1516,6 +1522,7 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
     p_items: p.items.map((it) => ({
       item_id: it.orderId || it.jobNote || it.expenseCategory ? null : it.itemId,
       order_id: it.orderId ?? null,
+      ref_item_id: it.orderId ? (it.refItemId ?? null) : null,
       description: it.description ?? "",
       job_note: it.orderId ? "" : (it.jobNote ?? "").trim(),
       expense_category: it.orderId || it.jobNote?.trim() ? "" : (it.expenseCategory ?? "").trim(),

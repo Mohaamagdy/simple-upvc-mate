@@ -675,7 +675,7 @@ function MoneyBotPage() {
         break;
       }
       case "purchase": {
-        const items: { itemId: string | null; orderId?: string | null; description?: string; quantity: number; price: number }[] = [];
+        const items: { itemId: string | null; orderId?: string | null; refItemId?: string | null; description?: string; quantity: number; price: number }[] = [];
         const extra: string[] = [];
         const cat = st.inventoryCategories[0] ?? "";
         // New items get a code like the inventory page gives (general profile; fix it there).
@@ -683,7 +683,8 @@ function MoneyBotPage() {
         const jobId = d.customerId ? d.orderId : null;
         // A bill for a job (glass, transport…): every line is the job's cost, nothing enters stock.
         if (jobId) {
-          for (const l of d.lines) items.push({ itemId: null, orderId: jobId, description: l.text.trim() || tm("jobLine"), quantity: l.qty, price: l.price });
+          for (const l of d.lines)
+            items.push({ itemId: null, orderId: jobId, refItemId: l.mode === "item" ? l.itemId : null, description: l.text.trim() || tm("jobLine"), quantity: l.qty, price: l.price });
           if (!d.lines.length && d.amount > 0) items.push({ itemId: null, orderId: jobId, description: d.note.trim() || tm("jobLine"), quantity: 1, price: d.amount });
         }
         for (const l of jobId ? [] : d.lines) {
@@ -1749,6 +1750,26 @@ function LinesEditor({
               {l.text}
             </div>
           )}
+          {jobBill && (
+            <select
+              data-f="jobItem"
+              className={fieldCls}
+              value={l.mode === "item" ? (l.itemId ?? "") : ""}
+              disabled={locked}
+              onChange={(e) => {
+                const j = s.jobItems.find((x) => x.id === e.target.value);
+                setLine(i, j ? { mode: "item", itemId: j.id, text: j.name, price: l.price || j.purchasePrice } : { mode: "none", itemId: null });
+              }}
+            >
+              <option value="">{tm("freeLine")}</option>
+              {s.jobItems.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {jobBill && l.mode === "item" && <div className="text-xs text-muted-foreground">{tm("perM2Hint")}</div>}
           {!jobBill && (
           <select
             data-f="lineItem"

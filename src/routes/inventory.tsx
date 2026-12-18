@@ -47,6 +47,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { JobItemsCard } from "@/components/JobItems";
 import type { InventoryItem } from "@/lib/types";
 
 /** Select items can't hold "": the general profile in the pick lists. */
@@ -374,6 +375,8 @@ function Inventory() {
       <ImportDialog open={importOpen} setOpen={setImportOpen} profiles={profiles} />
 
       {reservations.length > 0 && <ReservationsList />}
+
+      <JobItemsCard />
 
       {history.length > 0 && (
         <div className="mt-6">

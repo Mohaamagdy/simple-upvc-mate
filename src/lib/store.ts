@@ -25,6 +25,7 @@ const defaultState: AppState = {
   transfers: [],
   capitalMovements: [],
   inventory: [],
+  jobItems: [],
   purchases: [],
   supplierPayments: [],
   expenses: [],

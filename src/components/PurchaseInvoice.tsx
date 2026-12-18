@@ -168,6 +168,8 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   const suppliers = useStore((s) => s.suppliers);
   const expenseCategories = useStore((s) => s.expenseCategories);
   const inventory = useStore((s) => s.inventory);
+  // Glass types and other per-job items (0064): a job line named after one updates its price.
+  const jobItems = useStore((s) => s.jobItems);
   const categories = useStore((s) => s.inventoryCategories);
   const accounts = useStore((s) => s.accounts);
   const orders = useStore((s) => s.orders);
@@ -336,7 +338,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
         return { itemId: null, jobNote: r.jobNote.trim(), description: r.text.trim() || r.jobNote.trim(), quantity: r.quantity, price: r.price };
       if (r.dest === OVERHEAD)
         return { itemId: null, expenseCategory: r.category, description: r.text.trim() || r.category, quantity: r.quantity, price: r.price };
-      return { itemId: null, orderId: r.dest, description: r.text.trim(), quantity: r.quantity, price: r.price };
+      return { itemId: null, orderId: r.dest, refItemId: jobItems.find((j) => j.name === r.text.trim())?.id ?? null, description: r.text.trim(), quantity: r.quantity, price: r.price };
     });
     // Bars of another length than the item's usual one (6.5 m): noted on the invoice.
     const odd = usedRows
@@ -375,6 +377,11 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
 
   return (
     <div className="mx-auto max-w-6xl pb-24" data-purchase-invoice>
+      <datalist id="purchase-job-items">
+        {jobItems.map((j) => (
+          <option key={j.id} value={j.name} />
+        ))}
+      </datalist>
       <PageHeader
         title={t("addPurchase")}
         action={
@@ -512,8 +519,13 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                             value={r.text}
                             className={inCell}
                             data-cell={`${idx}-item`}
+                            list={r.dest !== PENDING && r.dest !== OVERHEAD ? "purchase-job-items" : undefined}
                             placeholder={t("jobLinePlaceholder")}
-                            onChange={(e) => setRow(idx, { text: e.target.value })}
+                            onChange={(e) => {
+                              const text = e.target.value;
+                              const j = jobItems.find((x) => x.name === text.trim());
+                              setRow(idx, { text, ...(j && r.price === 0 && j.purchasePrice > 0 ? { price: j.purchasePrice } : {}) });
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
                                 e.preventDefault();

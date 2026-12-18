@@ -193,18 +193,6 @@ export interface QuoteConfig {
   typeDefaults: Record<string, TypeDefaults>;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
-  /**
-   * What a m² of each glass costs the workshop (from the glass supplier),
-   * single and double. Not a selling price: it is for a job's expected
-   * glass cost (round 7). Entered once on the price lists page.
-   */
-  glassCosts?: GlassCost[];
-}
-
-export interface GlassCost {
-  name: string;
-  single: number;
-  double: number;
 }
 
 /** Defaults for one window type (see QuoteConfig.typeDefaults). */
@@ -399,6 +387,8 @@ export interface InventoryItem {
   profile?: string;
   /** What the quantity counts: عود, قطعة, كيلو…; for عود, `length` is the bar length (0043). */
   unit?: string;
+  /** Ordered per job (glass types): no balance, never stocked or reserved (0064). */
+  perJob?: boolean;
 }
 
 /**
@@ -416,6 +406,8 @@ export interface PurchaseItem {
   jobNote?: string;
   /** Overhead: the expense category this line is charged to (0046). */
   expenseCategory?: string;
+  /** On a job line: which per-job item (glass type) it is; its price follows the last bill (0064). */
+  refItemId?: string | null;
   quantity: number;
   price: number;
 }
@@ -707,6 +699,8 @@ export interface AppState {
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];
   inventory: InventoryItem[];
+  /** Per-job items (glass types): kept apart so no stock count, shortage or reservation sees them (0064). */
+  jobItems: InventoryItem[];
   purchases: Purchase[];
   supplierPayments: SupplierPayment[];
   expenses: Expense[];

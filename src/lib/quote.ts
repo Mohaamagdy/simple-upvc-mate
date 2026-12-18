@@ -1,4 +1,4 @@
-import type { CompanyInfo, GlassCost, GlassOption, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
+import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -89,17 +89,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     turnFixedPrice: Number(l.turnFixedPrice) || 0,
     turnMovingPrice: Number(l.turnMovingPrice) || 0,
   }));
-  cfg.glassCosts = (Array.isArray(raw.glassCosts) ? raw.glassCosts : [])
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .map((c: any) => ({ name: String(c?.name ?? "").trim(), single: Number(c?.single) || 0, double: Number(c?.double) || 0 }))
-    .filter((c: GlassCost) => c.name);
   return cfg;
-}
-
-/** What one m² of this glass costs the workshop (0 = not entered). */
-export function glassCostPerM2(cfg: Pick<QuoteConfig, "glassCosts">, name: string, double = false): number {
-  const c = (cfg.glassCosts ?? []).find((x) => x.name === name.trim());
-  return c ? (double ? c.double : c.single) : 0;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

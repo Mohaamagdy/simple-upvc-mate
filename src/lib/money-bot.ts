@@ -834,9 +834,19 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
           d.customerId = c.id;
           const jobs = openJobs(s, c.id);
           if (jobs.length === 1) d.orderId = jobs[0].id;
-          d.lines = d.lines.map((l) => ({ ...l, mode: "none" as const, itemId: null }));
+          d.lines = d.lines.map((l) => {
+            // A glass type named on the line (a per-job item, 0064): its price will follow this bill.
+            const j = l.qty > 0 && l.price > 0 ? jobItemIn(s, l.text) : null;
+            return j ? { ...l, mode: "item" as const, itemId: j.id, text: j.name } : { ...l, mode: "none" as const, itemId: null };
+          });
           if (!d.lines.length && amount > 0) {
-            d.lines = [{ mode: "none", itemId: null, text: jobBuyText(t), qty: 1, price: amount }];
+            // "زجاج شفاف 12 متر 5400": metres given, so it is 12 m² at 450.
+            const j = jobItemIn(s, text);
+            const m2 = Number(t.match(/(\d+(?:\.\d+)?)\s*(?:متر|م2|م ?مربع)/)?.[1] ?? 0);
+            d.lines =
+              j && m2 > 0
+                ? [{ mode: "item", itemId: j.id, text: j.name, qty: m2, price: Math.round((amount / m2) * 100) / 100 }]
+                : [{ mode: "none", itemId: null, text: j?.name ?? jobBuyText(t), qty: 1, price: amount }];
             d.amount = 0;
           }
         }
@@ -847,6 +857,28 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   d.ambiguous = ambiguous.length ? ambiguous : undefined;
   d.note = text.trim().slice(0, 200);
   return { type: "draft", draft: d };
+}
+
+/**
+ * The per-job item (glass type) the words name, if one: the longest name
+ * found (without its leading "زجاج"), double only when the words say double.
+ */
+export function jobItemIn(s: AppState, text: string) {
+  const t = ` ${norm(text)} `;
+  const dbl = /\s(دبل|دبول|مزدوج|double)\s/.test(t);
+  let best: { id: string; name: string } | null = null;
+  let bestLen = 0;
+  for (const j of s.jobItems ?? []) {
+    let core = norm(j.name).replace(/^(زجاج|ازاز|قزاز)\s+/, "");
+    const isDbl = /\s(دبل|مزدوج)$/.test(core);
+    core = core.replace(/\s(دبل|مزدوج)$/, "").trim();
+    if (!core || isDbl !== dbl || !t.includes(` ${core} `)) continue;
+    if (core.length > bestLen) {
+      best = j;
+      bestLen = core.length;
+    }
+  }
+  return best;
 }
 
 /** What a job's bill with no item lines was for, in a word. */
@@ -957,6 +989,7 @@ export type Missing =
   | "nothingReserved"
   | "issueShort"
   | "issueHasReserved"
+  | "perJobNeedsJob"
   | "job"
   | "drawingsNotConfirmed"
   | "sameAccount"
@@ -1076,6 +1109,8 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
     if (d.paidNow > purchaseTotal(d) + 0.005) out.push("over");
     // A bill for a customer's job: which job.
     if (d.customerId && !d.orderId) out.push("job");
+    // Glass types are never stocked (0064): such a line needs a job.
+    if (!d.customerId && d.lines.some((l) => l.itemId && (s.jobItems ?? []).some((j) => j.id === l.itemId))) out.push("perJobNeedsJob");
   }
   if (d.kind === "materials") {
     if (!d.lines.length) out.push("lines");
