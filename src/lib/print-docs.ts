@@ -267,8 +267,13 @@ export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "a
 export type QuotePrintMode = "lines" | "average";
 
 export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): boolean {
+  const html = quotationHtml(s, order, t, lang, mode);
+  return html ? open(html) : false;
+}
+
+export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): string | null {
   const q = order.quote;
-  if (!q) return false;
+  if (!q) return null;
   const cfg = quoteConfig(s.company);
   const c = s.customers.find((x) => x.id === order.customerId);
   const tot = quoteTotals(q);
@@ -391,7 +396,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   </div>
   <div class="logos">${[...profileMarks, ...[LOGO_VORNE, LOGO_SAINT_GOBAIN].map((src) => `<img src="${src}" alt="" />`)].join("")}</div>
 </div>`;
-  return open(page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape"));
+  return page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape");
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Bot, Download, Eye, FileText, PencilRuler, Plus, Printer, Trash2, Upload, X } from "lucide-react";
+import { Bot, Download, Eye, FileDown, FileText, PencilRuler, Plus, Printer, Share2, Trash2, Upload, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
@@ -30,7 +30,8 @@ import { printQuotation, printReceipt } from "@/lib/print-docs";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
 import { DrawingsSheet, canEditDrawings, hasDrawings, jobLockedFor } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { downloadPdf, quotePdfJob, sharePdfWhatsApp } from "@/lib/pdf-docs";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
@@ -777,17 +778,35 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
             {look !== "icon" && (look === "short" ? QUOTE_T[lang].quoteShort : t("printQuotation"))}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {(["lines", "average"] as const).map((mode) => (
-            <DropdownMenuItem
-              key={mode}
-              onSelect={() => {
-                if (!printQuotation(s, order, (k) => t(k as TKey), lang, mode)) toast.error(t("popupBlocked"));
-              }}
-            >
-              {QUOTE_T[lang][mode === "lines" ? "printLines" : "printAverage"]}
-            </DropdownMenuItem>
-          ))}
+        <DropdownMenuContent align="end" className="min-w-48">
+          {(["lines", "average"] as const).map((mode, i) => {
+            const tq = QUOTE_T[lang];
+            const tt = (k: string) => t(k as TKey);
+            return (
+              <div key={mode} data-quote-mode={mode}>
+                {i > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuLabel title={tq[mode === "lines" ? "printLines" : "printAverage"]}>
+                  {tq[mode === "lines" ? "printByLines" : "printByAverage"]}
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    if (!printQuotation(s, order, tt, lang, mode)) toast.error(t("popupBlocked"));
+                  }}
+                >
+                  <Printer className="me-2 h-4 w-4" />
+                  {tq.printNow}
+                </DropdownMenuItem>
+                <DropdownMenuItem data-pdf-download onSelect={() => void downloadPdf(quotePdfJob(s, order, tt, lang, mode))}>
+                  <FileDown className="me-2 h-4 w-4" />
+                  {tq.pdfDownload}
+                </DropdownMenuItem>
+                <DropdownMenuItem data-pdf-whatsapp onSelect={() => void sharePdfWhatsApp(quotePdfJob(s, order, tt, lang, mode))}>
+                  <Share2 className="me-2 h-4 w-4" />
+                  {tq.pdfWhatsApp}
+                </DropdownMenuItem>
+              </div>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
       {hasDrawings(order) && (

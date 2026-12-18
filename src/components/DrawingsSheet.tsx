@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BadgeCheck, CheckCircle2, Eye, Lock, PenLine, Printer, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, CheckCircle2, Eye, FileDown, Lock, PenLine, Printer, Share2, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,6 +12,7 @@ import { fmtDate } from "@/lib/format";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { printDrawings } from "@/lib/print-docs";
+import { downloadPdf, drawingsPdfJob, sharePdfWhatsApp } from "@/lib/pdf-docs";
 import { useStore } from "@/lib/store";
 import type { Order, UserRole } from "@/lib/types";
 import { fromNotes, parseShapeFixes, shapeProblems, type ShapeFixes, type WindowShape } from "@/lib/window-shape";
@@ -253,6 +254,12 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               }}
             >
               <Printer className="h-4 w-4 me-1" /> {tq("drawingsPrint")}
+            </Button>
+            <Button variant="outline" data-drawings-pdf onClick={() => void downloadPdf(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
+              <FileDown className="h-4 w-4 me-1" /> {tq("pdfDownload")}
+            </Button>
+            <Button variant="outline" data-drawings-whatsapp onClick={() => void sharePdfWhatsApp(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
+              <Share2 className="h-4 w-4 me-1" /> {tq("pdfWhatsApp")}
             </Button>
           </DialogFooter>
         </DialogContent>
