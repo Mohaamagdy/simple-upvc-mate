@@ -964,6 +964,8 @@ const dict = {
     pendingCostsHint: "تكاليف على شغلانات لسه مش متسجلة. محسوبة في صافي الربح من دلوقتي؛ لما تسجل الطلب اربطها بيه.",
     pendingCostsForCustomer: "فيه تكاليف مكتوب عليها اسم العميل ده — تربطها بالطلب ده؟",
     lineNotPending: "السطر ده اتربط قبل كدا",
+    jobLocked: "الطلب دخل التصنيع ومينفعش يتعدل — التصحيح للشريك بس",
+    jobLockedNote: "الطلب دخل التصنيع: تقدر تغيّر الموعد المتوقع بس، وأي تصحيح تاني للشريك.",
     periodClosed: "الشهر ده مقفول — اعمل التصحيح بتاريخ الشهر الحالي، أو اطلب من الشريك يفتحه",
     closeMonthBtn: "اقفل الشهر",
     reopenMonthBtn: "افتح الشهر",
@@ -2053,6 +2055,8 @@ const dict = {
     pendingCostsHint: "Costs for jobs not registered yet. Already counted in net profit; link them once the order exists.",
     pendingCostsForCustomer: "Some costs mention this customer's name — link them to this order?",
     lineNotPending: "That line was already linked",
+    jobLocked: "This job is in production and can no longer be changed — only a partner can correct it",
+    jobLockedNote: "This job is in production: you can only change the expected date; any other correction is for a partner.",
     periodClosed: "That month is closed — make the correction in the current month, or ask a partner to reopen it",
     closeMonthBtn: "Close month",
     reopenMonthBtn: "Reopen month",
@@ -2213,6 +2217,7 @@ const DB_ERROR_CODES: Record<string, TKey> = {
   PERIOD_CLOSED: "periodClosed",
   ASSET_BILL_PAID: "assetBillPaid",
   ASSET_BILL_LINKED: "assetBillLinked",
+  JOB_LOCKED: "jobLocked",
 };
 
 export function translateDbError(message: string): string {

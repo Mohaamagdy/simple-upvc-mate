@@ -28,7 +28,7 @@ import {
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printQuotation, printReceipt } from "@/lib/print-docs";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
-import { DrawingsSheet, canEditDrawings, hasDrawings } from "@/components/DrawingsSheet";
+import { DrawingsSheet, canEditDrawings, hasDrawings, jobLockedFor } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { confirmDialog } from "@/lib/confirm";
@@ -900,6 +900,8 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   const opRate = useMemo(() => operatingRate(s).rate, [s]);
   // Which kind the next picked file is (materials / cutting button).
   const uploadKind = useRef<OrderAttachment["kind"]>("materials");
+  // Production started: files, drawings and order details are frozen (partners may still correct).
+  const locked = !!order && jobLockedFor(order, profile?.role);
   const [showPayForm, setShowPayForm] = useState(false);
   const [showMatForm, setShowMatForm] = useState(false);
   const [showCostDetails, setShowCostDetails] = useState(false);
@@ -1122,7 +1124,9 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       <div className="flex shrink-0 gap-1">
         <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button>
         <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button>
-        <Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+        {!locked && (
+          <Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+        )}
       </div>
     </li>
   );
@@ -1512,7 +1516,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             <section data-card-files>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">{quote ? t("attachedDocuments") : t("jobFiles")}</h2>
-                {!quote && (
+                {!quote && !locked && (
                   <div className="flex flex-wrap gap-2">
                     <input
                       ref={inputRef}
@@ -1590,7 +1594,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         {order.quote && order.status === "quotation" ? (
           <QuotationBuilder open={editing} setOpen={setEditing} order={order} />
         ) : (
-          <EditOrderDialog order={order} open={editing} setOpen={setEditing} />
+          <EditOrderDialog order={order} open={editing} setOpen={setEditing} locked={locked} />
         )}
       </DialogContent>
     </Dialog>
@@ -1602,10 +1606,13 @@ function EditOrderDialog({
   order,
   open,
   setOpen,
+  locked = false,
 }: {
   order: Order;
   open: boolean;
   setOpen: (v: boolean) => void;
+  /** Production started and the user is not a partner: only the expected date can change. */
+  locked?: boolean;
 }) {
   const t = useT();
   const customers = useStore((s) => s.customers);
@@ -1637,6 +1644,16 @@ function EditOrderDialog({
   }, [order, open]);
 
   const submit = async () => {
+    if (locked) {
+      try {
+        await updateOrder(order.id, { expectedDate: expectedDate || null });
+        setOpen(false);
+        toast.success(t("orderSaved"));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
     if (!customerId) {
       toast.error(t("chooseCustomerFirst"));
       return;
@@ -1675,6 +1692,15 @@ function EditOrderDialog({
         <DialogHeader>
           <DialogTitle>{t("edit")} · {order.number}</DialogTitle>
         </DialogHeader>
+        {locked ? (
+          <div className="space-y-3" data-edit-locked>
+            <p className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-sm text-amber-900">{t("jobLockedNote")}</p>
+            <div>
+              <Label>{t("expectedDate")}</Label>
+              <Input type="date" data-edit="expectedDate" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
+            </div>
+          </div>
+        ) : (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -1737,6 +1763,7 @@ function EditOrderDialog({
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
         </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
           <Button onClick={submit}>{t("save")}</Button>

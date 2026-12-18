@@ -18,8 +18,14 @@ export const hasDrawings = (o: Pick<Order, "status" | "quote">) =>
   !!o.quote?.lines?.length && !["rejected", "cancelled"].includes(o.status);
 
 /** Who may change the drawings (0059): sales until production starts, partners / the accountant always. */
+/** Once a job enters production it is frozen; only a partner may still correct it (matches the database's job_started). */
+export const jobStarted = (status: Order["status"]) =>
+  status === "in_production" || status === "ready_for_installation" || status === "installing" || status === "completed" || status === "cancelled";
+export const jobLockedFor = (o: Pick<Order, "status">, role: UserRole | undefined) => jobStarted(o.status) && role !== "partner";
+
 export const canEditDrawings = (o: Pick<Order, "status">, role: UserRole | undefined) =>
-  role === "partner" || role === "accountant" || (role === "sales" && (o.status === "quotation" || o.status === "approved"));
+  !jobLockedFor(o, role) &&
+  (role === "partner" || role === "accountant" || (role === "sales" && (o.status === "quotation" || o.status === "approved")));
 
 /**
  * Review every Poz's drawing before printing the drawings sheet: lines with
