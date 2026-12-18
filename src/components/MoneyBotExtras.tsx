@@ -292,10 +292,34 @@ export function JobCostCard({ s, tm, customerId, ambiguous }: { s: AppState; tm:
                     {fmtMoney(c.grossProfit)} ({Math.round(c.grossMargin * 100)}%)
                   </td>
                 </tr>
+                {c.budget > 0 && (() => {
+                  const matSpent = c.materialsCost + c.directPurchasesCost - c.serviceCost + c.openingCost;
+                  const diff = matSpent - c.budget;
+                  return (
+                    <>
+                      <tr className="border-t border-border" data-job-cost-expected>
+                        <td className="pt-1 text-muted-foreground">
+                          {tm("jc_expected")}
+                          {c.expected?.fromFile && <div className="text-[11px]">{tm("jc_expectedFile")}</div>}
+                        </td>
+                        <td className="pt-1 text-end">{fmtMoney(c.budget)}</td>
+                      </tr>
+                      {matSpent > 0.005 && (
+                        <tr className={diff > 0.005 ? "text-destructive" : "text-success"}>
+                          <td className="py-0.5">{tm("jc_diff")}</td>
+                          <td className="py-0.5 text-end">{diff > 0 ? "+" : ""}{fmtMoney(diff)}</td>
+                        </tr>
+                      )}
+                    </>
+                  );
+                })()}
               </tbody>
             </table>
             {c.spent <= 0.005 && <p className="mt-1 text-xs text-muted-foreground">{tm("jc_nothingYet")}</p>}
             {c.overBudget && <p className="mt-1 text-xs text-destructive">{tm("jc_overBudget")}</p>}
+            {c.expected?.fromFile && c.expected.unpriced + c.expected.missing > 0 && (
+              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{fill(tm("jc_partial"), { n: String(c.expected.unpriced + c.expected.missing) })}</p>
+            )}
             <p className="mt-1 text-[11px] text-muted-foreground">{tm("jc_beforeLabor")}</p>
           </div>
         );

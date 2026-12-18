@@ -5,6 +5,7 @@ import { accountBalances } from "./treasury";
 import { quoteInMm } from "./quote";
 import { todayISO } from "./format";
 import type {
+  MaterialList,
   Referrer,
   Account,
   AccountTransfer,
@@ -622,6 +623,7 @@ export async function refreshAll(): Promise<void> {
     installedAt: r.installed_at ?? null,
     drawingsConfirmedAt: r.drawings_confirmed_at ?? null,
     drawingsConfirmedBy: r.drawings_confirmed_by ?? null,
+    materialList: (r.material_list as MaterialList | null) ?? null,
   }));
 
   const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
@@ -2058,6 +2060,35 @@ export async function reserveMaterial(orderId: string, itemId: string, requested
   });
   fail(error);
   return Number(data ?? 0);
+}
+
+/**
+ * Saves a job's materials file as its list (0065) and reserves each matched
+ * line's quantity from free stock; what is short shows in the shortages list.
+ * Lines the job's previous list had and this one hasn't lose their reservation.
+ */
+export async function saveMaterialList(orderId: string, list: MaterialList, previous: MaterialList | null | undefined) {
+  const { error } = await supabase.from("orders").update({ material_list: list }).eq("id", orderId);
+  fail(error);
+  const now = new Set(list.lines.map((l) => l.itemId).filter(Boolean));
+  const dropped = new Set((previous?.lines ?? []).map((l) => l.itemId).filter((id): id is string => !!id && !now.has(id)));
+  if (dropped.size) {
+    const { error: e2 } = await supabase
+      .from("material_reservations").delete().eq("order_id", orderId).in("item_id", [...dropped]);
+    fail(e2);
+  }
+  // One item can appear on two lines (two sections); reserve their sum.
+  const need = new Map<string, number>();
+  for (const l of list.lines) if (l.itemId) need.set(l.itemId, (need.get(l.itemId) ?? 0) + l.qty);
+  for (const [itemId, qty] of need) await reserveMaterial(orderId, itemId, qty, list.fileName);
+  await refreshAll();
+}
+
+/** Takes the materials file's list off a job (its reservations stay until released). */
+export async function clearMaterialList(orderId: string) {
+  const { error } = await supabase.from("orders").update({ material_list: null }).eq("id", orderId);
+  fail(error);
+  await refreshAll();
 }
 
 /** Issues everything reserved for a job to it (stock out, cost on the job). */

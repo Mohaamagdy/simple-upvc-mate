@@ -5,7 +5,9 @@ import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Bot, Download, Eye, FileDown, FileText, PencilRuler, Plus, Printer, Share2, Trash2, Upload, X } from "lucide-react";
+import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
+import { BomReader } from "@/components/BomReader";
+import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
@@ -953,6 +955,8 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const [showPayForm, setShowPayForm] = useState(false);
   const [showMatForm, setShowMatForm] = useState(false);
   const [showCostDetails, setShowCostDetails] = useState(false);
+  // The materials file reader: a file to read, or null for the saved list; undefined = closed.
+  const [bom, setBom] = useState<{ file?: File; attachment?: OrderAttachment } | null | undefined>(undefined);
   const [showTimeline, setShowTimeline] = useState(false);
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
@@ -1135,6 +1139,9 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       for (const file of selected) {
         await addOrderAttachment(order.id, file, uploadKind.current);
       }
+      // A materials PDF is read right away, from the file in hand (0065).
+      const pdf = selected.filter((f) => /\.pdf$/i.test(f.name)).pop();
+      if (uploadKind.current === "materials" && pdf && !isSales) setBom({ file: pdf });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1170,6 +1177,12 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
         <div className="mt-0.5 text-xs text-muted-foreground">{kindLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div>
       </div>
       <div className="flex shrink-0 gap-1">
+        {attachment.kind === "materials" && /\.pdf$/i.test(attachment.name) && !isSales && !locked && (
+          <Button size="icon" variant="outline" data-bom-read onClick={() => setBom({ attachment })} aria-label={`${t("bomRead")} ${attachment.name}`} title={t("bomRead")}><ScanText className="h-4 w-4" /></Button>
+        )}
+        {attachment.kind === "cutting" && (
+          <Button size="icon" variant="outline" data-print-file onClick={() => void printAttachment(attachment).catch((e) => toast.error(e instanceof Error ? e.message : String(e)))} aria-label={`${t("printFile")} ${attachment.name}`} title={t("printFile")}><Printer className="h-4 w-4" /></Button>
+        )}
         <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button>
         <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button>
         {!locked && (
@@ -1195,6 +1208,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
         canEdit={canEditDrawings(order, profile?.role)}
       />
     )}
+    {bom !== undefined && <BomReader order={order} source={bom} onClose={() => setBom(undefined)} />}
     <CardShell inline={inline} onClose={onClose}>
         {/* ---- header: who, when, where it stands; always visible ---- */}
         {!inline && (
@@ -1396,6 +1410,34 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                 {stat(t("grossProfit"), fmtMoney(cost.grossProfit), cost.grossProfit >= 0 ? "text-success" : "text-destructive")}
                 {stat(t("margin"), cost.spent === 0 ? t("noCostsYet") : `${(cost.grossMargin * 100).toFixed(0)}%`, cost.spent === 0 ? "text-sm font-medium text-muted-foreground" : "")}
               </div>
+              {order.materialList?.lines.length ? (
+                <div className="mt-2 rounded-lg border p-2.5 text-sm" data-expected-file>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      <ListChecks className="me-1 inline h-3.5 w-3.5" />
+                      {t("bomListSummary").replace("{file}", order.materialList.fileName).replace("{n}", String(order.materialList.lines.length))}
+                    </span>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" data-bom-open onClick={() => setBom(null)}>{t("bomOpenList")}</Button>
+                  </div>
+                  {cost.expected?.fromFile && (() => {
+                    const e = cost.expected;
+                    const materialSpent = cost.materialsCost + cost.directPurchasesCost - cost.serviceCost + cost.openingCost;
+                    const diff = materialSpent - e.total;
+                    return (
+                      <>
+                        <div className="mt-1.5 grid grid-cols-3 gap-2 text-xs">
+                          <div><div className="text-muted-foreground">{t("expectedMaterialsFile")}</div><div className="font-semibold">{fmtMoney(e.materials)}</div></div>
+                          <div><div className="text-muted-foreground">{t("expectedGlassEst")} · {e.glassArea} {t("m2Unit")}</div><div className="font-semibold">{fmtMoney(e.glass)}</div></div>
+                          <div><div className="text-muted-foreground">{t("expectedVsActual")}</div><div className={`font-semibold ${diff > 0.005 ? "text-destructive" : "text-success"}`}>{materialSpent > 0 ? `${diff > 0 ? "+" : ""}${fmtMoney(diff)}` : "—"}</div></div>
+                        </div>
+                        {e.unpriced + e.missing > 0 && (
+                          <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{t("expectedPartial").replace("{n}", String(e.unpriced + e.missing))}</p>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : null}
               {(() => {
                 const op = jobOperatingCost(order, opRate, cost.grossProfit);
                 if (!op) return null;
@@ -1801,7 +1843,8 @@ function EditOrderDialog({
           )}
           <div>
             <Label>{t("expectedMaterialCost")}</Label>
-            <Input type="number" min="0" step="0.01" value={materialBudget} onChange={(e) => setMaterialBudget(Number(e.target.value))} />
+            <Input type="number" min="0" step="0.01" value={materialBudget} disabled={!!order.materialList?.lines.length} onChange={(e) => setMaterialBudget(Number(e.target.value))} />
+            {!!order.materialList?.lines.length && <p className="mt-1 text-xs text-muted-foreground" data-budget-from-file>{t("budgetFromFile")}</p>}
           </div>
           <div>
             <Label>{t("notes")}</Label>

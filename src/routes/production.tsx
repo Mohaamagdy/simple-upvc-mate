@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { CheckCircle2, Clock, Play, Square } from "lucide-react";
+import { CheckCircle2, Clock, Play, Printer, Square } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { advanceOrder } from "@/lib/db";
 import { useT } from "@/lib/i18n";
@@ -18,6 +18,7 @@ import {
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { cuttingFileOf, printAttachment } from "@/lib/print-file";
 import type { Order } from "@/lib/types";
 
 export const Route = createFileRoute("/production")({
@@ -55,6 +56,18 @@ function Production() {
   );
   const backlog = useMemo(() => backlogArea(s), [s]);
 
+  // The technicians' copy of the cutting file, printed as it is (0065).
+  const printCutting = (o: Order) => {
+    const f = cuttingFileOf(o.attachments);
+    if (f) void printAttachment(f).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+  };
+  const cuttingButton = (o: Order, full = false) =>
+    cuttingFileOf(o.attachments) ? (
+      <Button size="sm" variant="outline" className={full ? "mt-2 w-full" : ""} data-print-cutting onClick={() => printCutting(o)}>
+        <Printer className="h-4 w-4 me-1" /> {t("printCutting")}
+      </Button>
+    ) : null;
+
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "—";
 
@@ -62,7 +75,9 @@ function Production() {
     setBusy(order.id);
     try {
       await advanceOrder(order.id, to);
-      toast.success(to === "in_production" ? t("productionStarted") : t("productionEnded"));
+      if (to === "in_production" && cuttingFileOf(order.attachments))
+        toast.success(t("productionStarted"), { action: { label: t("printCutting"), onClick: () => printCutting(order) }, duration: 10000 });
+      else toast.success(to === "in_production" ? t("productionStarted") : t("productionEnded"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -129,6 +144,7 @@ function Production() {
               >
                 <Square className="h-4 w-4 me-1" /> {t("endProduction")}
               </Button>
+              {cuttingButton(o, true)}
             </div>
           ))}
         </div>
@@ -160,13 +176,16 @@ function Production() {
                   <td className="p-3">{o.totalArea ?? 0} m²</td>
                   <td className="p-3 text-muted-foreground">{fmtDate(o.date)}</td>
                   <td className="p-3">
-                    <Button
-                      size="sm"
-                      disabled={busy === o.id}
-                      onClick={() => void move(o, "in_production")}
-                    >
-                      <Play className="h-4 w-4 me-1" /> {t("startProduction")}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={busy === o.id}
+                        onClick={() => void move(o, "in_production")}
+                      >
+                        <Play className="h-4 w-4 me-1" /> {t("startProduction")}
+                      </Button>
+                      {cuttingButton(o)}
+                    </div>
                   </td>
                 </tr>
               ))}

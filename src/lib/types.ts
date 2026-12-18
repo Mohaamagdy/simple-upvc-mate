@@ -259,6 +259,31 @@ export interface Order {
   /** Drawings confirmed (0062): after this only a partner changes them; production needs it. */
   drawingsConfirmedAt?: string | null;
   drawingsConfirmedBy?: string | null;
+  /** The materials file read (0065): what the job needs, priced at warehouse prices for the expected cost. */
+  materialList?: MaterialList | null;
+}
+
+/** One line of a job's materials file (Bill Of Materials from the cutting program). */
+export interface MaterialListLine {
+  section: "accessories" | "gaskets" | "profiles" | "reinforcement";
+  /** The program's code without "EMA-" (4274, AC.2221). */
+  code: string;
+  name: string;
+  /** As printed: WHITE, OFF WHITE, MF, BLACK… */
+  color: string;
+  /** Pieces, metres or bars, by section. */
+  qty: number;
+  unit: string;
+  /** Bar length (profiles / steel); 0 otherwise. */
+  lengthMm: number;
+  /** The warehouse item it was matched to; null = not in the warehouse. */
+  itemId: string | null;
+}
+
+export interface MaterialList {
+  fileName: string;
+  readAt: string;
+  lines: MaterialListLine[];
 }
 
 /** One change to a quotation / order, from its audit trail (0062 order_log). */

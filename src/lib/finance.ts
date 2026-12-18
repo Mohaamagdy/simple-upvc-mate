@@ -2,6 +2,7 @@ import type { AppState, Expense, Order, Purchase, Stocktake } from "./types";
 import { accountBalances, buildLedger, totalPosition } from "./treasury";
 import { outstandingAdvances, payrollNet } from "./advances";
 import { assetObligationIds, assetsInPeriod, assetsPosition } from "./fixed-assets";
+import { expectedCost } from "./bom";
 
 /**
  * Honest numbers (Phase 2).
@@ -620,7 +621,7 @@ export function cashForecast(s: AppState): Forecast {
 
   const rows: ForecastRow[] = s.orders.filter(isOpen).map((order) => {
     const materialSpent = spentByOrder.get(order.id) ?? 0;
-    const budget = order.materialBudget ?? 0;
+    const budget = expectedCost(s, order).total;
     const materialToSpend = Math.max(0, budget - materialSpent);
     const toCollect = Math.max(0, order.total - order.paid);
     return {
@@ -672,8 +673,11 @@ export function orderCost(s: AppState, orderId: string) {
   const spent = materialsCost + directPurchasesCost + expensesCost + openingCost;
   const materialSpent = materialsCost + directPurchasesCost - serviceCost + openingCost;
   const total = order?.total ?? 0;
-  const budget = order?.materialBudget ?? 0;
+  // Read from the job's materials file when it has one, else the budget typed by hand (0065).
+  const expected = order ? expectedCost(s, order) : null;
+  const budget = expected?.total ?? 0;
   return {
+    expected,
     materials,
     materialsCost,
     directPurchases,
