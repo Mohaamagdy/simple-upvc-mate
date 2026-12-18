@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
@@ -72,14 +72,21 @@ export function VoiceButton({
   onVoice,
   disabled,
   className = "",
+  onRecording,
 }: {
   onVoice: (v: Voice) => void;
   disabled?: boolean;
   className?: string;
+  /** Recording (or turning the recording into a file) started / ended. */
+  onRecording?: (on: boolean) => void;
 }) {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const r = useRecorder(onVoice, (e) => toast.error(tq(MIC_ERR[e])));
+  const busy = r.recording || r.converting;
+  const told = useRef(onRecording);
+  told.current = onRecording;
+  useEffect(() => told.current?.(busy), [busy]);
   return (
     <Button
       type="button"

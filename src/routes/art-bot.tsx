@@ -30,7 +30,6 @@ import {
   AiLinesEditor,
   EMPTY_CUSTOMER,
   VoiceButton,
-  VoiceChip,
   customerChoice,
   customerFromChoice,
   draftMissing,
@@ -47,6 +46,7 @@ import { OpeningResult, refLabel, type OpeningMsg } from "@/components/ArtBotMea
 import { MEASURE_T } from "@/lib/i18n-measure";
 import { MAX_TRIALS, addTrial, computeOpening, imageSize, readOpening, trialThumb } from "@/lib/measure";
 import { defaultListFor, listPricePerM2 } from "@/lib/quote";
+import { RETRYABLE, settle, useGather, withRetry } from "@/lib/bot-flow";
 
 /**
  * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
@@ -80,7 +80,12 @@ type Msg = {
   agenda?: "today" | "tomorrow";
   /** The answer to an opening photo. */
   opening?: OpeningMsg;
+  /** A failed read that can be sent again (while its message is still kept in memory). */
+  retry?: boolean;
 };
+type Shot = { data: string; mimeType: string; preview: string; mode: "sheet" | "opening" };
+/** One message as sent: typed text, a voice note, a measurements-sheet photo, or several of them at once. */
+type Item = { body: string; clip?: Voice; shot?: Shot | null; voiceId: string; voiceLabel: string };
 type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null; batch?: string };
 
 const newId = () => Math.random().toString(36).slice(2);
@@ -106,18 +111,29 @@ function ArtBotPage() {
   const [header, setHeader] = useState<DraftHeader | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
-  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string; mode: "sheet" | "opening" } | null>(null);
+  const [image, setImage] = useState<Shot | null>(null);
   // Which kind of photo the camera button is about to take.
   const photoMode = useRef<"sheet" | "opening">("sheet");
   const [picking, setPicking] = useState(false);
   // This draft's session id for measuring trials (at most 5 per session).
   const [batch, setBatch] = useState("");
-  const [voice, setVoice] = useState<Voice | null>(null);
   const [busy, setBusy] = useState(false);
   const [making, setMaking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** Failed reads, by their error message, for the "send again" button. */
+  const failed = useRef(new Map<string, Item>());
+  // What queued messages read: the latest, even between two messages of one run.
+  const headerRef = useRef(header);
+  headerRef.current = header;
+  const custRef = useRef(cust);
+  custRef.current = cust;
+  const textRef = useRef(text);
+  textRef.current = text;
+  const recording = useRef(false);
+  const runner = useRef<(batch: Item[]) => Promise<void>>(async () => {});
+  const gather = useGather<Item>((b) => runner.current(b), () => !!textRef.current.trim() || recording.current);
 
   // This device's saved chat + draft for this user.
   useEffect(() => {
@@ -292,30 +308,64 @@ function ArtBotPage() {
     }
   };
 
-  /** `recorded`: a voice note just stopped — it goes at once, with anything typed. */
-  const send = async (recorded?: Voice) => {
+  /** Sending only shows the message and queues it: the bot reads the queue a moment later (bot-flow). */
+  const send = (recorded?: Voice) => {
     const body = text.trim();
-    const clip = recorded ?? voice;
-    if ((!body && !image && !clip) || busy) return;
-    if (image?.mode === "opening" && !recorded) return sendOpening(image);
+    if (!body && !image && !recorded) return;
+    if (image?.mode === "opening" && !recorded) return void sendOpening(image);
     const shot = image;
     const mine: Msg[] = [];
-    const voiceLabel = clip ? `${tq("voiceMsg")} (${fmtSeconds(clip.seconds)})` : "";
+    const voiceLabel = recorded ? `${tq("voiceMsg")} (${fmtSeconds(recorded.seconds)})` : "";
     const voiceId = newId();
-    if (clip) mine.push({ id: voiceId, from: "me", text: voiceLabel });
+    if (recorded) mine.push({ id: voiceId, from: "me", text: voiceLabel });
     if (shot) mine.push({ id: newId(), from: "me", text: tq("botPhotoMsg"), preview: shot.preview });
     if (body) mine.push({ id: newId(), from: "me", text: body });
     setMsgs((m) => [...m, ...mine]);
     setText("");
     if (inputRef.current) inputRef.current.style.height = "";
     setImage(null);
-    setVoice(null);
     scrollDown();
-    // "كلمت أحمد، أكلمه الخميس" / "عندي إيه النهارده": a follow-up, read here (no AI).
-    if (!shot && !clip && body) {
-      const p = parseSales(body, customers, cust.existingId ?? null);
-      if (p) return showSales(p);
+    gather.push({ body, clip: recorded, shot, voiceId, voiceLabel });
+  };
+
+  const retry = (id: string) => {
+    const item = failed.current.get(id);
+    if (!item) return;
+    failed.current.delete(id);
+    setMsgs((m) => m.filter((x) => x.id !== id));
+    gather.push(item, true);
+  };
+
+  /**
+   * Everything sent in one go: a follow-up ("كلمت أحمد") is handled on its own;
+   * the other texts are read together with the first voice note or photo
+   * (one customer's message split in several), and any further voice note or
+   * photo after it on its own.
+   */
+  runner.current = async (batch) => {
+    const texts: string[] = [];
+    const media: Item[] = [];
+    for (const it of batch) {
+      if (!it.clip && !it.shot) {
+        const p = parseSales(it.body, customers, custRef.current.existingId ?? null);
+        if (p) showSales(p);
+        else texts.push(it.body);
+      } else media.push(it);
     }
+    const joined = (own: string) => [...texts, own].filter(Boolean).join("\n");
+    const jobs: Item[] = media.length
+      ? media.map((it, i) => (i ? it : { ...it, body: joined(it.body) }))
+      : texts.length
+        ? [{ body: texts.join("\n"), voiceId: "", voiceLabel: "" }]
+        : [];
+    for (const [i, job] of jobs.entries()) {
+      if (i) await settle();
+      await readItem(job);
+    }
+  };
+
+  const readItem = async (item: Item) => {
+    const { body, clip, shot, voiceId, voiceLabel } = item;
     // A customer serial (#101, عميل 101) picks that customer here, and is not sent.
     const serial = findSerial(body);
     const sent = serial ? serial.rest : body;
@@ -324,7 +374,9 @@ function ArtBotPage() {
       const c = customers.find((x) => x.customerNo === serial.no);
       if (c) {
         pickedNo = true;
-        setCust({ ...EMPTY_CUSTOMER, existingId: c.id });
+        const picked = { ...EMPTY_CUSTOMER, existingId: c.id };
+        custRef.current = picked;
+        setCust(picked);
         setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botPicked"), { name: `#${serial.no} ${c.name}` }) }]);
       } else setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botNoSerial"), { no: serial.no }), error: true }]);
     }
@@ -335,27 +387,28 @@ function ArtBotPage() {
       return;
     }
     setBusy(true);
-
-    const res = await readQuoteLines({ text: sent, image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
-      audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
-      ...aiLists(cfg),
-    });
+    const res = await withRetry(() =>
+      readQuoteLines({
+        text: sent,
+        image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
+        audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
+        ...aiLists(cfg),
+      }),
+    );
     setBusy(false);
     const masked = !!body && maskPhones(body) !== latinDigits(body);
     if ("error" in res) {
-      // Lost on the way (page left, connection dropped): give the message back to resend.
-      if (res.error === "network") {
-        setText((cur) => cur || body);
-        setImage((cur) => cur ?? shot);
-        setVoice((cur) => cur ?? clip);
-      }
-      setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true }]);
+      // Kept (voice note and photo included) for the "send again" button.
+      const id = newId();
+      const again = RETRYABLE.includes(res.error);
+      if (again) failed.current.set(id, item);
+      setMsgs((m) => [...m, { id, from: "bot", text: tq(AI_ERR[res.error] ?? "aiErrFailed"), error: true, retry: again || undefined }]);
       scrollDown();
       return;
     }
     // A voice note with no sizes may be a follow-up: read what was said.
     if (clip && !res.lines.length && res.heard) {
-      const p = parseSales(res.heard, customers, cust.existingId ?? null);
+      const p = parseSales(res.heard, customers, custRef.current.existingId ?? null);
       if (p) {
         setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
         return showSales(p);
@@ -364,7 +417,7 @@ function ArtBotPage() {
     // The first message with sizes sets the draft's profile/colour; a later
     // message that names another one keeps it on its own lines.
     const said = toHeader(res.header, cfg);
-    const draftHeader = header ?? said;
+    const draftHeader = headerRef.current ?? said;
     const own = !!res.header.profile || !!res.header.profileColor;
     const d = toDrafts(res.lines, cfg, said).map((x) => {
       const spec = { profile: x.profile || said.profile, profileColor: x.profileColor || said.profileColor };
@@ -372,7 +425,10 @@ function ArtBotPage() {
       const same = spec.profile === draftHeader.profile && spec.profileColor === draftHeader.profileColor;
       return same ? { ...x, profile: "", profileColor: "" } : { ...x, ...spec };
     });
-    if (!header && d.length) setHeader(draftHeader);
+    if (!headerRef.current && d.length) {
+      headerRef.current = draftHeader;
+      setHeader(draftHeader);
+    }
     // Show under the voice note what was understood from it.
     if (clip && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     const parts: string[] = [];
@@ -382,10 +438,12 @@ function ArtBotPage() {
     const saidNo = !pickedNo && res.customer.customerNo ? customers.find((x) => x.customerNo === res.customer.customerNo) : undefined;
     if (saidNo) {
       pickedNo = true;
-      setCust({ ...EMPTY_CUSTOMER, existingId: saidNo.id });
+      const picked = { ...EMPTY_CUSTOMER, existingId: saidNo.id };
+      custRef.current = picked;
+      setCust(picked);
       parts.push(fill(tq("botPicked"), { name: `#${saidNo.customerNo} ${saidNo.name}` }));
     } else if (!pickedNo && res.customer.customerNo) parts.push(fill(tq("botNoSerial"), { no: res.customer.customerNo }));
-    if (res.customer.name && !pickedNo && !cust.existingId) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
+    if (res.customer.name && !pickedNo && !custRef.current.existingId) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
     if (masked) parts.push(tq("botMasked"));
     setMsgs((m) => [...m, { id: newId(), from: "bot", text: parts.join(" "), error: !d.length && !res.customer.name }]);
     if (d.length) setDrafts((x) => [...x, ...d]);
@@ -402,6 +460,7 @@ function ArtBotPage() {
     setText("");
     setImage(null);
     setBatch("");
+    failed.current.clear();
   };
 
   const { choice, problem } = customerChoice(cust, customers, true);
@@ -477,6 +536,20 @@ function ArtBotPage() {
           onCancel={() => patchMsg(m.id, { status: "cancelled" })}
         />,
       )
+    ) : m.from === "bot" && m.retry && failed.current.has(m.id) ? (
+      botRow(
+        m.id,
+        "bot",
+        <>
+          {m.text}
+          <div className="mt-2">
+            <Button type="button" size="sm" variant="outline" data-retry onClick={() => retry(m.id)}>
+              <RotateCcw className="h-4 w-4 me-1" /> {tq("botRetry")}
+            </Button>
+          </div>
+        </>,
+        true,
+      )
     ) : m.from === "bot" ? (
       botRow(m.id, "bot", m.text, m.error)
     ) : (
@@ -519,7 +592,7 @@ function ArtBotPage() {
       <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
         {botRow("welcome", "welcome", tq("botWelcome"))}
         {msgs.map(bubble)}
-        {busy &&
+        {(busy || gather.waiting) &&
           botRow(
             "busy",
             "busy",
@@ -552,11 +625,6 @@ function ArtBotPage() {
 
       {/* Composer: always at the bottom of the frame. */}
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
-        {voice && (
-          <div className="mb-2">
-            <VoiceChip voice={voice} onRemove={() => setVoice(null)} disabled={busy} />
-          </div>
-        )}
         {image && (
           <div className="relative mb-2 inline-block" data-photo-mode={image.mode}>
             <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
@@ -593,7 +661,6 @@ function ArtBotPage() {
               aria-label={tq("botPhoto")}
               data-camera-btn
               onClick={() => setPicking((v) => !v)}
-              disabled={busy}
             >
               <Camera className="h-5 w-5" />
             </Button>
@@ -626,7 +693,14 @@ function ArtBotPage() {
               </div>
             )}
           </div>
-          <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
+          <VoiceButton
+            onVoice={(v) => send(v)}
+            onRecording={(on) => {
+              recording.current = on;
+              if (on) gather.touch();
+            }}
+            className="h-11 min-w-11 shrink-0 rounded-full px-3"
+          />
           <textarea
             data-bot-input
             ref={inputRef}
@@ -636,6 +710,7 @@ function ArtBotPage() {
             placeholder={tq("botPlaceholder")}
             onChange={(e) => {
               setText(e.target.value);
+              gather.touch();
               e.target.style.height = "auto";
               e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
             }}
@@ -643,7 +718,7 @@ function ArtBotPage() {
               // Enter sends on a keyboard with Shift for a new line; phones keep Enter for new lines.
               if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
                 e.preventDefault();
-                void send();
+                send();
               }
             }}
             className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
@@ -653,10 +728,10 @@ function ArtBotPage() {
             size="icon"
             className="h-11 w-11 shrink-0 rounded-full"
             aria-label={tq("botSend")}
-            onClick={() => void send()}
-            disabled={busy || (!text.trim() && !image && !voice)}
+            onClick={() => send()}
+            disabled={!text.trim() && !image}
           >
-            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />}
+            <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />
           </Button>
         </div>
         <p className="mt-1 text-[11px] text-muted-foreground">

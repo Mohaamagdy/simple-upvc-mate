@@ -555,6 +555,8 @@ const RE_UNDO = /^(?:لو سمحت\s+|ممكن\s+)?(امسح|امسحلي|الغ
 const RE_UNDO_WHAT = /(اخر|الحركه|اللي فات|اللي لسه|المصروف|مصروف|الدفعه|التحصيل|العهده|السلفه|المرتب|الفاتوره|الالتزام|الايصال|اللي سجلته|اللي اتسجل)/;
 const RE_DOC = /(?:^|\s)(ايصال|اذن|استماره|وصل)\s+(?:صرف\s+)?(?:(مصروف|مصاريف|نقديه|مورد|المورد|لمورد|مرتب|المرتب|مرتبات|عهده|العهده|تحصيل|عميل|العميل|استلام|سلفه|السلفه)\s+)?(?:رقم\s*)?(\d+)\s*$/;
 const RE_HISTORY = /(^|\s)(حركات|اخر حركات|اخر الحركات|كشف حساب|سجل)(\s|$)/;
+/** «سجل دفعة للصفوة» asks to record a payment; «سجل الصفوة» / «كشف حساب» asks for the history. */
+const RE_RECORD_ASK = /(^|\s)سجل(ي|لي|نا)?\s+(?!حساب|حركات)(\S+\s+)?(دفعه|مصروف|مصاريف|تحصيل|سلفه|فاتوره|قسط|مرتب|عهده|ايراد|صرف|مبلغ)/;
 const RE_BRIEF = /(ملخص النهارده|ملخص اليوم|النهارده ايه|ايه المطلوب|المطلوب النهارده|ورايا ايه|ورانا ايه|عندنا ايه النهارده|ملخص الصبح|المطلوب مني)/;
 const RE_CLOSE = /(قفله|تقفيل|نقفل|اقفل|قفل)\s*(ال)?شهر/;
 
@@ -610,7 +612,7 @@ function findSpecial(t: string, text: string, s: AppState): Query | null {
   }
   if (RE_BRIEF.test(t)) return { q: "brief" };
   if (RE_CLOSE.test(t)) return { q: "close", month: findMonth(text, "past") ?? closeMonth() };
-  if (RE_HISTORY.test(t) && !RE_CUSTODY.test(t)) {
+  if (RE_HISTORY.test(t) && !RE_CUSTODY.test(t) && !RE_RECORD_ASK.test(t)) {
     const found = [
       ...matchNames(text, s.customers, (c) => c.name).map((c) => ({ type: "customer" as const, id: c.id, name: c.name })),
       ...matchNames(text, s.suppliers, (c) => c.name).map((c) => ({ type: "supplier" as const, id: c.id, name: c.name })),
@@ -913,6 +915,77 @@ export type Missing =
   | "assetInstallment";
 
 const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset"];
+
+/**
+ * A follow-up message for a card that still misses something («دفعة للصفوة»
+ * then «5000 من الخزنة»): fills what the card is missing, and only that.
+ * `heardAmount` is the AI's amount for a voice note («خمسة آلاف»).
+ * null when the message adds nothing the card needs.
+ */
+export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount = 0): MoneyDraft | null {
+  const missing = new Set(draftProblems(d, s));
+  if (!missing.size) return null;
+  const t = norm(text);
+  const out: MoneyDraft = { ...d };
+  let changed = false;
+  if (missing.has("amount")) {
+    const a = findAmount(text) || heardAmount;
+    if (a > 0) {
+      out.amount = a;
+      changed = true;
+    }
+  }
+  if (missing.has("account")) {
+    const a = pickAccount(s, text);
+    if (a) {
+      out.accountId = a;
+      changed = true;
+    }
+  }
+  if (missing.has("supplier")) {
+    const p = pickOne(text, s.suppliers, (x) => x.name);
+    if (p.id) {
+      out.supplierId = p.id;
+      out.ambiguous = undefined;
+      changed = true;
+    }
+  }
+  if (missing.has("employee")) {
+    const p = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
+    if (p.id) {
+      out.employeeId = p.id;
+      out.ambiguous = undefined;
+      changed = true;
+    }
+  }
+  if (missing.has("customer")) {
+    const c = pickCustomer(s, text);
+    if (c.id) {
+      out.customerId = c.id;
+      out.ambiguous = undefined;
+      const list =
+        d.kind === "collect" ? owingOrders(s, c.id) : d.kind === "stage" ? stageOrders(s, c.id, d.stage) : d.kind === "materials" || d.kind === "issue" ? materialOrders(s, c.id) : [];
+      out.orderId = list.length === 1 || (d.kind === "collect" && list.length) ? list[0].id : null;
+      changed = true;
+    }
+  }
+  if (missing.has("person")) {
+    const p = pickPerson(s, text);
+    if (p.person) {
+      out.person = p.person;
+      out.ambiguous = undefined;
+      changed = true;
+    }
+  }
+  if (missing.has("category")) {
+    const c = s.expenseCategories.find((x) => x && t.includes(norm(x)));
+    if (c) {
+      out.category = c;
+      changed = true;
+    }
+  }
+  return changed ? out : null;
+}
 
 export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   const out: Missing[] = [];

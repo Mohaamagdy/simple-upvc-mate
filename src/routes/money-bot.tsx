@@ -51,6 +51,8 @@ import {
   custodyPeople,
   draftProblems,
   fromAi,
+  fillDraft,
+  norm,
   materialOrders,
   materialsPlan,
   openPurchases,
@@ -98,6 +100,7 @@ import { PriceEditCard, type PriceCardState } from "@/components/PriceEditCard";
 import { applyPriceEdit, parsePriceEdit, priceChanges, type PriceEdit } from "@/lib/price-bot";
 import { quoteConfig } from "@/lib/quote";
 import { fmtSeconds, type Voice } from "@/lib/voice";
+import { RETRYABLE, settle, useGather, withRetry } from "@/lib/bot-flow";
 import type { AppState } from "@/lib/types";
 
 /**
@@ -138,7 +141,15 @@ type Msg = {
   /** A price-list edit ("في ليستة الجملة سعر الأبيض بقى 450"). */
   price?: PriceCardState;
   preview?: string;
+  /** A failed read that can be sent again (its message is kept in memory). */
+  retry?: boolean;
 };
+
+type Shot = { data: string; mimeType: string; preview: string };
+/** One message as sent: typed text, a voice note and/or a photo. */
+type Item = { body: string; voice?: Voice; shot?: Shot | null; voiceId: string; voiceLabel: string };
+/** How long an unfinished request («دفعنا للصفوة») waits for the rest («5000»). */
+const PENDING_MS = 15 * 60_000;
 
 const KINDS: MoneyKind[] = [
   "expense",
@@ -180,8 +191,19 @@ function MoneyBotPage() {
   const [loadedKey, setLoadedKey] = useState("");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [image, setImage] = useState<Shot | null>(null);
   const photos = useRef(new Map<string, { data: string; mimeType: string }>());
+  /** Failed reads, by their error message, for the "send again" button. */
+  const failed = useRef(new Map<string, Item>());
+  /** A request that was missing something, waiting for the next message to complete it. */
+  const pending = useRef<{ text: string; at: number } | null>(null);
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
+  const textRef = useRef(text);
+  textRef.current = text;
+  const recording = useRef(false);
+  const runner = useRef<(batch: Item[]) => Promise<void>>(async () => {});
+  const gather = useGather<Item>((b) => runner.current(b), () => !!textRef.current.trim() || recording.current);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -302,10 +324,17 @@ function MoneyBotPage() {
     }
   };
 
-  const send = async (recorded?: Voice, typed?: string) => {
+  const say = (m: Msg) => {
+    setMsgs((x) => [...x, m]);
+    scrollDown();
+  };
+  const botSays = (text: string, error = false) => say({ id: newId(), from: "bot", text, error: error || undefined });
+
+  /** Sending only shows the message and queues it: the bot reads the queue a moment later (bot-flow). */
+  const send = (recorded?: Voice, typed?: string) => {
     const body = (typed ?? text).trim();
     const shot = typed === undefined ? image : null;
-    if ((!body && !recorded && !shot) || busy) return;
+    if (!body && !recorded && !shot) return;
     const voiceId = newId();
     const voiceLabel = recorded ? `${QUOTE_T[lang].voiceMsg} (${fmtSeconds(recorded.seconds)})` : "";
     setMsgs((m) => [
@@ -320,55 +349,109 @@ function MoneyBotPage() {
       if (inputRef.current) inputRef.current.style.height = "";
     }
     scrollDown();
+    gather.push({ body, voice: recorded, shot, voiceId, voiceLabel }, typed !== undefined);
+  };
 
+  const retry = (id: string) => {
+    const item = failed.current.get(id);
+    if (!item) return;
+    failed.current.delete(id);
+    setMsgs((m) => m.filter((x) => x.id !== id));
+    gather.push(item, true);
+  };
+
+  /** Worth trying as the rest of the last request: nothing new on its own, and not a question. */
+  const followable = (p: Parsed, said: string) => p.type === "unknown" || (p.type === "position" && !/(كام|ايه|فين|\?|؟)/.test(norm(said)));
+
+  /**
+   * The rest of an unfinished request: fills the last card if it still misses
+   * something (the card moves down to the end of the chat), or completes the
+   * request that had no amount. true when it was used.
+   */
+  const followUp = (said: string, heardAmount = 0): boolean => {
+    const last = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    if (last?.card?.status === "open") {
+      const filled = fillDraft(last.card.draft, said, s, heardAmount);
+      if (filled) {
+        const moved: Msg = { ...last, text: tm("filledCard"), card: { ...last.card, draft: filled } };
+        setMsgs((m) => [...m.filter((x) => x.id !== last.id), moved]);
+        scrollDown();
+        return true;
+      }
+    }
+    const p = pending.current;
+    if (p && Date.now() - p.at < PENDING_MS) {
+      let combo = parseMoney(`${p.text}\n${said}`, s);
+      if (combo.type !== "draft" && heardAmount > 0) combo = parseMoney(`${p.text}\n${said} ${heardAmount}`, s);
+      if (combo.type === "draft") {
+        pending.current = null;
+        say(answer(combo));
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /** The answer to a request, remembering it when it could not be understood (the next message may complete it). */
+  const reply = (ans: Msg, said: string) => {
+    pending.current = ans.error && !ans.card ? { text: said, at: Date.now() } : ans.card ? null : pending.current;
+    say(ans);
+  };
+
+  runner.current = async (batch) => {
+    for (const [i, item] of batch.entries()) {
+      if (i) await settle();
+      await readItem(item);
+    }
+  };
+
+  const readItem = async (item: Item) => {
+    const { body, voice: recorded, shot, voiceId, voiceLabel } = item;
     // Typed: understood here first, free. Only what is not understood goes to the AI.
     if (!recorded && !shot) {
       const pe = parsePriceEdit(body, quoteConfig(s.company));
-      if (pe) {
-        setMsgs((m) => [...m, priceMsg(pe)]);
-        scrollDown();
-        return;
-      }
+      if (pe) return say(priceMsg(pe));
       const local = parseMoney(body, s);
-      // No amount at all (a greeting, a question we don't know): not worth an AI call.
-      if (local.type !== "unknown" || !ai || !(local.amount > 0)) {
-        setMsgs((m) => [...m, answer(local)]);
-        scrollDown();
-        return;
+      if (local.type === "draft") return reply(answer(local), body);
+      if (followable(local, body) && followUp(body)) return;
+      // «دفعنا للصفوة»: everything but the amount. Ask for it; the next message completes it.
+      if (local.type === "unknown" && !(local.amount > 0)) {
+        const probe = parseMoney(`${body} 1`, s);
+        if (probe.type === "draft" && probe.draft.amount === 1) {
+          pending.current = { text: body, at: Date.now() };
+          return botSays(tm("askAmount"));
+        }
       }
+      // No amount at all (a greeting, a question we don't know): not worth an AI call.
+      if (local.type !== "unknown" || !ai || !(local.amount > 0)) return reply(answer(local), body);
     }
     if (!ai) return;
     setBusy(true);
-    const res = await readMoney({
-      text: body,
-      audio: recorded ? { data: recorded.data, mimeType: recorded.mimeType } : undefined,
-      image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
-      categories: s.expenseCategories,
-    });
+    const res = await withRetry(() =>
+      readMoney({
+        text: body,
+        audio: recorded ? { data: recorded.data, mimeType: recorded.mimeType } : undefined,
+        image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
+        categories: s.expenseCategories,
+      }),
+    );
     setBusy(false);
     if ("error" in res) {
-      if (res.error === "network" && !recorded && typed === undefined) {
-        setText((cur) => cur || body);
-        setImage((cur) => cur ?? shot);
-      }
-      setMsgs((m) => [...m, { id: newId(), from: "bot", text: QUOTE_T[lang][AI_ERR[res.error] ?? "aiErrFailed"], error: true }]);
-      scrollDown();
-      return;
+      const id = newId();
+      const again = RETRYABLE.includes(res.error);
+      if (again) failed.current.set(id, item);
+      return say({ id, from: "bot", text: QUOTE_T[lang][AI_ERR[res.error] ?? "aiErrFailed"], error: true, retry: again || undefined });
     }
     if (recorded && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     // A voice note is read like typed text first (the names and amounts as heard).
     const said = [body, res.heard].filter(Boolean).join(" ");
     const heardPrice = recorded ? parsePriceEdit(said, quoteConfig(s.company)) : null;
-    if (heardPrice) {
-      setMsgs((m) => [...m, priceMsg(heardPrice)]);
-      scrollDown();
-      return;
-    }
+    if (heardPrice) return say(priceMsg(heardPrice));
     const local = recorded ? parseMoney(said, s) : ({ type: "unknown", amount: 0 } as Parsed);
+    if (recorded && !shot && local.type !== "draft" && followable(local, said) && followUp(said, res.amount)) return;
     const ans = answer(local.type !== "unknown" ? local : fromAi(shot ? { ...res, intent: res.intent || "purchase" } : res, said, s), true);
     if (shot && ans.card) photos.current.set(ans.id, { data: shot.data, mimeType: shot.mimeType });
-    setMsgs((m) => [...m, ans]);
-    scrollDown();
+    reply(ans, said);
   };
 
   const printDoc = (ref: PrintRef) => {
@@ -710,6 +793,8 @@ function MoneyBotPage() {
 
   const reset = async () => {
     if (msgs.length && !(await confirmDialog(tm("confirmNew")))) return;
+    pending.current = null;
+    failed.current.clear();
     setMsgs([]);
     setText("");
     setImage(null);
@@ -828,6 +913,20 @@ function MoneyBotPage() {
         false,
         true,
       );
+    if (m.retry && failed.current.has(m.id))
+      return botRow(
+        m.id,
+        "bot",
+        <>
+          {m.text}
+          <div className="mt-2">
+            <Button type="button" size="sm" variant="outline" data-retry onClick={() => retry(m.id)}>
+              <RotateCcw className="h-4 w-4 me-1" /> {QUOTE_T[lang].botRetry}
+            </Button>
+          </div>
+        </>,
+        true,
+      );
     return botRow(m.id, "bot", m.text, m.error);
   };
 
@@ -860,7 +959,7 @@ function MoneyBotPage() {
       <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
         {botRow("welcome", "welcome", tm("welcome"))}
         {msgs.map(bubble)}
-        {busy &&
+        {(busy || gather.waiting) &&
           botRow(
             "busy",
             "busy",
@@ -874,7 +973,7 @@ function MoneyBotPage() {
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
         <div className="mb-2 flex gap-2 overflow-x-auto [scrollbar-width:none]">
           {quick.map((q) => (
-            <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} disabled={busy} onClick={() => void send(undefined, tm(q.text))}>
+            <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} onClick={() => send(undefined, tm(q.text))}>
               {q.icon} {tm(q.label)}
             </Button>
           ))}
@@ -886,7 +985,6 @@ function MoneyBotPage() {
               size="sm"
               className="shrink-0 rounded-full"
               data-shortcut={sc.key}
-              disabled={busy}
               onClick={() =>
                 pushDraft(
                   sc.kind === "expense" ? { ...blankDraft("expense", s), category: sc.value } : { ...blankDraft("supplier", s), supplierId: sc.value },
@@ -920,10 +1018,17 @@ function MoneyBotPage() {
                   e.target.value = "";
                 }}
               />
-              <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("invoicePhoto")} onClick={() => fileRef.current?.click()} disabled={busy}>
+              <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("invoicePhoto")} onClick={() => fileRef.current?.click()}>
                 <Camera className="h-5 w-5" />
               </Button>
-              <VoiceButton onVoice={(v) => void send(v)} disabled={busy} className="h-11 min-w-11 shrink-0 rounded-full px-3" />
+              <VoiceButton
+                onVoice={(v) => send(v)}
+                onRecording={(on) => {
+                  recording.current = on;
+                  if (on) gather.touch();
+                }}
+                className="h-11 min-w-11 shrink-0 rounded-full px-3"
+              />
             </>
           )}
           <textarea
@@ -935,19 +1040,20 @@ function MoneyBotPage() {
             placeholder={tm("placeholder")}
             onChange={(e) => {
               setText(e.target.value);
+              gather.touch();
               e.target.style.height = "auto";
               e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
                 e.preventDefault();
-                void send();
+                send();
               }
             }}
             className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
           />
-          <Button type="button" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("send")} onClick={() => void send()} disabled={busy || (!text.trim() && !image)}>
-            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />}
+          <Button type="button" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("send")} onClick={() => send()} disabled={!text.trim() && !image}>
+            <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />
           </Button>
         </div>
       </div>

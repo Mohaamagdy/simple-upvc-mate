@@ -47,6 +47,8 @@ export const MONEY_T = {
     p_pr_nothing: "الليستة دي مفيهاش أسعار تتعدّل.",
     notAllowed: "المساعد المالي للشركاء والمحاسب بس.",
     readyCard: "جهزتلك العملية دي، راجعها واضغط تأكيد:",
+    askAmount: "تمام، المبلغ كام؟",
+    filledCard: "كملتها، راجعها واضغط تأكيد:",
     aiUsed: "(اتفهمت بالذكاء الاصطناعي)",
     // kinds
     k_expense: "مصروف",
@@ -371,6 +373,8 @@ export const MONEY_T = {
     p_pr_nothing: "This list has no prices to change.",
     notAllowed: "The money assistant is for partners and the accountant only.",
     readyCard: "Here it is, check it and press confirm:",
+    askAmount: "OK, how much?",
+    filledCard: "Added it, check it and press confirm:",
     aiUsed: "(read with AI)",
     k_expense: "Expense",
     k_supplier: "Supplier payment",
