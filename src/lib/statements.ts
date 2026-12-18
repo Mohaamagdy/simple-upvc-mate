@@ -1,5 +1,6 @@
 import type { AppState } from "./types";
 import { isSold } from "./finance";
+import { referrerLabel } from "./referrers";
 
 /**
  * Customer and supplier statements (كشف حساب): every invoice and payment of
@@ -36,6 +37,7 @@ export function customerLines(s: AppState, customerId: string, t: T): PartyLine[
   const orders = s.orders.filter((o) => o.customerId === customerId && isSold(o));
   const ids = new Set(orders.map((o) => o.id));
   const num = new Map(orders.map((o) => [o.id, o.number]));
+  const office = (id: string) => referrerLabel((s.referrers ?? []).find((r) => r.id === id));
   return [
     ...orders.map<PartyLine>((o) => ({
       id: `o-${o.id}`, date: o.date, kind: "invoice", text: `${t("orderNumber")} ${o.number}`,
@@ -52,7 +54,14 @@ export function customerLines(s: AppState, customerId: string, t: T): PartyLine[
       .filter((p) => ids.has(p.orderId))
       .map<PartyLine>((p) => ({
         id: `p-${p.id}`, date: p.date, kind: "payment",
-        text: [`${t("receiptNo")} ${p.receiptNo ?? "—"}`, p.note].filter(Boolean).join(" · "),
+        text: [
+          `${t("receiptNo")} ${p.receiptNo ?? "—"}`,
+          // Paid by the engineer / office for this customer (0063), unless the note already says so.
+          p.paidByReferrer && office(p.paidByReferrer) && !p.note.includes(office(p.paidByReferrer))
+            ? `${t("paidByWho")} ${office(p.paidByReferrer)}`
+            : "",
+          p.note,
+        ].filter(Boolean).join(" · "),
         ref: num.get(p.orderId) ?? "", orderId: p.orderId, debit: 0, credit: p.amount,
       })),
   ];

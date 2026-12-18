@@ -133,7 +133,9 @@ export type Query =
   /** What needs doing soon (the morning card). */
   | { q: "brief" }
   /** قفلة الشهر */
-  | { q: "close"; month: string };
+  | { q: "close"; month: string }
+  /** «تكلفة شغلانة أحمد»: what a customer's jobs cost so far, before labor (round 7). */
+  | { q: "jobCost"; customerId: string | null; ambiguous: string[] };
 
 export type Parsed =
   | { type: "draft"; draft: MoneyDraft }
@@ -332,7 +334,13 @@ const RE_BONUS = /(اوفر ?تايم|اوفرتايم|اوفر|ساعات اض�
 const RE_DEDUCT = /(^|\s)(خصم|جزاء|خصمنا)(\s|$)/;
 const RE_PURCHASE = /(استلمنا|استلمت|وصل|وصلت|وصلنا|جالنا|جات|اشترينا|اشترنا|توريد|اذن استلام|فاتوره|بضاعه|طلبيه)/;
 const RE_MATERIALS = /(خامات|الخامات|احجز|حجز|نحجز|هنحتاج|محتاجين)/;
-const RE_ISSUE = /(اصرف|صرف|نصرف|طلع|طلعنا|سلم|سلمنا)\s+(ال)?(خامات|الخامات|المحجوز)/;
+const RE_ISSUE = /(اصرف|صرف|نصرف|طلع|طلعنا|سلم|سلمنا|خرج|خرجنا|اخرج|خرجت)\s+(ال)?(خامات|الخامات|المحجوز)/;
+/** «اصرف 6 بار بروفايل لشغلانة أحمد»: stock lines straight to a job, with no reservation (round 7). */
+const RE_ISSUE_VERB = /(^|\s)[وف]?(اصرف|اصرفلي|صرفنا|نصرف|طلع|طلعنا|طلعلنا|سلم|سلمنا|خرج|خرجنا|اخرج|خرجت|خرجلنا)(\s|$)/;
+/** A job named in the message: «شغلانة أحمد», «طلب أحمد», «أوردر أحمد». */
+const RE_JOB_WORD = /(^|\s)[وبلف]?(ال)?(شغلانه|شغلانات|شغلانته|شغلانتهم|طلب|طلبيه|اوردر|اوردار|مشروع)(\s|$)/;
+/** «تكلفة شغلانة أحمد كام؟» / «شغلانة أحمد كلفتنا كام»: the job's cost so far. */
+const RE_JOB_COST = /(تكلف\S*|تكاليف|كلف\S*|اتكلف\S*|صرفنا\s+كام|دخل\s+فيها\s+كام|هامش|مكسب)/;
 const RE_PRODUCTION_Q = /(انتاج\S*|انتجنا|صنعنا|اتصنع|متر اتعمل)/;
 const RE_SHORT_Q = /(النواقص|ناقص ايه|ايه الناقص|الناقص|نطلب ايه|اقتراح طلبيه|طلبيه المورد|نشتري ايه|محتاجين نشتري)/;
 const RE_WAIT_Q = /(مين مستني|مستنيين|منتظرين|مستني بضاعه)/;
@@ -610,6 +618,10 @@ function findSpecial(t: string, text: string, s: AppState): Query | null {
                   : "receipt";
     return { q: "doc", doc, no: Number(d[3]) };
   }
+  if (RE_JOB_COST.test(t) && (RE_JOB_WORD.test(t) || /(^|\s)(كام|قد\s+ايه)(\s|$)/.test(t)) && !RE_RECORD_ASK.test(t) && !/\d{3,}/.test(t.replace(/#?\d{4}\b/, ""))) {
+    const c = pickCustomer(s, text);
+    if (c.id || c.ambiguous.length || RE_JOB_WORD.test(t)) return { q: "jobCost", customerId: c.id, ambiguous: c.ambiguous };
+  }
   if (RE_BRIEF.test(t)) return { q: "brief" };
   if (RE_CLOSE.test(t)) return { q: "close", month: findMonth(text, "past") ?? closeMonth() };
   if (RE_HISTORY.test(t) && !RE_CUSTODY.test(t) && !RE_RECORD_ASK.test(t)) {
@@ -647,7 +659,11 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   const employee = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
   const activeObl = s.fixedObligations.filter((o) => o.active);
   const obligation = pickOne(text, activeObl, (x) => x.name);
-  const hasLines = parseLines(text, s, false).length > 0;
+  const allLines = parseLines(text, s, false);
+  const hasLines = allLines.length > 0;
+  // Lines that are stock items (withPrice=false keeps mode "item" even when unmatched).
+  const stockLines = allLines.filter((l) => l.itemId);
+  const jobNamed = has(t, RE_JOB_WORD);
 
   if (hint === "position") return { type: "position", sections: querySections(t) };
   if (!hint) {
@@ -669,6 +685,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
     stage = "completed";
   } else if (has(t, RE_START)) kind = "stage";
   else if (has(t, RE_ISSUE)) kind = "issue";
+  else if (has(t, RE_ISSUE_VERB) && stockLines.length && !supplier.id && pickCustomer(s, text).id) kind = "issue";
   else if (has(t, RE_MATERIALS) && (hasLines || /\n/.test(text)) && !supplier.id) kind = "materials";
   else if (amount > 0 && has(t, RE_CUSTODY)) {
     kind = has(t, RE_CUSTODY_BACK) ? "custodyBack" : has(t, /(من|في)\s+(ال)?عهد/) && has(t, RE_CUSTODY_SPEND) ? "custodySpend" : "custodyOut";
@@ -678,6 +695,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   else if ((obligation.id || obligation.ambiguous.length) && (has(t, RE_PAY) || amount <= 0)) kind = "obligationPay";
   else if (has(t, RE_SALARY) && (has(t, RE_PAY) || /(قبضنا|قبض)/.test(t)) && !has(t, RE_BONUS)) kind = "salary";
   else if (amount > 0 && (has(t, RE_BONUS) || (has(t, RE_DEDUCT) && employee.id))) kind = "payrollAdj";
+  // «زجاج شغلانة أحمد من مورد الزجاج بـ 4000»: a supplier's bill charged to a job, not into stock.
+  else if ((supplier.id || supplier.ambiguous.length) && jobNamed && !has(t, /(دفعنا|سددنا|حولنا|سداد|سددت|دفعت)/) && pickCustomer(s, text).id) kind = "purchase";
   else if ((supplier.id || supplier.ambiguous.length || /المورد/.test(t)) && has(t, RE_PURCHASE) && !/(دفعنا|سددنا|حولنا)\s+\d/.test(t)) kind = "purchase";
   else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
   else if (amount > 0 && has(t, RE_COLLECT)) kind = "collect";
@@ -737,6 +756,9 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       }
       if (kind === "expense") d.category = guessCategory(t, s.expenseCategories);
       if (kind === "materials") d.lines = parseLines(text, s, false);
+      // Issue: stock lines straight to the job; none = issue what is reserved for it.
+      // Unmatched lines stay only when the message really lists items («اصرف 6 بار …»).
+      if (kind === "issue") d.lines = has(t, RE_ISSUE) ? stockLines : allLines;
       break;
     }
     case "obligationPay": {
@@ -805,12 +827,37 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       d.paidNow = paid ? Number(paid[1]) * (paid[2] ? 1000 : 1) : 0;
       // A total with no item lines (e.g. "فاتورة الأهرام 12 ألف") is kept as one line.
       d.amount = d.lines.length ? 0 : amount;
+      // A bill for one job (glass, aluminium…): every line goes on the job, none into stock.
+      if (jobNamed) {
+        const c = pickCustomer(s, text);
+        if (c.id) {
+          d.customerId = c.id;
+          const jobs = openJobs(s, c.id);
+          if (jobs.length === 1) d.orderId = jobs[0].id;
+          d.lines = d.lines.map((l) => ({ ...l, mode: "none" as const, itemId: null }));
+          if (!d.lines.length && amount > 0) {
+            d.lines = [{ mode: "none", itemId: null, text: jobBuyText(t), qty: 1, price: amount }];
+            d.amount = 0;
+          }
+        }
+      }
       break;
     }
   }
   d.ambiguous = ambiguous.length ? ambiguous : undefined;
   d.note = text.trim().slice(0, 200);
   return { type: "draft", draft: d };
+}
+
+/** What a job's bill with no item lines was for, in a word. */
+function jobBuyText(t: string): string {
+  if (/زجاج|ازاز|قزاز/.test(t)) return "زجاج";
+  if (/سلك|بليسيه/.test(t)) return "سلك";
+  if (/اكسسوار|كوالين|مفصلات/.test(t)) return "اكسسوار";
+  if (/حديد|تقويه/.test(t)) return "حديد";
+  if (/المونيوم|الومنيوم/.test(t)) return "ألومنيوم";
+  if (/تركيب|مصنعيه/.test(t)) return "تركيب";
+  return "مشتريات";
 }
 
 /** Which kind of fixed asset the words point to (machines when unsure). */
@@ -908,6 +955,9 @@ export type Missing =
   | "lines"
   | "lineItem"
   | "nothingReserved"
+  | "issueShort"
+  | "issueHasReserved"
+  | "job"
   | "drawingsNotConfirmed"
   | "sameAccount"
   | "assetName"
@@ -1002,7 +1052,13 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
       const o = s.orders.find((x) => x.id === d.orderId);
       if (o && d.amount > o.total - o.paid + 0.005) out.push("over");
     }
-    if (d.kind === "issue" && d.orderId && !s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) out.push("nothingReserved");
+    if (d.kind === "issue" && d.lines.length) {
+      // Straight from stock to the job: each line needs its item and enough free stock.
+      if (d.lines.some((l) => !l.itemId || !(l.qty > 0))) out.push("lineItem");
+      else if (issuePlan(s, d).some((p) => p.short > 0)) out.push("issueShort");
+      if (d.orderId && d.lines.some((l) => s.materialReservations.some((r) => r.orderId === d.orderId && r.itemId === l.itemId && r.reserved > 0)))
+        out.push("issueHasReserved");
+    } else if (d.kind === "issue" && d.orderId && !s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) out.push("nothingReserved");
     if (d.kind === "stage" && d.stage === "in_production" && d.orderId) {
       const o = s.orders.find((x) => x.id === d.orderId);
       if (o && needsDrawingsConfirmed(o)) out.push("drawingsNotConfirmed");
@@ -1018,6 +1074,8 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
     if (!d.lines.length && !(d.amount > 0)) out.push("lines");
     if (d.lines.some((l) => l.mode === "item" && !l.itemId)) out.push("lineItem");
     if (d.paidNow > purchaseTotal(d) + 0.005) out.push("over");
+    // A bill for a customer's job: which job.
+    if (d.customerId && !d.orderId) out.push("job");
   }
   if (d.kind === "materials") {
     if (!d.lines.length) out.push("lines");
@@ -1071,6 +1129,18 @@ export const materialsPlan = (s: AppState, d: MoneyDraft) =>
     const qty = wholeFor(s.inventory.find((i) => i.id === l.itemId), l.qty);
     return { line: l, ...linePlan(s, d.orderId, l.itemId, qty) };
   });
+
+/** Direct issue: per line the whole quantity, what is free (not held for other jobs), and what is short. */
+export const issuePlan = (s: AppState, d: MoneyDraft) =>
+  d.lines.map((l) => {
+    if (!l.itemId) return { line: l, qty: l.qty, free: 0, short: l.qty };
+    const qty = wholeFor(s.inventory.find((i) => i.id === l.itemId), l.qty);
+    const p = linePlan(s, d.orderId, l.itemId, qty);
+    return { line: l, qty, free: p.free, short: Math.max(0, qty - p.free) };
+  });
+
+/** Customers' jobs a cost can be charged to (open ones). */
+export const jobsOf = (s: AppState, customerId: string) => openJobs(s, customerId);
 
 // ---------- financial position ----------
 

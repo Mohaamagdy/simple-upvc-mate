@@ -22,6 +22,7 @@ import {
   addPayrollEntry,
   addPurchase,
   addPurchaseAttachment,
+  addOrderMaterial,
   addSupplierPayment,
   addTransfer,
   advanceOrder,
@@ -50,6 +51,8 @@ import {
   custodyMoves,
   custodyPeople,
   draftProblems,
+  issuePlan,
+  jobsOf,
   fromAi,
   fillDraft,
   norm,
@@ -79,10 +82,11 @@ import type { AssetCategory } from "@/lib/types";
 import { orderText, shortages, waitingWithStock } from "@/lib/materials";
 import { BAR, GENERAL, barMetres, fmtQty, forJob, isBar, itemLabel, jobProfiles, otherProfile, suggestCode, wholeFor } from "@/lib/stock";
 import { productionReport, type ProductionReport } from "@/lib/production";
+import { orderCost } from "@/lib/finance";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { LiquidityCard } from "@/components/LiquidityCard";
-import { BriefCard, CloseCard, DocsCard, ShareButton, UndoCard } from "@/components/MoneyBotExtras";
+import { BriefCard, CloseCard, DocsCard, JobCostCard, ShareButton, UndoCard } from "@/components/MoneyBotExtras";
 import {
   findDoc,
   frequentShortcuts,
@@ -132,6 +136,8 @@ type Msg = {
   prod?: { cur: ProductionReport; prev: ProductionReport };
   /** Live cards (act on the current data). */
   live?: "shortages" | "waiting" | "brief";
+  /** «تكلفة شغلانة أحمد»: live, from the current data. */
+  jobCost?: { customerId: string | null; ambiguous: string[] };
   /** "امسح آخر حركة": the movement it would take back. */
   undo?: { key: string; label: string; status: "open" | "done" | "kept" };
   /** Documents found by number or by person. */
@@ -288,6 +294,7 @@ function MoneyBotPage() {
     }
     if (q.q === "historyAmbiguous") return { id, from: "bot", text: `${tm("historyWhich")}\n${q.names.map((n) => `• ${n}`).join("\n")}` };
     if (q.q === "close") return { id, from: "bot", text: "", close: q.month };
+    if (q.q === "jobCost") return { id, from: "bot", text: "", jobCost: { customerId: q.customerId, ambiguous: q.ambiguous } };
     return { id, from: "bot", text: "", live: q.q };
   };
 
@@ -583,8 +590,19 @@ function MoneyBotPage() {
         break;
       }
       case "issue": {
-        const n = await issueReserved(d.orderId!, d.date);
         const o = st.orders.find((x) => x.id === d.orderId);
+        if (d.lines.length) {
+          // Straight from the shelf to the job, no reservation first.
+          const before = orderCost(st, d.orderId!).materialsCost;
+          for (const l of d.lines) {
+            const it = st.inventory.find((x) => x.id === l.itemId)!;
+            await addOrderMaterial({ orderId: d.orderId!, itemId: it.id, quantity: wholeFor(it, l.qty), date: d.date, note: d.note.slice(0, 120) });
+          }
+          const cost = orderCost(getState(), d.orderId!).materialsCost - before;
+          result = fill(tm("r_issueDirect"), { n: d.lines.length, order: o ? orderLabel(st, o) : "", cost: fmtMoney(cost) });
+          break;
+        }
+        const n = await issueReserved(d.orderId!, d.date);
         result = fill(tm("r_issue"), { n, order: o ? orderLabel(st, o) : "" });
         break;
       }
@@ -657,12 +675,18 @@ function MoneyBotPage() {
         break;
       }
       case "purchase": {
-        const items: { itemId: string | null; quantity: number; price: number }[] = [];
+        const items: { itemId: string | null; orderId?: string | null; description?: string; quantity: number; price: number }[] = [];
         const extra: string[] = [];
         const cat = st.inventoryCategories[0] ?? "";
         // New items get a code like the inventory page gives (general profile; fix it there).
         const codes = st.inventory.map((i) => i.itemCode);
-        for (const l of d.lines) {
+        const jobId = d.customerId ? d.orderId : null;
+        // A bill for a job (glass, transport…): every line is the job's cost, nothing enters stock.
+        if (jobId) {
+          for (const l of d.lines) items.push({ itemId: null, orderId: jobId, description: l.text.trim() || tm("jobLine"), quantity: l.qty, price: l.price });
+          if (!d.lines.length && d.amount > 0) items.push({ itemId: null, orderId: jobId, description: d.note.trim() || tm("jobLine"), quantity: 1, price: d.amount });
+        }
+        for (const l of jobId ? [] : d.lines) {
           if (l.mode === "none") {
             extra.push(`${l.text} (${l.qty} × ${l.price})`);
             continue;
@@ -689,7 +713,10 @@ function MoneyBotPage() {
         const payId = d.paidNow > 0 ? await addSupplierPayment({ purchaseId: pid, amount: d.paidNow, date: d.date, note: d.note, accountId: d.accountId }) : null;
         if (payId) print = { doc: "supplier", id: payId };
         undo = { t: "purchase", id: pid, payments: payId ? [payId] : [] };
-        result = fill(tm("r_purchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), n: items.length });
+        const jobOrder = jobId ? st.orders.find((x) => x.id === jobId) : undefined;
+        result = jobOrder
+          ? fill(tm("r_jobPurchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), order: orderLabel(st, jobOrder) })
+          : fill(tm("r_purchase"), { total: fmtMoney(total), name: name(st.suppliers, d.supplierId), n: items.length });
         const got = new Set(items.map((x) => x.itemId));
         if (waitingWithStock(getState()).some((w) => got.has(w.reservation.itemId))) after = { id: newId(), from: "bot", text: tm("waitingAfterPurchase"), live: "waiting" };
         break;
@@ -864,6 +891,8 @@ function MoneyBotPage() {
         false,
         true,
       );
+    if (m.jobCost)
+      return botRow(m.id, "jobCost", <JobCostCard s={s} tm={tm} customerId={m.jobCost.customerId} ambiguous={m.jobCost.ambiguous} />, false, true);
     if (m.live)
       return botRow(
         m.id,
@@ -1263,7 +1292,7 @@ function DraftCard({
         </label>
       )}
 
-      {d.kind === "issue" && d.orderId && (
+      {d.kind === "issue" && d.orderId && !d.lines.length && (
         <div className="rounded-md bg-muted/60 p-2 text-xs" data-issue-list>
           {s.materialReservations
             .filter((r) => r.orderId === d.orderId)
@@ -1512,7 +1541,52 @@ function DraftCard({
         </div>
       )}
 
-      {(d.kind === "purchase" || d.kind === "materials") && <LinesEditor s={s} d={d} tm={tm} locked={locked} setLine={setLine} set={set} />}
+      {d.kind === "purchase" && (
+        <div className="space-y-2" data-purchase-job>
+          <Field label={tm("job")}>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <CustomerPicker
+                  customers={s.customers}
+                  value={d.customerId ?? ""}
+                  onChange={(customerId) =>
+                    set({
+                      customerId,
+                      orderId: jobsOf(s, customerId)[0]?.id ?? null,
+                      // A job's bill never enters stock.
+                      lines: d.lines.map((l) => ({ ...l, mode: "none" as const, itemId: null, text: l.text || (s.inventory.find((i) => i.id === l.itemId)?.name ?? "") })),
+                    })
+                  }
+                  placeholder={tm("noJobBill")}
+                  searchLabel={tm("customer")}
+                  emptyLabel="—"
+                  className="h-9"
+                />
+              </div>
+              {d.customerId && (
+                <button type="button" data-f="clearJob" className="text-xs text-muted-foreground underline" disabled={locked} onClick={() => set({ customerId: null, orderId: null })}>
+                  {tm("clearJob")}
+                </button>
+              )}
+            </div>
+          </Field>
+          {d.customerId &&
+            (jobsOf(s, d.customerId).length ? (
+              <select data-f="job" className={fieldCls} value={d.orderId ?? ""} disabled={locked} onChange={(e) => set({ orderId: e.target.value || null })}>
+                {!d.orderId && <option value="">{tm("choose")}</option>}
+                {jobsOf(s, d.customerId).map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {orderLabel(s, o)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className={warnCls}>{tm("noMaterialOrders")}</p>
+            ))}
+        </div>
+      )}
+
+      {(d.kind === "purchase" || d.kind === "materials" || (d.kind === "issue" && d.lines.length > 0)) && <LinesEditor s={s} d={d} tm={tm} locked={locked} setLine={setLine} set={set} />}
 
       {d.kind === "purchase" && hasPhoto && <p className="text-xs text-muted-foreground">📷 {tm("photoAttached")}</p>}
 
@@ -1655,7 +1729,11 @@ function LinesEditor({
   set: (patch: Partial<MoneyDraft>) => void;
 }) {
   const purchase = d.kind === "purchase";
+  const issue = d.kind === "issue";
+  // A bill on a customer's job: free-text lines only, nothing goes to stock.
+  const jobBill = purchase && !!d.customerId;
   const plan = purchase ? [] : materialsPlan(s, d);
+  const iplan = issue ? issuePlan(s, d) : [];
   const items = [...s.inventory].sort((a, b) => a.name.localeCompare(b.name));
   // Materials for a job: its quotation's profiles (and general items) first (0042).
   const profiles = purchase ? new Set<string>() : jobProfiles(s.orders.find((o) => o.id === d.orderId));
@@ -1671,6 +1749,7 @@ function LinesEditor({
               {l.text}
             </div>
           )}
+          {!jobBill && (
           <select
             data-f="lineItem"
             className={fieldCls}
@@ -1706,6 +1785,7 @@ function LinesEditor({
               </optgroup>
             )}
           </select>
+          )}
           {(() => {
             const it = s.inventory.find((x) => x.id === l.itemId);
             if (!it) return null;
@@ -1749,7 +1829,16 @@ function LinesEditor({
               <input data-f="price" aria-label={tm("price")} placeholder={tm("price")} type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={l.price || ""} disabled={locked} onChange={(e) => setLine(i, { price: numIn(e.target.value) })} />
             ) : (
               <div className="flex items-center text-xs" data-plan={i}>
-                {plan[i]?.line.itemId ? (
+                {issue ? (
+                  iplan[i]?.line.itemId ? (
+                    <span className={iplan[i].short > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}>
+                      {fill(tm("issueFree"), { free: iplan[i].free })}
+                      {iplan[i].short > 0 ? ` · ${tm("short")} ${iplan[i].short}` : ""}
+                    </span>
+                  ) : (
+                    "—"
+                  )
+                ) : plan[i]?.line.itemId ? (
                   <span className={plan[i].short > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}>
                     {fill(tm(plan[i].short > 0 ? "planShort" : "planOk"), { free: plan[i].free, reserve: plan[i].reserve, short: plan[i].short })}
                   </span>
@@ -1764,7 +1853,7 @@ function LinesEditor({
           </div>
         </div>
       ))}
-      <button type="button" className="text-xs text-primary underline" disabled={locked} onClick={() => set({ lines: [...d.lines, { mode: "item", itemId: null, text: "", qty: 1, price: 0 }] })}>
+      <button type="button" className="text-xs text-primary underline" disabled={locked} onClick={() => set({ lines: [...d.lines, { mode: jobBill ? "none" : "item", itemId: null, text: "", qty: 1, price: 0 }] })}>
         + {tm("addLine")}
       </button>
       {purchase && d.lines.length > 0 && (

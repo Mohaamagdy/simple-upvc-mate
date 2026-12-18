@@ -15,6 +15,7 @@ import { morningBrief, briefEmpty, shareOf, waLink, type DocRow, type PrintRef }
 import { monthClose } from "@/lib/month-close";
 import { exportReportXlsx, printReport } from "@/lib/report-export";
 import { fmtDate, fmtMoney } from "@/lib/format";
+import { isSold, orderCost } from "@/lib/finance";
 import { Button } from "@/components/ui/button";
 import { MonthSelect } from "@/components/MonthSelect";
 
@@ -223,6 +224,82 @@ export function CloseCard({ s, tm, month: initial }: { s: AppState; tm: TM; mont
           <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** «تكلفة شغلانة أحمد»: each of the customer's jobs, what it cost so far (before labor) and its margin. */
+export function JobCostCard({ s, tm, customerId, ambiguous }: { s: AppState; tm: TM; customerId: string | null; ambiguous: string[] }) {
+  const customer = customerId ? s.customers.find((c) => c.id === customerId) : null;
+  const jobs = useMemo(
+    () =>
+      customerId
+        ? s.orders
+            .filter((o) => o.customerId === customerId && isSold(o))
+            .sort((a, b) => (a.date < b.date ? 1 : -1))
+            .slice(0, 3)
+        : [],
+    [s.orders, customerId],
+  );
+  if (!customer)
+    return (
+      <p className="text-muted-foreground" data-job-cost="who">
+        {ambiguous.length ? `${tm("jc_which")}\n${ambiguous.map((n) => `• ${n}`).join("\n")}` : tm("jc_who")}
+      </p>
+    );
+  if (!jobs.length) return <p className="text-muted-foreground" data-job-cost="none">{fill(tm("jc_none"), { name: customer.name })}</p>;
+  return (
+    <div className="space-y-3" data-job-cost>
+      {jobs.map((o) => {
+        const c = orderCost(s, o.id);
+        const rows: [string, number][] = [
+          [tm("jc_materials"), c.materialsCost],
+          [tm("jc_purchases"), c.directPurchasesCost - c.serviceCost],
+          [tm("jc_service"), c.serviceCost],
+          [tm("jc_expenses"), c.expensesCost],
+          [tm("jc_opening"), c.openingCost],
+        ];
+        const loss = c.grossProfit < 0;
+        return (
+          <div key={o.id} className="rounded-lg border border-border p-3" data-job-cost-order={o.number}>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="font-semibold">
+                {o.number} — {customer.name}
+              </span>
+              <span className="text-xs text-muted-foreground">{fmtDate(o.date)}</span>
+            </div>
+            <table className="w-full text-sm">
+              <tbody>
+                {rows
+                  .filter(([, v]) => Math.abs(v) > 0.005)
+                  .map(([k, v]) => (
+                    <tr key={k}>
+                      <td className="py-0.5 text-muted-foreground">{k}</td>
+                      <td className="py-0.5 text-end">{fmtMoney(v)}</td>
+                    </tr>
+                  ))}
+                <tr className="border-t border-border font-semibold">
+                  <td className="pt-1">{tm("jc_total")}</td>
+                  <td className="pt-1 text-end">{fmtMoney(c.spent)}</td>
+                </tr>
+                <tr>
+                  <td className="py-0.5 text-muted-foreground">{tm("jc_orderTotal")}</td>
+                  <td className="py-0.5 text-end">{fmtMoney(o.total)}</td>
+                </tr>
+                <tr className={loss ? "text-destructive" : "text-success"}>
+                  <td className="py-0.5">{tm("jc_margin")}</td>
+                  <td className="py-0.5 text-end font-semibold">
+                    {fmtMoney(c.grossProfit)} ({Math.round(c.grossMargin * 100)}%)
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            {c.spent <= 0.005 && <p className="mt-1 text-xs text-muted-foreground">{tm("jc_nothingYet")}</p>}
+            {c.overBudget && <p className="mt-1 text-xs text-destructive">{tm("jc_overBudget")}</p>}
+            <p className="mt-1 text-[11px] text-muted-foreground">{tm("jc_beforeLabor")}</p>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -280,6 +280,10 @@ export const QUOTE_T = {
     profileLogos: "لوجو القطاعات (لورقة الرسومات)",
     profileLogoUpload: "رفع لوجو",
     profileLogoRemove: "شيل اللوجو",
+    glassCosts: "تكلفة الزجاج علينا (للمتر)",
+    glassCostsHint: "سعر المتر من مورد الزجاج لكل نوع، بيتكتب مرة واحدة. مش سعر بيع، ده عشان نحسب تكلفة زجاج الشغلانة.",
+    glassCostSingle: "سنجل (ج/م²)",
+    glassCostDouble: "دبل (ج/م²)",
     profileLogoHint: "القطاع اللي ملوش لوجو بيتكتب اسمه بس.",
   },
   en: {
@@ -561,6 +565,10 @@ export const QUOTE_T = {
     profileLogos: "Profile logos (for the drawings sheet)",
     profileLogoUpload: "Upload logo",
     profileLogoRemove: "Remove logo",
+    glassCosts: "Our glass cost (per m²)",
+    glassCostsHint: "What the glass supplier charges per m² for each type, entered once. Not a selling price: it is for a job's glass cost.",
+    glassCostSingle: "Single (EGP/m²)",
+    glassCostDouble: "Double (EGP/m²)",
     profileLogoHint: "A profile without a logo shows its name.",
   },
 } as const;

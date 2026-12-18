@@ -193,6 +193,18 @@ export interface QuoteConfig {
   typeDefaults: Record<string, TypeDefaults>;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
+  /**
+   * What a m² of each glass costs the workshop (from the glass supplier),
+   * single and double. Not a selling price: it is for a job's expected
+   * glass cost (round 7). Entered once on the price lists page.
+   */
+  glassCosts?: GlassCost[];
+}
+
+export interface GlassCost {
+  name: string;
+  single: number;
+  double: number;
 }
 
 /** Defaults for one window type (see QuoteConfig.typeDefaults). */
@@ -217,7 +229,7 @@ export interface OrderAttachment {
   size: number;
   type: string;
   /** quotation: a quotation uploaded as a file; materials / cutting: job files (0060); drawing: old rows. */
-  kind: "quotation" | "drawing" | "materials" | "cutting";
+  kind: "quotation" | "drawing" | "materials" | "cutting" | "glass";
   uploadedAt: string;
 }
 
@@ -323,6 +335,8 @@ export interface Payment {
   rejectionReason?: string;
   /** Sequential receipt number, assigned by the DB once confirmed (0026). */
   receiptNo?: number | null;
+  /** The engineer / design office that paid this for its customer (0063). */
+  paidByReferrer?: string | null;
 }
 
 export type PaymentStatus = "pending" | "confirmed" | "rejected";

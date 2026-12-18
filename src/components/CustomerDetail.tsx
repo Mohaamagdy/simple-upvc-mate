@@ -1,8 +1,7 @@
 import { useMemo, useState } from "react";
 import { lateParts } from "@/lib/aging";
 import { quoteConfig } from "@/lib/quote";
-import { useNavigate } from "@tanstack/react-router";
-import { FileText, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { ReferrerTag } from "@/components/ReferrerPicker";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -117,7 +116,6 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const [reason, setReason] = useState<(typeof LOST_REASONS)[number] | "">("");
   const [reasonNote, setReasonNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const navigate = useNavigate();
 
   if (!customer) return null;
   const stage = customer.stage ?? "lead";
@@ -207,18 +205,6 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
                 {t("customerLate")} {fmtMoney(late.amount)} · {t("oldestSince")} {late.days} {t("daysUnit")}
               </span>
             )}
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7"
-              data-open-statement
-              onClick={() => {
-                onClose();
-                void navigate({ to: "/statement/$kind/$id", params: { kind: "customer", id: customer.id } });
-              }}
-            >
-              <FileText className="h-3.5 w-3.5 me-1" /> {t("printStatement")}
-            </Button>
 
           </div>
         </DialogHeader>

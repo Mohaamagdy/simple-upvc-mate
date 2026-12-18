@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Bot, Plus, Trash2, Edit2 } from "lucide-react";
+import { Bot, FileText, Plus, Trash2, Edit2 } from "lucide-react";
 import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
@@ -204,6 +204,13 @@ function Customers() {
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {isMoneyUser && (
+                      <Button variant="ghost" size="icon" asChild aria-label={t("printStatement")} title={t("printStatement")}>
+                        <Link to="/statement/$kind/$id" params={{ kind: "customer", id: c.id }} data-open-statement={c.id}>
+                          <FileText className="h-4 w-4" />
+                        </Link>
+                      </Button>
+                    )}
                     {aiOn && (
                       <Button variant="ghost" size="icon" asChild aria-label={t("artBot")} title={t("artBot")}>
                         <Link to="/art-bot" search={{ customer: c.id }} data-art-bot={c.customerNo ?? c.id}>

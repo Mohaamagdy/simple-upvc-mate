@@ -38,6 +38,7 @@ import { Route as BillsIdRouteImport } from './routes/bills_.$id'
 import { Route as BillsNewRouteImport } from './routes/bills_.new'
 import { Route as QuotationsIdRouteImport } from './routes/quotations_.$id'
 import { Route as QuotationsNewRouteImport } from './routes/quotations_.new'
+import { Route as ReferrersIdRouteImport } from './routes/referrers_.$id'
 import { Route as StatementKindIdRouteImport } from './routes/statement.$kind.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -185,6 +186,11 @@ const QuotationsNewRoute = QuotationsNewRouteImport.update({
   path: '/quotations/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReferrersIdRoute = ReferrersIdRouteImport.update({
+  id: '/referrers_/$id',
+  path: '/referrers/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StatementKindIdRoute = StatementKindIdRouteImport.update({
   id: '/statement/$kind/$id',
   path: '/statement/$kind/$id',
@@ -221,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
+  '/referrers/$id': typeof ReferrersIdRoute
   '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRoutesByTo {
@@ -253,6 +260,7 @@ export interface FileRoutesByTo {
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
   '/quotations/new': typeof QuotationsNewRoute
+  '/referrers/$id': typeof ReferrersIdRoute
   '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRoutesById {
@@ -286,6 +294,7 @@ export interface FileRoutesById {
   '/bills_/new': typeof BillsNewRoute
   '/quotations_/$id': typeof QuotationsIdRoute
   '/quotations_/new': typeof QuotationsNewRoute
+  '/referrers_/$id': typeof ReferrersIdRoute
   '/statement/$kind/$id': typeof StatementKindIdRoute
 }
 export interface FileRouteTypes {
@@ -320,6 +329,7 @@ export interface FileRouteTypes {
     | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
+    | '/referrers/$id'
     | '/statement/$kind/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -352,6 +362,7 @@ export interface FileRouteTypes {
     | '/bills/new'
     | '/quotations/$id'
     | '/quotations/new'
+    | '/referrers/$id'
     | '/statement/$kind/$id'
   id:
     | '__root__'
@@ -384,6 +395,7 @@ export interface FileRouteTypes {
     | '/bills_/new'
     | '/quotations_/$id'
     | '/quotations_/new'
+    | '/referrers_/$id'
     | '/statement/$kind/$id'
   fileRoutesById: FileRoutesById
 }
@@ -417,6 +429,7 @@ export interface RootRouteChildren {
   BillsNewRoute: typeof BillsNewRoute
   QuotationsIdRoute: typeof QuotationsIdRoute
   QuotationsNewRoute: typeof QuotationsNewRoute
+  ReferrersIdRoute: typeof ReferrersIdRoute
   StatementKindIdRoute: typeof StatementKindIdRoute
 }
 
@@ -625,6 +638,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof QuotationsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/referrers_/$id': {
+      id: '/referrers_/$id'
+      path: '/referrers/$id'
+      fullPath: '/referrers/$id'
+      preLoaderRoute: typeof ReferrersIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/statement/$kind/$id': {
       id: '/statement/$kind/$id'
       path: '/statement/$kind/$id'
@@ -665,6 +685,7 @@ const rootRouteChildren: RootRouteChildren = {
   BillsNewRoute: BillsNewRoute,
   QuotationsIdRoute: QuotationsIdRoute,
   QuotationsNewRoute: QuotationsNewRoute,
+  ReferrersIdRoute: ReferrersIdRoute,
   StatementKindIdRoute: StatementKindIdRoute,
 }
 export const routeTree = rootRouteImport

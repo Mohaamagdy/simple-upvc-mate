@@ -761,6 +761,7 @@ const KIND_LABEL: Record<OrderAttachment["kind"], TKey> = {
   drawing: "drawingKind",
   materials: "materialsFile",
   cutting: "cuttingFile",
+  glass: "glassFile",
 };
 
 /** Print the quotation (prices per line / average) and open the drawings sheet. */
@@ -945,7 +946,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   );
   // Its share of the workshop's running cost (wages, rent, depreciation) by m².
   const opRate = useMemo(() => operatingRate(s).rate, [s]);
-  // Which kind the next picked file is (materials / cutting button).
+  // Which kind the next picked file is (materials / cutting / glass button).
   const uploadKind = useRef<OrderAttachment["kind"]>("materials");
   // Production started: files, drawings and order details are frozen (partners may still correct).
   const locked = !!order && jobLockedFor(order, profile?.role);
@@ -1160,8 +1161,8 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
 
   const itemsCount = order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0);
   const area = order.totalArea ?? 0;
-  const jobFiles = attachments.filter((a) => a.kind === "materials" || a.kind === "cutting");
-  const otherFiles = attachments.filter((a) => a.kind !== "materials" && a.kind !== "cutting");
+  const jobFiles = attachments.filter((a) => a.kind === "materials" || a.kind === "cutting" || a.kind === "glass");
+  const otherFiles = attachments.filter((a) => a.kind !== "materials" && a.kind !== "cutting" && a.kind !== "glass");
   const fileRow = (attachment: OrderAttachment) => (
     <li key={attachment.id} data-file={attachment.kind} className="flex items-center justify-between gap-2 rounded-lg border p-2.5">
       <div className="min-w-0">
@@ -1556,7 +1557,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
             </section>
           )}
 
-          {/* ---- files: a job's materials / cutting files; a quotation uploaded as a file ---- */}
+          {/* ---- files: a job's materials / cutting / glass files; a quotation uploaded as a file ---- */}
           {(!quote || otherFiles.length > 0) && (
             <section data-card-files>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1572,7 +1573,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                       multiple
                       onChange={(event) => void addFiles(event.target.files)}
                     />
-                    {(["materials", "cutting"] as const).map((k) => (
+                    {(["materials", "cutting", "glass"] as const).map((k) => (
                       <Button
                         key={k}
                         size="sm"
@@ -1583,7 +1584,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                           inputRef.current?.click();
                         }}
                       >
-                        <Upload className="h-4 w-4 me-1" /> {t(k === "materials" ? "attachMaterials" : "attachCutting")}
+                        <Upload className="h-4 w-4 me-1" /> {t(k === "materials" ? "attachMaterials" : k === "cutting" ? "attachCutting" : "attachGlass")}
                       </Button>
                     ))}
                   </div>

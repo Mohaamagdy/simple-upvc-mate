@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Edit2, Plus, Trash2, Users } from "lucide-react";
+import { Edit2, FileText, Plus, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
@@ -94,6 +94,9 @@ function Referrers() {
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                  <Button variant="ghost" size="icon" asChild title={t("referrerStatement")} aria-label={t("referrerStatement")}>
+                    <Link to="/referrers/$id" params={{ id: r.id }} data-referrer-statement={r.id}><FileText className="h-4 w-4" /></Link>
+                  </Button>
                   <Button variant="ghost" size="icon" asChild title={t("customers")} aria-label={t("customers")}>
                     <Link to="/customers" search={{ ref: r.id }}><Users className="h-4 w-4" /></Link>
                   </Button>
@@ -231,7 +234,14 @@ function ReferrerDetail({ id, onClose }: { id: string | null; onClose: () => voi
               <Stat label={t("paid")} value={fmtMoney(st.paid)} />
               <Stat label={t("remaining")} value={fmtMoney(st.left)} tone={st.left > 0.005 ? "text-destructive" : ""} />
             </div>
-            {r.notes && <p className="text-xs text-muted-foreground">{r.notes}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {r.notes ? <p className="text-xs text-muted-foreground">{r.notes}</p> : <span />}
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/referrers/$id" params={{ id: r.id }} onClick={onClose} data-open-referrer-statement>
+                  <FileText className="h-4 w-4 me-1" /> {t("referrerStatement")}
+                </Link>
+              </Button>
+            </div>
             <div className="max-h-[55vh] overflow-auto rounded-md border border-border">
               {customers.length === 0 ? (
                 <p className="p-4 text-center text-sm text-muted-foreground">{t("noReferredCustomers")}</p>

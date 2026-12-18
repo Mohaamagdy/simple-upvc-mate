@@ -120,6 +120,7 @@ const mapPayment = (r: any): Payment => ({
   reviewedAt: r.reviewed_at ?? null,
   rejectionReason: r.rejection_reason ?? "",
   receiptNo: r.receipt_no == null ? null : Number(r.receipt_no),
+  paidByReferrer: r.paid_by_referrer ?? null,
 });
 
 const mapAccount = (r: any): Account => ({
@@ -1391,6 +1392,30 @@ export async function reviewPayment(
   });
   fail(error);
   await refreshAll();
+}
+
+/**
+ * An engineer / design office pays for several of its customers at once.
+ * Each part lands on its own order (so each customer's statement stays
+ * right), marked as paid by the office, all in one transaction (0063).
+ */
+export async function addReferrerPayment(p: {
+  referrerId: string;
+  date: string;
+  accountId: string | null;
+  note: string;
+  splits: { orderId: string; amount: number }[];
+}): Promise<number> {
+  const { data, error } = await supabase.rpc("add_referrer_payment", {
+    p_referrer: p.referrerId,
+    p_date: p.date,
+    p_account: p.accountId,
+    p_note: p.note,
+    p_splits: p.splits.filter((x) => x.amount > 0).map((x) => ({ order_id: x.orderId, amount: x.amount })),
+  });
+  fail(error);
+  await refreshAll();
+  return Number(data ?? 0);
 }
 
 export async function deletePayment(id: string) {
