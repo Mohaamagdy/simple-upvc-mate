@@ -6,16 +6,23 @@ import type { QuoteLine } from "./types";
  * Every field is optional. A line with no shape is drawn from its notes
  * (see notesShape), else with its type's
  * usual shape (sliding = two equal sashes, casement = one sash, tilt = one
- * sash, fixed = one pane). The quotation price never reads the shape.
+ * sash, fixed = one pane; tilt-turn and sash-in-sash = one sash). The
+ * quotation price never reads the shape.
  *
  * Seen from inside the room. Sizes in mm.
  */
 export interface WindowShape {
-  /** Sliding 2–4, casement 1–2, tilt / fixed 1–3. */
+  /** Sliding 2–4, casement / tilt-turn / sash-in-sash 1–2, tilt / fixed 1–3. */
   sashes?: number;
   /** One width per sash when they are not equal; must add up to the width. */
   widths?: number[];
-  /** Casement, one sash: the hinge side. Two sashes hinge on the outer sides. */
+  /** Tilt, 2+ sashes: side by side (the usual is one above the other). */
+  sideBySide?: boolean;
+  /** Tilt one above the other: one height per sash, top to bottom; must add up to the opening's height. */
+  heights?: number[];
+  /** Sash in a sash: the small sash's height, from the window's top to the middle of its bar. */
+  inner?: number;
+  /** Casement / tilt-turn / sash-in-sash, one sash: the hinge side. Two sashes hinge on the outer sides. */
   hinge?: "left" | "right";
   /** Casement opening out (the usual is in). */
   opensOut?: boolean;
@@ -61,11 +68,18 @@ export interface SidePanel {
 /** A round fan's fixed pane: the fan + 10 cm (15 cm fan → 25 cm pane). */
 export const roundPanelH = (size: number) => size * 10 + 100;
 
-export type ShapeFamily = "sliding" | "casement" | "tilt" | "fixed" | "custom";
+export type ShapeFamily = "sliding" | "casement" | "tilt" | "tiltTurn" | "sashInSash" | "fixed" | "custom";
+
+/** «ضلفة داخل ضلفة» (also ضلفه جوه ضلفه...). */
+const SASH_IN_SASH = /ضلف\S*\s+(?:داخل|جوه|جوا|في)\s+(?:ال)?ضلف|sash.?in.?sash/i;
+/** «مفصلي قلاب» (also قلاب مفصلي, مفصلي وقلاب, tilt and turn). */
+const TILT_TURN = /مفصل\S*\s*(?:و\s*)?قلاب|قلاب\S*\s*(?:و\s*)?مفصل|tilt.?(?:and.?|&.?)?turn/i;
 
 /** The drawing family of a window type, by its name. */
 export function familyOf(type: string): ShapeFamily {
   const t = type.trim();
+  if (SASH_IN_SASH.test(t)) return "sashInSash";
+  if (TILT_TURN.test(t)) return "tiltTurn";
   if (/جرار|سحاب|سلايد|sliding/i.test(t)) return "sliding";
   if (/قلاب|tilt/i.test(t)) return "tilt";
   if (/مفصل|باب|ضلف\S*\s+(?:داخل|جوه|جوا|في)|casement|door/i.test(t)) return "casement";
@@ -77,14 +91,20 @@ export const SASH_RANGE: Record<ShapeFamily, [number, number]> = {
   sliding: [2, 4],
   casement: [1, 2],
   tilt: [1, 3],
+  tiltTurn: [1, 2],
+  sashInSash: [1, 2],
   fixed: [1, 3],
   custom: [1, 1],
 };
 
 /** What a drawn pane is. */
 export interface Pane {
-  kind: "fixed" | "slide" | "casement" | "tilt" | "fan";
+  kind: "fixed" | "slide" | "casement" | "tilt" | "tiltTurn" | "sashInSash" | "fan";
   hinge?: "left" | "right";
+  /** A sash with no handle of its own (the second sash of a pair that locks on the first). */
+  noHandle?: boolean;
+  /** Sash in a sash: the small sash's height, from the row's top to the middle of its bar (mm). */
+  inner?: number;
   fan?: number;
   /** A round fan hole in this pane's glass. */
   hole?: RoundFan;
@@ -110,6 +130,8 @@ export type ShapeProblem =
   | "shapeCustom"
   | "shapeHingeUnset"
   | "shapeWidthsSum"
+  | "shapeHeightsSum"
+  | "shapeInnerTooBig"
   | "shapePanelsTooTall"
   | "shapeStraightMissing"
   | "shapeStraightTooBig"
@@ -137,7 +159,7 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   if (!(l.width > 0) || !(l.height > 0)) return ["shapeNoSize"];
   if (fam === "custom") out.push("shapeCustom");
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
-  if (fam === "casement" && n === 1 && !sh.hinge) out.push("shapeHingeUnset");
+  if (HINGED.includes(fam) && n === 1 && !sh.hinge) out.push("shapeHingeUnset");
   const sideW = fam === "casement" && sh.side && Number(sh.side.w) > 0 ? Number(sh.side.w) : 0;
   if (sideW && sideW > l.width - 200) out.push("shapeSideTooWide");
   const avail = sideW && sideW <= l.width - 200 ? l.width - sideW : l.width;
@@ -153,11 +175,21 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   }
   const panels = (sh.above?.h ?? 0) + (sh.below?.h ?? 0);
   if (panels > 0 && panels >= straight - 150) out.push("shapePanelsTooTall");
+  const mainH = panels > 0 && panels < straight - 150 ? straight - panels : straight;
+  if (fam === "tilt" && n > 1 && !sh.sideBySide && sh.heights?.length && (sh.heights.length !== n || Math.abs(sh.heights.reduce((a, b) => a + (Number(b) || 0), 0) - mainH) > 1))
+    out.push("shapeHeightsSum");
+  if (fam === "sashInSash" && Number(sh.inner) > 0 && (Number(sh.inner) < 200 || Number(sh.inner) > mainH - 150)) out.push("shapeInnerTooBig");
   if (!l.shape && l.notes && SHAPE_WORDS.test(l.notes) && !notesFound(l)) out.push("shapeNotesUnread");
   return out;
 }
 
 const defaultSashes = (fam: ShapeFamily) => (fam === "sliding" ? 2 : 1);
+
+/** Families whose sashes hinge on a side. */
+const HINGED: ShapeFamily[] = ["casement", "tiltTurn", "sashInSash"];
+
+/** Sash in a sash: the small sash's height when none is typed (about two thirds, to the nearest 10 mm). */
+export const defaultInner = (h: number) => Math.round((h * 2) / 3 / 10) * 10;
 
 /** Split `total` into `n` parts: the given widths when they fit, else equal. */
 function splitWidths(total: number, n: number, widths?: number[]): number[] {
@@ -224,15 +256,19 @@ export function layoutOf(l: LineLike): WindowLayout {
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
   const side = fam === "casement" && sh.side && Number(sh.side.w) > 0 && Number(sh.side.w) <= W - 200 ? sh.side : undefined;
   const widths = splitWidths(W - (side ? Number(side.w) : 0), n, sh.widths);
+  const innerOk = Number(sh.inner) >= 200 && Number(sh.inner) <= mainH - 150;
+  const inner = fam === "sashInSash" ? (innerOk ? Number(sh.inner) : Math.min(defaultInner(mainH), mainH - 150)) : undefined;
   const main: DrawRow =
     fam === "sliding"
       ? { h: mainH, sliding: true, cols: widths.map((w) => ({ w, pane: { kind: "slide" } })) }
       : {
           h: mainH,
           cols: widths.map((w, i) => {
-            if (fam === "casement") {
+            if (HINGED.includes(fam)) {
               const hinge = n === 1 ? (sh.hinge ?? "right") : i === 0 ? "left" : i === n - 1 ? "right" : sh.hinge ?? "right";
-              return { w, pane: { kind: "casement", hinge } };
+              const kind = fam === "casement" ? "casement" : fam === "tiltTurn" ? "tiltTurn" : "sashInSash";
+              // A pair of tilt-turn sashes locks with one handle, on the first (left) sash.
+              return { w, pane: { kind, hinge, inner, noHandle: fam === "tiltTurn" && n > 1 && i > 0 ? true : undefined } };
             }
             return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
           }),
@@ -244,7 +280,10 @@ export function layoutOf(l: LineLike): WindowLayout {
   }
   const rows: DrawRow[] = [];
   if (usePanels && above) rows.push(panelRow(W, above));
-  rows.push(main);
+  if (fam === "tilt" && n > 1 && !sh.sideBySide) {
+    // Tilt sashes one above the other (the usual): one row per sash, full width.
+    for (const h of splitWidths(mainH, n, sh.heights)) rows.push({ h, cols: [{ w: W, pane: { kind: "tilt" } }] });
+  } else rows.push(main);
   if (usePanels && below) rows.push(panelRow(W, below));
   return { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
 }
@@ -261,6 +300,9 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   const out: WindowShape = {};
   if (sh.sashes) out.sashes = sh.sashes;
   if (sh.widths?.length) out.widths = sh.widths.map(Number);
+  if (sh.sideBySide) out.sideBySide = true;
+  if (sh.heights?.length) out.heights = sh.heights.map(Number);
+  if (Number(sh.inner) > 0) out.inner = Number(sh.inner);
   if (sh.hinge) out.hinge = sh.hinge;
   if (sh.opensOut) out.opensOut = true;
   if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
@@ -276,7 +318,7 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
 // ---------------------------------------------------------------------------
 
 /** Words in notes that talk about the shape. */
-const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح/;
+const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح|(?:جمب|جنب)\s*بعض/;
 
 const toLatin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
 /** A size from notes: small numbers are cm (60 → 600 mm). */
@@ -331,6 +373,8 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
   if (/(?:يفتح|بيفتح|فتح)\s*(?:ل|لل)?(?:بر|برا|بره|برة|خارج)/.test(t)) out.opensOut = true;
   const words: Record<string, number> = { ضلفتين: 2, "2 ضلف": 2, "3 ضلف": 3, "4 ضلف": 4, "تلات ضلف": 3, "ثلاث ضلف": 3, "اربع ضلف": 4, "اربعه ضلف": 4 };
   for (const [w, n] of Object.entries(words)) if (t.includes(w)) out.sashes = n;
+  // Tilt sashes: «جمب بعض» (side by side); «فوق بعض» is the usual.
+  if (familyOf(type) === "tilt" && /(?:جمب|جنب|بجانب)\s*بعض/.test(t)) out.sideBySide = true;
   return out;
 }
 
@@ -407,6 +451,7 @@ export function applyShapeWords(l: LineLike, phrase: string): WindowShape | null
   Object.assign(out, said);
   // Widths no longer fit when the sashes or the side column change.
   if ((said.sashes && said.sashes !== shapeOf(l).sashes) || said.side || noFan || noFixed) delete out.widths;
+  if ((said.sashes && said.sashes !== shapeOf(l).sashes) || noFixed || said.above || said.below) delete out.heights;
   return cleanShape(out) ?? {};
 }
 

@@ -255,7 +255,7 @@ export function applyPriceEdit(cfg: QuoteConfig, e: PriceEdit, changes: PriceCha
       else if (ch.target === "profile" || ch.target === "sash") {
         const o = next.profileColors.find((c) => sameName(c.name, ch.name));
         if (o) o[ch.target === "sash" ? "sash" : "price"] = ch.price;
-        else next.profileColors.push({ name: ch.name.trim(), price: ch.target === "profile" ? ch.price : 0, sash: ch.target === "sash" ? ch.price : 0 });
+        else next.profileColors.push({ name: ch.name.trim(), price: ch.target === "profile" ? ch.price : 0, sash: ch.target === "sash" ? ch.price : 0, tiltTurn: 0 });
       } else {
         const g = next.glassColors.find((c) => sameName(c.name, ch.name));
         if (g) g[ch.target === "single" ? "price" : "double"] = ch.price;

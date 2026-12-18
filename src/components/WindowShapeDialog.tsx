@@ -8,6 +8,7 @@ import type { QuoteLine } from "@/lib/types";
 import {
   SASH_RANGE,
   cleanShape,
+  defaultInner,
   fanCellWidth,
   familyOf,
   layoutOf,
@@ -257,6 +258,11 @@ export function WindowShapeDialog({
   const hasTurn = !!line.turn && line.turn !== "none";
   const set = (p: Partial<WindowShape>) => setSh((s) => ({ ...s, ...p }));
   const widths = sh.widths?.length === n ? sh.widths : null;
+  const hinged = fam === "casement" || fam === "tiltTurn" || fam === "sashInSash";
+  // Tilt sashes one above the other (the usual) share the opening's height.
+  const stacked = fam === "tilt" && n > 1 && !sh.sideBySide;
+  const openH = layoutOf(draft).rows.filter((r) => r.cols.some((c) => c.pane.kind !== "fixed" && c.pane.kind !== "fan")).reduce((a, r) => a + r.h, 0);
+  const heights = sh.heights?.length === n ? sh.heights : null;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -281,11 +287,55 @@ export function WindowShapeDialog({
                       name="sashes"
                       value={n}
                       options={Array.from({ length: hi - lo + 1 }, (_, k) => ({ v: lo + k, label: String(lo + k) }))}
-                      onChange={(v) => set({ sashes: v, widths: undefined })}
+                      onChange={(v) => set({ sashes: v, widths: undefined, heights: undefined })}
                     />
                   </div>
                 )}
-                {n > 1 && (
+                {fam === "tilt" && n > 1 && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm w-28">{tq("shapeArrange")}</span>
+                    <Seg
+                      name="arrange"
+                      value={sh.sideBySide ? "side" : "stacked"}
+                      options={[
+                        { v: "stacked", label: tq("arrangeStacked") },
+                        { v: "side", label: tq("arrangeSide") },
+                      ]}
+                      onChange={(v) => set({ sideBySide: v === "side" || undefined, widths: undefined, heights: undefined })}
+                    />
+                  </div>
+                )}
+                {stacked && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm w-28">{tq("shapeHeights")}</span>
+                    {Array.from({ length: n }, (_, k) => (
+                      <input
+                        key={k}
+                        data-sash-h={k}
+                        className={`${numIn} w-20`}
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        placeholder={String(Math.round((openH / n) * 10) / 10)}
+                        value={heights ? heights[k] || "" : ""}
+                        onChange={(e) => {
+                          const base = heights ? [...heights] : Array.from({ length: n }, () => 0);
+                          base[k] = Number(e.target.value) || 0;
+                          // The last one fills what is left, once the others are typed.
+                          if (k < n - 1) {
+                            const rest = openH - base.slice(0, n - 1).reduce((a, b) => a + b, 0);
+                            if (base.slice(0, n - 1).every((h) => h > 0) && rest > 0) base[n - 1] = Math.round(rest * 10) / 10;
+                          }
+                          set({ heights: base });
+                        }}
+                      />
+                    ))}
+                    <Button type="button" size="sm" variant="outline" onClick={() => set({ heights: undefined })}>
+                      {tq("shapeEqual")}
+                    </Button>
+                  </div>
+                )}
+                {n > 1 && !stacked && (
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm w-28">{tq("shapeWidths")}</span>
                     {Array.from({ length: n }, (_, k) => (
@@ -315,7 +365,7 @@ export function WindowShapeDialog({
                     </Button>
                   </div>
                 )}
-                {fam === "casement" && n === 1 && (
+                {hinged && n === 1 && (
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-sm w-28">{tq("shapeHinge")}</span>
                     <Seg
@@ -328,6 +378,21 @@ export function WindowShapeDialog({
                       onChange={(v) => set({ hinge: v })}
                     />
                   </div>
+                )}
+                {fam === "sashInSash" && (
+                  <label className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="w-28">{tq("shapeInner")}</span>
+                    <input
+                      data-shape-inner
+                      className={numIn}
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      placeholder={String(defaultInner(openH))}
+                      value={sh.inner || ""}
+                      onChange={(e) => set({ inner: Number(e.target.value) || undefined })}
+                    />
+                  </label>
                 )}
                 {fam === "casement" && <SideEditor side={sh.side} onChange={(p) => set({ side: p })} tq={tq} />}
                 {fam === "casement" && (

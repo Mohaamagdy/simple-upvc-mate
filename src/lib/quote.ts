@@ -4,7 +4,8 @@ import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quot
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة)
+ *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة,
+ *                  its tilt-and-turn price for مفصلي قلاب)
  *                  + glass colour (its single or double price)
  *                  + (double glass: georgian) + plissé
  *   دوران        = fixed / moving price per window, × count (not per m²)
@@ -75,7 +76,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     ];
   }
   // Glass colours saved before single/double prices: the one number is the single price.
-  // Lists saved before sash-in-sash / دوران prices: those start at 0.
+  // Lists saved before sash-in-sash / tilt-and-turn / دوران prices: those start at 0.
   cfg.priceLists = cfg.priceLists.map((l) => ({
     ...l,
     profileColors: (l.profileColors ?? []).map(profileOption),
@@ -90,7 +91,12 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const profileOption = (c: any): ProfileOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, sash: Number(c?.sash) || 0 });
+const profileOption = (c: any): ProfileOption => ({
+  name: String(c?.name ?? ""),
+  price: Number(c?.price) || 0,
+  sash: Number(c?.sash) || 0,
+  tiltTurn: Number(c?.tiltTurn) || 0,
+});
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const glassOption = (c: any): GlassOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, double: Number(c?.double) || 0 });
 
@@ -120,12 +126,24 @@ export function isSashType(cfg: QuoteConfig, type: string): boolean {
   return cfg.typeDefaults?.[type]?.sashInSash ?? SASH_TYPE_NAME.test(type);
 }
 
+/** A type named like «مفصلي قلاب» (also قلاب مفصلي, مفصلي وقلاب). */
+export const TILT_TURN_TYPE_NAME = /مفصل\S*\s*(?:و\s*)?قلاب|قلاب\S*\s*(?:و\s*)?مفصل|tilt.?(?:and.?|&.?)?turn/i;
+
+/**
+ * Window types priced from the colour's tilt-and-turn price: ticked in the
+ * type defaults on the price lists page; a type named «مفصلي قلاب» is ticked
+ * unless unticked there. Sash-in-sash wins when a type is ticked as both.
+ */
+export function isTiltTurnType(cfg: QuoteConfig, type: string): boolean {
+  return !isSashType(cfg, type) && (cfg.typeDefaults?.[type]?.tiltTurn ?? TILT_TURN_TYPE_NAME.test(type));
+}
+
 /** Price per m² straight from the line's price list. */
 export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   const color = pl.profileColors.find((o) => o.name === l.profileColor);
-  let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
+  let p = (isSashType(cfg, l.type) ? color?.sash : isTiltTurnType(cfg, l.type) ? color?.tiltTurn : color?.price) ?? 0;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "double") {
     p += glass?.double ?? 0;
@@ -143,6 +161,13 @@ export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
 }
 
+/** A tilt-and-turn line whose colour has no tilt-and-turn price on its list. */
+export function tiltTurnUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
+  if (!isTiltTurnType(cfg, l.type)) return false;
+  const pl = listOf(cfg, l);
+  return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.tiltTurn ?? 0);
+}
+
 /** A two-handle plissé line whose list has no two-handle price. */
 export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   if (l.mesh !== "plisse2") return false;
@@ -151,8 +176,10 @@ export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
 }
 
 /** Why a line's list price is missing a part (its i18n key), or "" when it is complete. */
-export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "plisse2Unpriced" {
-  return sashUnpriced(cfg, l) ? "sashUnpriced" : plisse2Unpriced(cfg, l) ? "plisse2Unpriced" : "";
+export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "tiltTurnUnpriced" | "plisse2Unpriced" {
+  if (sashUnpriced(cfg, l)) return "sashUnpriced";
+  if (tiltTurnUnpriced(cfg, l)) return "tiltTurnUnpriced";
+  return plisse2Unpriced(cfg, l) ? "plisse2Unpriced" : "";
 }
 
 /** دوران price per window from the line's list (0 = none). */

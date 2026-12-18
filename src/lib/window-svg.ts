@@ -9,6 +9,9 @@ import type { Pane, WindowLayout } from "./window-shape";
  *   sliding   dashed arrow the way the sash moves; inner track drawn on top
  *   casement  dashed lines from the hinge-side corners to the handle side
  *   tilt      dashed lines from the bottom corners to the top (handle on top)
+ *   tilt-turn casement lines and tilt lines together (handle on the side)
+ *   sash in a sash  a casement with a small casement in its top part, each
+ *             with its own lines and handle; fixed glass under the small one
  *   fixed     a small dashed cross
  */
 
@@ -243,7 +246,32 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
           fixedPane(p, x1, x2, top, bot);
         } else {
           const g = ring(x1, top, w, h, S);
-          if (p.kind === "casement") {
+          /** Hinge-side corners to the middle of the handle side; small hinge marks on the hinge side. */
+          const sideLines = (gg: { gx: number; gy: number; gw: number; gh: number }, hr: boolean, st: string, hy1: number, hy2: number, hingeX: number) => {
+            const hx = hr ? gg.gx + gg.gw : gg.gx, kx = hr ? gg.gx : gg.gx + gg.gw;
+            ln(hx, gg.gy, kx, gg.gy + gg.gh / 2, blue, st);
+            ln(hx, gg.gy + gg.gh, kx, gg.gy + gg.gh / 2, blue, st);
+            if (!compact) out.push(`<rect x="${f1(hingeX - 2)}" y="${f1(hy1)}" width="4" height="10" fill="#9CA3AF"/><rect x="${f1(hingeX - 2)}" y="${f1(hy2 - 10)}" width="4" height="10" fill="#9CA3AF"/>`);
+          };
+          if (p.kind === "tiltTurn") {
+            const hr = p.hinge !== "left";
+            ln(g.gx, g.gy + g.gh, g.gx + g.gw / 2, g.gy, blue, dash);
+            ln(g.gx + g.gw, g.gy + g.gh, g.gx + g.gw / 2, g.gy, blue, dash);
+            sideLines(g, hr, dash, top + 8, bot - 8, hr ? x2 : x1);
+            if (!p.noHandle) handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
+          } else if (p.kind === "sashInSash") {
+            const hr = p.hinge !== "left";
+            // The small sash: from the glass top down to its bar (centred `inner` mm from the row's top).
+            const barY = Y(yAt + (p.inner ?? row.h * 0.66));
+            const barT = Math.max(g.gy + 2 * S, barY - M / 2);
+            rect(g.gx, barT, g.gw, M, fill); // the bar under the small sash
+            const ig = ring(g.gx, g.gy, g.gw, barT - g.gy, S);
+            sideLines(ig, hr, dash, g.gy + 6, barT - 6, hr ? g.gx + g.gw : g.gx);
+            handleV(hr ? ig.gx - S / 2 : ig.gx + ig.gw + S / 2, ig.gy + ig.gh / 2);
+            // The big sash, over the whole height.
+            sideLines(g, hr, dash, top + 8, bot - 8, hr ? x2 : x1);
+            handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
+          } else if (p.kind === "casement") {
             const hr = p.hinge !== "left";
             const hingeX = hr ? g.gx + g.gw : g.gx, handleX = hr ? g.gx : g.gx + g.gw;
             const outDash = win.opensOut ? (compact ? `stroke-dasharray="0.8 1.6"` : `stroke-dasharray="1.5 3"`) : dash;
@@ -313,7 +341,13 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
       });
     }
     dim(X(0), base + 34, X(win.W), base + 34, `W = ${n1(win.W)}`, false);
-    const vparts = [...(rise ? [rise] : []), ...win.rows.map((r) => r.h)];
+    const vparts = [
+      ...(rise ? [rise] : []),
+      ...win.rows.flatMap((r) => {
+        const inner = r.cols.find((c) => c.pane.kind === "sashInSash")?.pane.inner;
+        return inner && inner < r.h ? [inner, Math.round((r.h - inner) * 10) / 10] : [r.h];
+      }),
+    ];
     if (vparts.length > 1) {
       let a = 0;
       vparts.forEach((h) => {
