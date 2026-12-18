@@ -49,8 +49,50 @@ async function loadFrame(html: string, widthPx: number): Promise<HTMLIFrameEleme
   );
   const fonts = doc.fonts?.ready ?? Promise.resolve();
   await Promise.race([Promise.all([fonts, ...imgs]), new Promise((r) => setTimeout(r, 6000))]);
+  inlineListMarkers(doc);
+  await prepareMainDocument();
   frame.style.height = `${doc.documentElement.scrollHeight}px`;
   return frame;
+}
+
+/**
+ * html2canvas works out where the text baseline sits by putting a tiny picture
+ * next to a word in the app's own page. The app's Tailwind reset makes every
+ * picture a block, so the picture drops to the next line, the baseline comes
+ * out a line too low, and every word is drawn too low in its box: the bottom
+ * of the text gets cut off. This keeps that one picture inline while we capture.
+ */
+const H2C_PROBE_FIX_ID = "pdf-h2c-probe-fix";
+async function prepareMainDocument() {
+  if (!document.getElementById(H2C_PROBE_FIX_ID)) {
+    const st = document.createElement("style");
+    st.id = H2C_PROBE_FIX_ID;
+    st.textContent = 'img[src^="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP"] { display: inline !important; }';
+    document.head.appendChild(st);
+  }
+  // The same probe measures the Cairo font, so make sure the app page has it loaded.
+  if (document.fonts?.load) {
+    await Promise.race([
+      Promise.all(["400", "600", "700"].map((w) => document.fonts.load(`${w} 16px Cairo`, "عرض سعر"))),
+      new Promise((r) => setTimeout(r, 4000)),
+    ]).catch(() => undefined);
+  }
+}
+
+/** html2canvas puts list numbers and bullets on the left even in Arabic, so write them as text. */
+function inlineListMarkers(doc: Document) {
+  doc.querySelectorAll<HTMLElement>("ol, ul").forEach((list) => {
+    const ordered = list.tagName === "OL";
+    const start = ordered ? Number((list as HTMLOListElement).start || 1) : 1;
+    Array.from(list.children)
+      .filter((c): c is HTMLElement => c.tagName === "LI")
+      .forEach((li, i) => {
+        const mk = doc.createElement("span");
+        mk.textContent = ordered ? `${start + i}. ` : "• ";
+        li.style.listStyle = "none";
+        li.prepend(mk);
+      });
+  });
 }
 
 async function libs() {
