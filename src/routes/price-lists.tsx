@@ -31,7 +31,7 @@ const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? c
 
 /**
  * Editable "name — price — more prices" rows: profile colours (per m², per m²
- * as a sash inside a sash, per m² as a tilt-and-turn) and glass colours
+ * as a sash inside a sash) and glass colours
  * (single, double).
  */
 function PricedRows<R extends PricedOption>({
@@ -45,21 +45,23 @@ function PricedRows<R extends PricedOption>({
   rows: R[];
   onChange: (rows: R[]) => void;
   tq: (k: QuoteTKey) => string;
-  two: { first: string; more: { field: "double" | "sash" | "tiltTurn"; label: string }[] };
+  two: { first: string; more: { field: "double" | "sash"; label: string }[] };
 }) {
   const set = (i: number, patch: Record<string, unknown>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const price = "h-8 w-24 shrink-0";
+  // Shrink to the card (no sideways scroll, even on a phone): the name takes a
+  // little more room than each price.
+  const price = "h-8 min-w-0 flex-1 px-2";
   const valueOf = (r: R, field: string) => Number((r as unknown as Record<string, unknown>)[field]) || 0;
   const glass = two.more.some((m) => m.field === "double");
   return (
-    <div data-priced={glass ? "glass" : "profile"} className="min-w-0 overflow-x-auto">
+    <div data-priced={glass ? "glass" : "profile"} className="min-w-0">
       <Label>{label}</Label>
       {rows.length > 0 && (
         <div className="mt-1 flex gap-1 text-xs text-muted-foreground">
-          <span className="min-w-[7rem] flex-1">{tq("name")}</span>
-          <span className="w-24 shrink-0">{two.first}</span>
+          <span className="min-w-0 flex-[1.4] truncate">{tq("name")}</span>
+          <span className="min-w-0 flex-1 truncate" title={two.first}>{two.first}</span>
           {two.more.map((m) => (
-            <span key={m.field} className="w-24 shrink-0">{m.label}</span>
+            <span key={m.field} className="min-w-0 flex-1 truncate" title={m.label}>{m.label}</span>
           ))}
           <span className="w-8 shrink-0" />
         </div>
@@ -67,7 +69,7 @@ function PricedRows<R extends PricedOption>({
       <div className="mt-1 space-y-1">
         {rows.map((r, i) => (
           <div key={i} className="flex gap-1">
-            <Input className="h-8 min-w-[7rem] flex-1" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
+            <Input className="h-8 min-w-0 flex-[1.4] px-2" placeholder={tq("name")} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
             <Input
               className={price}
               type="number"
@@ -160,6 +162,7 @@ function PriceListsPage() {
         profileColors: base ? structuredClone(base.profileColors) : [],
         glassColors: base ? structuredClone(base.glassColors) : [],
         georgianPrice: base?.georgianPrice ?? 0,
+        tiltTurnPrice: base?.tiltTurnPrice ?? 0,
         plissePrice: base?.plissePrice ?? 0,
         plisse2Price: base?.plisse2Price ?? 0,
         turnFixedPrice: base?.turnFixedPrice ?? 0,
@@ -292,13 +295,14 @@ function PriceListsPage() {
                 </Button>
               </div>
             </div>
-            <div className="grid gap-3 2xl:grid-cols-2">
+            {/* Profile colours above glass colours: side by side they did not fit. */}
+            <div className="space-y-3">
               <PricedRows
                 label={t("profileColorPrices")}
                 rows={pl.profileColors}
                 onChange={(rows) => patchList(pl.id, { profileColors: rows })}
                 tq={tq}
-                two={{ first: tq("perM2"), more: [{ field: "sash", label: tq("sashInSash") }, { field: "tiltTurn", label: tq("tiltTurn") }] }}
+                two={{ first: tq("perM2"), more: [{ field: "sash", label: tq("sashInSash") }] }}
               />
               <PricedRows
                 label={t("glassColorPrices")}
@@ -328,6 +332,10 @@ function PriceListsPage() {
               <div>
                 <Label>{t("georgianPrice")}</Label>
                 <Input type="number" min={0} value={pl.georgianPrice || ""} onChange={(e) => patchList(pl.id, { georgianPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("tiltTurnPrice")}</Label>
+                <Input data-p="tiltTurn" type="number" min={0} value={pl.tiltTurnPrice || ""} onChange={(e) => patchList(pl.id, { tiltTurnPrice: num(e.target.value) })} />
               </div>
             </div>
           </div>

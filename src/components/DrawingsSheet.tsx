@@ -78,8 +78,9 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
   return (
     <>
       <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto" data-drawings-review>
-          <DialogHeader>
+        {/* Header and buttons stay put, only the drawings scroll: Close is always in reach on a phone. */}
+        <DialogContent className="flex max-h-[92dvh] max-w-5xl flex-col gap-0 overflow-hidden p-0 sm:p-0" data-drawings-review>
+          <DialogHeader className="border-b px-4 pb-3 pt-4 sm:px-6">
             <DialogTitle>
               {tq("drawingsReview")} · {order.number}
             </DialogTitle>
@@ -96,6 +97,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               {!canEdit && <span className="ms-2 text-muted-foreground">· {tq("drawingsViewOnly")}</span>}
             </DialogDescription>
           </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 sm:px-6">
           {canEdit && (
             <div className="rounded-lg border bg-muted/30 p-2 space-y-2" data-drawings-fix>
               <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -198,7 +200,8 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               </div>
             ))}
           </div>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="gap-2 border-t px-4 py-3 sm:px-6">
             <Button variant="outline" onClick={onClose}>
               {t("close")}
             </Button>

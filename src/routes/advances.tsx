@@ -379,7 +379,7 @@ function Advances() {
 
       {/* ---------- new / edit advance ---------- */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? `${t("edit")} — ${t("advanceNo")} ${editing.advanceNo}` : t("newAdvance")}</DialogTitle>
           </DialogHeader>

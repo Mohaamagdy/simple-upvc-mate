@@ -966,7 +966,7 @@ function ImportAttendanceDialog({ month }: { month: string }) {
       <Button variant="outline" onClick={() => setOpen(true)}>
         <Upload className="h-4 w-4 me-1" /> {t("importAttendance")}
       </Button>
-      <DialogContent className="max-h-[92vh] max-w-6xl overflow-y-auto">
+      <DialogContent className="max-h-[92dvh] max-w-6xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {t("importAttendance")} · {month}

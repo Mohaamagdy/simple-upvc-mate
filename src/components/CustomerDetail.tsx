@@ -185,7 +185,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   return (
     <>
     <Dialog open={!!id} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
             {customer.customerNo && (

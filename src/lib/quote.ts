@@ -68,6 +68,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         profileColors: raw.profileColors,
         glassColors: raw.glassColors ?? [],
         georgianPrice: raw.georgianPrice ?? 0,
+        tiltTurnPrice: 0,
         plissePrice: 0,
         plisse2Price: 0,
         turnFixedPrice: 0,
@@ -82,6 +83,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     profileColors: (l.profileColors ?? []).map(profileOption),
     glassColors: (l.glassColors ?? []).map(glassOption),
     georgianPrice: Number(l.georgianPrice) || 0,
+    tiltTurnPrice: Number(l.tiltTurnPrice) || 0,
     plissePrice: Number(l.plissePrice) || 0,
     plisse2Price: Number(l.plisse2Price) || 0,
     turnFixedPrice: Number(l.turnFixedPrice) || 0,
@@ -95,7 +97,6 @@ const profileOption = (c: any): ProfileOption => ({
   name: String(c?.name ?? ""),
   price: Number(c?.price) || 0,
   sash: Number(c?.sash) || 0,
-  tiltTurn: Number(c?.tiltTurn) || 0,
 });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const glassOption = (c: any): GlassOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, double: Number(c?.double) || 0 });
@@ -130,7 +131,7 @@ export function isSashType(cfg: QuoteConfig, type: string): boolean {
 export const TILT_TURN_TYPE_NAME = /مفصل\S*\s*(?:و\s*)?قلاب|قلاب\S*\s*(?:و\s*)?مفصل|tilt.?(?:and.?|&.?)?turn/i;
 
 /**
- * Window types priced from the colour's tilt-and-turn price: ticked in the
+ * Window types priced at the colour's price plus the list's tilt-and-turn extra: ticked in the
  * type defaults on the price lists page; a type named «مفصلي قلاب» is ticked
  * unless unticked there. Sash-in-sash wins when a type is ticked as both.
  */
@@ -143,7 +144,8 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   const color = pl.profileColors.find((o) => o.name === l.profileColor);
-  let p = (isSashType(cfg, l.type) ? color?.sash : isTiltTurnType(cfg, l.type) ? color?.tiltTurn : color?.price) ?? 0;
+  let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
+  if (isTiltTurnType(cfg, l.type)) p += pl.tiltTurnPrice;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "double") {
     p += glass?.double ?? 0;
@@ -161,11 +163,11 @@ export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
 }
 
-/** A tilt-and-turn line whose colour has no tilt-and-turn price on its list. */
+/** A tilt-and-turn line whose list has no tilt-and-turn price. */
 export function tiltTurnUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   if (!isTiltTurnType(cfg, l.type)) return false;
   const pl = listOf(cfg, l);
-  return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.tiltTurn ?? 0);
+  return !!pl && !pl.tiltTurnPrice;
 }
 
 /** A two-handle plissé line whose list has no two-handle price. */

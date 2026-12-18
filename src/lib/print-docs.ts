@@ -8,7 +8,7 @@ import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./types";
 import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
 import { MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
-import { LOGO_EMAPEN, SUPPLIER_LOGOS } from "./supplier-logos";
+import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
 import { layoutOf, straightOf } from "./window-shape";
 import { windowSvg } from "./window-svg";
 import { monthsFor } from "./advances";
@@ -320,6 +320,13 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
   const notes = lines(cfg.notes).map((x) => `<li>${esc(x)}</li>`).join("");
   const payLabels = [t("payAdvance"), t("payBeforeInstall"), t("payAfterInstall")];
   const pays = q.split.map((pct, i) => `<div>${esc(payLabels[i])} (${pct}%)<b>${esc(money(tot.payments[i], lang))}</b></div>`).join("");
+  // The profile's own logo (as on the drawings sheet), one per profile on a mixed
+  // quote, then the accessories and glass makers; a profile with no logo prints its name.
+  const quoteProfiles = [...new Set((mixP ? q.lines.map((l) => l.profile) : [profile]).filter(Boolean))];
+  const profileMarks = quoteProfiles.map((p) => {
+    const src = profileLogo(cfg, p);
+    return src ? `<img src="${esc(src)}" alt="${esc(p)}" />` : `<b class="profn">${esc(p)}</b>`;
+  });
 
   const body = `<div class="doc q">
   <style>
@@ -335,6 +342,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     .q .cols > div { flex: 1; }
     .q .logos { display: flex; gap: 22px; align-items: center; justify-content: center; margin-top: 10px; }
     .q .logos img { height: 30px; width: auto; }
+    .q .logos .profn { font-size: 14px; }
     .q .valid { color: #B91C1C; font-weight: 700; margin-top: 6px; }
     .q tr.grp td { background: #FBEFD5; font-weight: 700; }
   </style>
@@ -381,7 +389,7 @@ export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en
     ${terms ? `<div><b>${esc(t("contractTerms"))}</b><ol>${terms}</ol></div>` : ""}
     ${notes ? `<div><b>${esc(t("specNotes"))}</b><ul>${notes}</ul></div>` : ""}
   </div>
-  <div class="logos">${SUPPLIER_LOGOS.map((src) => `<img src="${src}" alt="" />`).join("")}</div>
+  <div class="logos">${[...profileMarks, ...[LOGO_VORNE, LOGO_SAINT_GOBAIN].map((src) => `<img src="${src}" alt="" />`)].join("")}</div>
 </div>`;
   return open(page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape"));
 }

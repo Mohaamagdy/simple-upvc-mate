@@ -266,8 +266,9 @@ export function WindowShapeDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto" data-shape-dialog>
-        <DialogHeader>
+      {/* Header and buttons stay put, only the middle scrolls: the close X and Save are always in reach on a phone. */}
+      <DialogContent className="flex max-h-[92dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:p-0" data-shape-dialog>
+        <DialogHeader className="border-b px-4 pb-3 pt-4 sm:px-6">
           <DialogTitle>
             {tq("shapeTitle")} — Poz {line.poz}
             {line.location ? ` · ${line.location}` : ""}
@@ -276,6 +277,7 @@ export function WindowShapeDialog({
             {line.type} · {line.width} × {line.height} · {readOnly ? tq("drawingsViewOnly") : tq("shapeHint")}
           </DialogDescription>
         </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-6">
         <div className="grid gap-4 md:grid-cols-[1fr_300px]">
           <div className="space-y-3 order-2 md:order-1">
             {!readOnly && fam !== "custom" && (
@@ -426,8 +428,9 @@ export function WindowShapeDialog({
             <WindowDrawing line={draft} boxW={290} boxH={400} />
           </div>
         </div>
+        </div>
         {!readOnly && (
-          <DialogFooter className="gap-2 sm:justify-between">
+          <DialogFooter className="gap-2 border-t px-4 py-3 sm:justify-between sm:px-6">
             <Button type="button" variant="ghost" onClick={() => onSave(undefined)}>
               {tq("shapeClear")}
             </Button>

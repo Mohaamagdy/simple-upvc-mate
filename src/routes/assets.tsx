@@ -284,7 +284,7 @@ function Assets() {
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? t("editAsset") : t("newAsset")}</DialogTitle>
           </DialogHeader>

@@ -563,7 +563,7 @@ function NewDocumentSetDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t(legacy ? "existingJob" : "addQuotation")}</DialogTitle>
         </DialogHeader>
@@ -1150,7 +1150,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         data-order-card
-        className="flex max-h-[92vh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 [&>button:last-child]:hidden"
+        className="flex max-h-[92dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:w-full max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 [&>button:last-child]:hidden"
       >
         {/* ---- header: who, when, where it stands; always visible ---- */}
         <div className="flex items-start gap-3 border-b bg-background px-4 py-3">
@@ -1688,7 +1688,7 @@ function EditOrderDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("edit")} · {order.number}</DialogTitle>
         </DialogHeader>

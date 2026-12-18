@@ -136,10 +136,9 @@ export interface PricedOption {
   price: number;
 }
 
-/** A profile colour: `price` per m², `sash` per m² for a sash inside a sash, `tiltTurn` per m² for a tilt-and-turn (0 = not priced). */
+/** A profile colour: `price` per m², `sash` per m² for a sash inside a sash (0 = not priced). */
 export interface ProfileOption extends PricedOption {
   sash: number;
-  tiltTurn: number;
 }
 
 /** دوران on a window: none, fixed or moving; priced per window, not per m². */
@@ -165,6 +164,8 @@ export interface PriceList {
   /** Extra per m² by glass colour: `price` for single glass, `double` for double. */
   glassColors: GlassOption[];
   georgianPrice: number;
+  /** Tilt-and-turn, per m² on top of the colour's price, the same for every colour (0 = not priced). */
+  tiltTurnPrice: number;
   /** Extra per m² for plissé mesh. */
   /** Plissé, one handle, per m² on top. */
   plissePrice: number;
@@ -201,7 +202,7 @@ export interface TypeDefaults {
   mesh?: MeshType | "";
   /** Priced at the colour's ضلفة داخل ضلفة price (see isSashType). */
   sashInSash?: boolean;
-  /** Priced at the colour's مفصلي قلاب price (see isTiltTurnType). */
+  /** Priced at the colour's price plus the list's مفصلي قلاب extra (see isTiltTurnType). */
   tiltTurn?: boolean;
   turn?: TurnType | "";
 }
