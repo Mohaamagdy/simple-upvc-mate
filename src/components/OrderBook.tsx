@@ -3,8 +3,8 @@ import { CustomerPicker } from "@/components/CustomerPicker";
 import { quoteConfig } from "@/lib/quote";
 import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
-import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Bot, Download, Eye, FileText, PencilRuler, Plus, Printer, Trash2, Upload, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
@@ -156,6 +156,9 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const [builderOpen, setBuilderOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // A quotation opens as its own page (where it is edited, with its log); a job opens its card.
+  const openView = (id: string) => (quotes ? void navigate({ to: "/quotations/$id", params: { id } }) : setViewId(id));
   const [drawingsId, setDrawingsId] = useState<string | null>(null);
   const drawingsOrder = orders.find((o) => o.id === drawingsId) ?? null;
   const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
@@ -294,7 +297,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   </div>
                 </div>
                 <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                  <Button size="sm" variant="outline" onClick={() => openView(order.id)}>
                     <Eye className="h-4 w-4 me-1" /> {t("view")}
                   </Button>
                   <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="short" />
@@ -368,7 +371,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                     </td>
                     <td className="p-3">
                       <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                        <Button size="sm" variant="outline" onClick={() => openView(order.id)}>
                           <Eye className="h-4 w-4 me-1" /> {t("view")}
                         </Button>
                         <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="icon" />
@@ -398,10 +401,10 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       )}
       {quotes && <NewDocumentSetDialog open={open} setOpen={setOpen} />}
       {quotes && (
-        <QuotationBuilder open={builderOpen} setOpen={setBuilderOpen} onSaved={(id) => setViewId(id)} />
+        <QuotationBuilder open={builderOpen} setOpen={setBuilderOpen} onSaved={openView} />
       )}
       {!quotes && !isSales && <NewDocumentSetDialog open={legacyOpen} setOpen={setLegacyOpen} legacy />}
-      <DocumentSetDetail id={viewId} onClose={() => setViewId(null)} />
+      {!quotes && <DocumentSetDetail id={viewId} onClose={() => setViewId(null)} />}
     </div>
   );
 }
@@ -861,7 +864,32 @@ function DocumentUploader({
   );
 }
 
-function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
+/** The card as a dialog, or (on a quotation's own page) as a panel in the page. */
+function CardShell({ inline, onClose, children }: { inline: boolean; onClose: () => void; children: ReactNode }) {
+  if (inline) {
+    return (
+      <div data-order-card data-inline className="card-surface flex flex-col gap-0 overflow-hidden p-0">
+        {children}
+      </div>
+    );
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        data-order-card
+        className="flex max-h-[92dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:w-full max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 [&>button:last-child]:hidden"
+      >
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * A quotation's or job's steps, money, files and actions. `inline`: inside the
+ * quotation's own page, which shows the lines, the customer and the log itself.
+ */
+export function DocumentSetDetail({ id, onClose, inline = false }: { id: string | null; onClose: () => void; inline?: boolean }) {
   const t = useT();
   const lang = useLang();
   const s = useStore((state) => state);
@@ -1147,12 +1175,9 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         canEdit={canEditDrawings(order, profile?.role)}
       />
     )}
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        data-order-card
-        className="flex max-h-[92dvh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:w-full max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 [&>button:last-child]:hidden"
-      >
+    <CardShell inline={inline} onClose={onClose}>
         {/* ---- header: who, when, where it stands; always visible ---- */}
+        {!inline && (
         <div className="flex items-start gap-3 border-b bg-background px-4 py-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1175,6 +1200,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             <X className="h-6 w-6" />
           </Button>
         </div>
+        )}
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {/* ---- next step ---- */}
@@ -1552,7 +1578,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             </section>
           )}
 
-          {order.statusHistory.length > 0 && (
+          {!inline && order.statusHistory.length > 0 && (
             <section>
               <button type="button" data-timeline-toggle className="text-xs text-primary underline-offset-2 hover:underline" onClick={() => setShowTimeline((v) => !v)}>
                 {t("timelineShow")} ({order.statusHistory.length}) {showTimeline ? "▲" : "▼"}
@@ -1584,8 +1610,9 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
           )}
           <div className="flex flex-wrap gap-2">
             {/* Jobs keep the print buttons here too; quotations have them on the list. */}
-            {!quote && <QuoteDocButtons order={order} onDrawings={() => setDrawingsOpen(true)} />}
-            {order.status !== "rejected" && (!isSales || order.status === "quotation") && (
+            {(!quote || inline) && <QuoteDocButtons order={order} onDrawings={() => setDrawingsOpen(true)} />}
+            {/* On its page an app quotation is edited in the page itself. */}
+            {order.status !== "rejected" && (!isSales || order.status === "quotation") && !(inline && order.quote && order.status === "quotation") && (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>{t("edit")}</Button>
             )}
           </div>
@@ -1596,8 +1623,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
         ) : (
           <EditOrderDialog order={order} open={editing} setOpen={setEditing} locked={locked} />
         )}
-      </DialogContent>
-    </Dialog>
+    </CardShell>
     </>
   );
 }
@@ -1628,6 +1654,8 @@ function EditOrderDialog({
   const [openingCost, setOpeningCost] = useState(order.openingCost ?? 0);
   const { profile } = useAuth();
   const isMoney = profile?.role === "partner" || profile?.role === "accountant";
+  // A confirmed quotation (now an order) keeps its customer and figures (0062 QUOTE_LOCKED).
+  const quoteFrozen = !!order.quote?.lines?.length && order.status !== "quotation";
 
   // Re-sync the form whenever a different order is opened for editing.
   useMemo(() => {
@@ -1668,12 +1696,9 @@ function EditOrderDialog({
     }
     try {
       await updateOrder(order.id, {
-        customerId,
+        ...(quoteFrozen ? {} : { customerId, itemCount, totalArea, total: totalAmount }),
         date,
         expectedDate: expectedDate || null,
-        itemCount,
-        totalArea,
-        total: totalAmount,
         materialBudget,
         notes,
         ...(isMoney && openingPaid !== (order.openingPaid ?? 0) ? { openingPaid } : {}),
@@ -1708,7 +1733,7 @@ function EditOrderDialog({
                 <Label>{t("customer")}</Label>
                 <QuickAddCustomer onCreated={setCustomerId} />
               </div>
-              <Select value={customerId} onValueChange={setCustomerId}>
+              <Select value={customerId} onValueChange={setCustomerId} disabled={quoteFrozen}>
                 <SelectTrigger><SelectValue placeholder={t("chooseCustomer")} /></SelectTrigger>
                 <SelectContent>
                   {customers.map((customer) => (
@@ -1729,15 +1754,15 @@ function EditOrderDialog({
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <Label>{t("numItems")}</Label>
-              <Input type="number" min="0" value={itemCount} onChange={(e) => setItemCount(Number(e.target.value))} />
+              <Input type="number" min="0" disabled={quoteFrozen} value={itemCount} onChange={(e) => setItemCount(Number(e.target.value))} />
             </div>
             <div>
               <Label>{t("totalAreaField")}</Label>
-              <Input type="number" min="0" step="0.01" value={totalArea} onChange={(e) => setTotalArea(Number(e.target.value))} />
+              <Input type="number" min="0" step="0.01" disabled={quoteFrozen} value={totalArea} onChange={(e) => setTotalArea(Number(e.target.value))} />
             </div>
             <div>
               <Label>{t("totalAmount")}</Label>
-              <Input type="number" min="0" step="0.01" value={totalAmount} onChange={(e) => setTotalAmount(Number(e.target.value))} />
+              <Input type="number" min="0" step="0.01" disabled={quoteFrozen} value={totalAmount} onChange={(e) => setTotalAmount(Number(e.target.value))} />
             </div>
           </div>
           {isMoney && (order.status !== "quotation" || (order.openingPaid ?? 0) > 0) && (

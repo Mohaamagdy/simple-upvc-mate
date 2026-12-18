@@ -256,6 +256,21 @@ export interface Order {
   productionEndedAt?: string | null;
   installationStartedAt?: string | null;
   installedAt?: string | null;
+  /** Drawings confirmed (0062): after this only a partner changes them; production needs it. */
+  drawingsConfirmedAt?: string | null;
+  drawingsConfirmedBy?: string | null;
+}
+
+/** One change to a quotation / order, from its audit trail (0062 order_log). */
+export interface OrderLogEntry {
+  id: number;
+  at: string;
+  actor: string | null;
+  actorName: string | null;
+  actorRole: string | null;
+  action: "insert" | "update" | "delete";
+  oldRow: Record<string, unknown> | null;
+  newRow: Record<string, unknown> | null;
 }
 
 /**

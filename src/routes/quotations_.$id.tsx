@@ -1,12 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { QuotationEditor } from "@/components/QuotationBuilder";
+import { QuotationPage } from "@/components/QuotationPage";
 
-/** Edit a quotation built in the app, while it is still a quotation (0034). */
+/**
+ * A quotation's own page: edited here while it is a quotation built in the app
+ * (0034), view only once it is an order (0062); its steps and its log below.
+ */
 export const Route = createFileRoute("/quotations_/$id")({
-  component: QuotationEditPage,
+  component: QuotationViewPage,
 });
 
-function QuotationEditPage() {
+function QuotationViewPage() {
   const { id } = Route.useParams();
-  return <QuotationEditor key={id} orderId={id} />;
+  return <QuotationPage key={id} id={id} />;
 }

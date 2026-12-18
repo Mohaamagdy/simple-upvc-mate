@@ -8,6 +8,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { addOrder, setCustomerReferrer, updateOrder } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
+import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import {
   MESH_TYPES,
@@ -28,6 +29,7 @@ import {
   newLine,
   profilesOf,
   quoteConfig,
+  quoteInMm,
   quoteTotals,
   totalDiscountPct,
 } from "@/lib/quote";
@@ -179,6 +181,9 @@ function DateField({ value, onChange, mobile }: { value: string; onChange: (v: s
   );
 }
 
+/** Each line's width and height (mm) and type: what the drawings are confirmed against (0062 quote_size_key). */
+const sizeKey = (q: Quote) => JSON.stringify(quoteInMm(q).lines.map((l) => [Number(l.width) || 0, Number(l.height) || 0, l.type]));
+
 export function QuotationEditor({ orderId }: { orderId?: string }) {
   const t = useT();
   const lang = useLang();
@@ -216,6 +221,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const [aiOpen, setAiOpen] = useState(false);
   /** The line whose shape (drawing) is being edited (0059). */
   const [shapeIdx, setShapeIdx] = useState<number | null>(null);
+  // Confirmed drawings (0062): only a partner changes a window's shape.
+  const shapesLocked = !!order?.drawingsConfirmedAt && !isPartner;
+  const openShape = (i: number) => (shapesLocked ? toast.error(t("drawingsLocked")) : setShapeIdx(i));
 
   const blank = (from: string): Quote => {
     const first = newLine(cfg, 1);
@@ -502,6 +510,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       return toast.error(`${tq("discountTooBig")} (${cfg.maxDiscountPct}%)`);
     if (quote.split.some((p) => p < 0) || Math.abs(quote.split[0] + quote.split[1] + quote.split[2] - 100) > 0.001)
       return toast.error(t("splitMust100"));
+    // A new size or type after the drawings were confirmed means they must be confirmed again (0062).
+    if (shapesLocked && order?.quote && sizeKey(quote) !== sizeKey(order.quote) && !(await confirmDialog(tq("sizeChangeUnconfirms")))) return;
     const fields = { customerId, date, notes, quote, total: totals.grandTotal, totalArea: totals.area, itemCount: totals.count };
     setSaving(true);
     try {
@@ -568,7 +578,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <td className="p-1 font-medium">
           <div className="flex flex-col items-center gap-0.5">
             <span>{l.poz}</span>
-            <WindowThumb line={l} size={28} onClick={() => setShapeIdx(i)} />
+            <WindowThumb line={l} size={28} onClick={() => openShape(i)} />
           </div>
         </td>
         <td className="p-1 align-top">
@@ -664,7 +674,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       <div key={i} className={`rounded-lg border border-border p-3 space-y-2 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <div className="flex items-center gap-2">
           <span className="w-6 shrink-0 text-center font-semibold">{l.poz}</span>
-          <WindowThumb line={l} size={30} onClick={() => setShapeIdx(i)} />
+          <WindowThumb line={l} size={30} onClick={() => openShape(i)} />
           <input
             data-qrow={i}
             className={`${cell} h-10 text-base`}

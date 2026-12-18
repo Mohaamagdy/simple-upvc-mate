@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { CheckCircle2, Eye, PenLine, Printer, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, CheckCircle2, Eye, Lock, PenLine, Printer, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
-import { setLineShapes } from "@/lib/db";
+import { confirmDrawings, setLineShapes } from "@/lib/db";
+import { useAuth } from "@/lib/auth";
+import { confirmDialog } from "@/lib/confirm";
+import { fmtDate } from "@/lib/format";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { printDrawings } from "@/lib/print-docs";
@@ -23,9 +26,18 @@ export const jobStarted = (status: Order["status"]) =>
   status === "in_production" || status === "ready_for_installation" || status === "installing" || status === "completed" || status === "cancelled";
 export const jobLockedFor = (o: Pick<Order, "status">, role: UserRole | undefined) => jobStarted(o.status) && role !== "partner";
 
-export const canEditDrawings = (o: Pick<Order, "status">, role: UserRole | undefined) =>
+/** Who may draw / change the drawings before they are confirmed (0059/0061), and so confirm them (0062). */
+const mayDraw = (o: Pick<Order, "status">, role: UserRole | undefined) =>
   !jobLockedFor(o, role) &&
   (role === "partner" || role === "accountant" || (role === "sales" && (o.status === "quotation" || o.status === "approved")));
+
+/** Confirmed drawings (0062): only a partner changes them. */
+export const canEditDrawings = (o: Pick<Order, "status" | "drawingsConfirmedAt">, role: UserRole | undefined) =>
+  mayDraw(o, role) && (!o.drawingsConfirmedAt || role === "partner");
+
+/** Whoever may draw may confirm, once; the database checks it again (confirm_drawings). */
+export const canConfirmDrawings = (o: Pick<Order, "status" | "quote" | "drawingsConfirmedAt">, role: UserRole | undefined) =>
+  hasDrawings(o) && !o.drawingsConfirmedAt && mayDraw(o, role);
 
 /**
  * Review every Poz's drawing before printing the drawings sheet: lines with
@@ -42,6 +54,9 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
   const [saving, setSaving] = useState(false);
   const [fixText, setFixText] = useState("");
   const [fix, setFix] = useState<ShapeFixes | null>(null);
+  const { profile } = useAuth();
+  const canConfirm = canConfirmDrawings(order, profile?.role);
+  const confirmed = !!order.drawingsConfirmedAt;
   const lines = order.quote?.lines ?? [];
   const issues = lines.map((l) => shapeProblems(l));
   const flagged = issues.filter((p) => p.length).length;
@@ -53,6 +68,19 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
       await setLineShapes(order.id, [{ i, shape: shape ?? null }]);
       toast.success(tq("shapeSaved"));
       setEditIdx(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!(await confirmDialog(tq("drawingsConfirmAsk")))) return;
+    setSaving(true);
+    try {
+      await confirmDrawings(order.id);
+      toast.success(tq("drawingsConfirmedMsg"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -94,8 +122,16 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" /> {tq("drawingsAllOk")}
                 </>
               )}
-              {!canEdit && <span className="ms-2 text-muted-foreground">· {tq("drawingsViewOnly")}</span>}
+              {!canEdit && (
+                <span className="ms-2 text-muted-foreground">
+                  · {confirmed && !jobStarted(order.status) ? tq("drawingsConfirmedViewOnly") : tq("drawingsViewOnly")}
+                </span>
+              )}
             </DialogDescription>
+            <div data-drawings-confirmed={confirmed ? "yes" : "no"} className={`flex items-center gap-1.5 text-sm font-medium ${confirmed ? "text-emerald-700" : "text-amber-700"}`}>
+              {confirmed ? <BadgeCheck className="h-4 w-4" /> : <Lock className="h-4 w-4 opacity-60" />}
+              {confirmed ? `${tq("drawingsConfirmedOn")} · ${fmtDate(order.drawingsConfirmedAt as string)}` : tq("drawingsNotConfirmedYet")}
+            </div>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 sm:px-6">
           {canEdit && (
@@ -205,6 +241,11 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
             <Button variant="outline" onClick={onClose}>
               {t("close")}
             </Button>
+            {canConfirm && (
+              <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => void confirm()}>
+                <BadgeCheck className="h-4 w-4 me-1" /> {tq("drawingsConfirm")}
+              </Button>
+            )}
             <Button
               data-drawings-print
               onClick={() => {

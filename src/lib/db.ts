@@ -43,6 +43,7 @@ import type {
   CompanyInfo,
   Quote,
   UserRole,
+  OrderLogEntry,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -616,6 +617,8 @@ export async function refreshAll(): Promise<void> {
     productionEndedAt: r.production_ended_at ?? null,
     installationStartedAt: r.installation_started_at ?? null,
     installedAt: r.installed_at ?? null,
+    drawingsConfirmedAt: r.drawings_confirmed_at ?? null,
+    drawingsConfirmedBy: r.drawings_confirmed_by ?? null,
   }));
 
   const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
@@ -1160,6 +1163,32 @@ export async function setLineShapes(id: string, shapes: { i: number; shape: obje
   const { error } = await supabase.rpc("set_line_shapes", { p_order: id, p_shapes: shapes });
   fail(error);
   await refreshAll();
+}
+
+/**
+ * Confirm a job's drawings (0062): from then on only a partner changes them,
+ * and the job may enter production. Whoever may change the drawings may confirm.
+ */
+export async function confirmDrawings(id: string) {
+  const { error } = await supabase.rpc("confirm_drawings", { p_order: id });
+  fail(error);
+  await refreshAll();
+}
+
+/** The change log of one quotation / order (0062), oldest first. */
+export async function fetchOrderLog(id: string): Promise<OrderLogEntry[]> {
+  const { data, error } = await supabase.rpc("order_log", { p_order: id });
+  fail(error);
+  return ((data ?? []) as any[]).map((r) => ({
+    id: Number(r.id),
+    at: r.at,
+    actor: r.actor ?? null,
+    actorName: r.actor_name ?? null,
+    actorRole: r.actor_role ?? null,
+    action: r.action,
+    oldRow: r.old_row ?? null,
+    newRow: r.new_row ?? null,
+  }));
 }
 
 /** Bring a rejected quotation back to life (the customer came back). */
