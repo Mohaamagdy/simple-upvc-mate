@@ -5,7 +5,7 @@ import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Bot, Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
+import { Bot, Download, Eye, FileText, PencilRuler, Plus, Printer, Trash2, Upload, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
   addOrder,
@@ -156,6 +156,8 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const [builderOpen, setBuilderOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const [drawingsId, setDrawingsId] = useState<string | null>(null);
+  const drawingsOrder = orders.find((o) => o.id === drawingsId) ?? null;
   const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
 
   // The header's "New quotation" button links here with #new.
@@ -256,7 +258,55 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
           <EmptyState>{t(quotes ? "noQuotationsYet" : "noOrdersYet")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
+        <>
+        {/* Phones: one card per job, the buttons under it. */}
+        <div className="space-y-2 sm:hidden" data-order-cards>
+          {sortedOrders.map((order) => {
+            const customer = customers.find((item) => item.id === order.customerId);
+            const age = ageDays(order.date);
+            return (
+              <div key={order.id} data-order-row={order.number} className="card-surface p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {order.number}
+                      {!quotes && isDelayed(order) && (
+                        <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">{t("delayed")}</span>
+                      )}
+                    </div>
+                    <div className="truncate text-sm">
+                      {customerName(order.customerId)}
+                      {customer?.customerNo ? <span className="ms-1 text-xs text-muted-foreground">#{customer.customerNo}</span> : null}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {fmtDate(order.date)}
+                      {quotes && order.status === "quotation" && (
+                        <span className={age > 14 ? "font-medium text-amber-600" : ""}> · {age === 0 ? t("todayShort") : `${age} ${t("daysShort")}`}</span>
+                      )}
+                      {!quotes && order.expectedDate && (
+                        <span className={isDelayed(order) ? "font-medium text-destructive" : ""}> · {t("expectedDate")}: {fmtDate(order.expectedDate)}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-end">
+                    <StatusBadge status={order.status} />
+                    <div className="mt-1 font-semibold tabular-nums">{fmtMoney(order.total)}</div>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                  <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                    <Eye className="h-4 w-4 me-1" /> {t("view")}
+                  </Button>
+                  <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="short" />
+                  {!isSales && order.status === "quotation" && (
+                    <Button size="sm" onClick={() => void approve(order)}>{t("approveOrder")}</Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="card-surface hidden overflow-x-auto sm:block">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -269,14 +319,12 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                 <th className="p-3 text-start">{t("area")}</th>
                 <th className="p-3 text-start">{t("amount")}</th>
                 <th className="p-3 text-start">{t("status")}</th>
-                <th className="p-3 text-start">{t("documents")}</th>
                 <th className="p-3 text-start" />
               </tr>
             </thead>
             <tbody>
               {sortedOrders.map((order) => {
                 const customer = customers.find((item) => item.id === order.customerId);
-                const attachments = order.attachments ?? [];
                 const age = ageDays(order.date);
                 return (
                   <tr key={order.id} className="border-t border-border">
@@ -319,20 +367,16 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                       )}
                     </td>
                     <td className="p-3">
-                      <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        <FileText className="h-3.5 w-3.5" /> {attachments.length}
-                      </span>
-                    </td>
-                    <td className="p-3">
                       <div className="flex justify-end gap-1">
+                        <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
+                          <Eye className="h-4 w-4 me-1" /> {t("view")}
+                        </Button>
+                        <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="icon" />
                         {!isSales && order.status === "quotation" && (
                           <Button size="sm" onClick={() => void approve(order)}>
                             {t("approveOrder")}
                           </Button>
                         )}
-                        <Button size="sm" variant="outline" onClick={() => setViewId(order.id)}>
-                          <Eye className="h-4 w-4 me-1" /> {t("view")}
-                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -341,8 +385,17 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
+      {drawingsOrder && (
+        <DrawingsSheet
+          order={drawingsOrder}
+          open
+          onClose={() => setDrawingsId(null)}
+          canEdit={canEditDrawings(drawingsOrder, profile?.role)}
+        />
+      )}
       {quotes && <NewDocumentSetDialog open={open} setOpen={setOpen} />}
       {quotes && (
         <QuotationBuilder open={builderOpen} setOpen={setBuilderOpen} onSaved={(id) => setViewId(id)} />
@@ -699,6 +752,51 @@ function NewDocumentSetDialog({
   );
 }
 
+const KIND_LABEL: Record<OrderAttachment["kind"], TKey> = {
+  quotation: "quotation",
+  drawing: "drawingKind",
+  materials: "materialsFile",
+  cutting: "cuttingFile",
+};
+
+/** Print the quotation (prices per line / average) and open the drawings sheet. */
+function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; onDrawings: () => void; look?: "full" | "short" | "icon" }) {
+  const t = useT();
+  const lang = useLang();
+  const s = useStore((st) => st);
+  if (!order.quote) return null;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" variant="outline" data-print-quote aria-label={t("printQuotation")} title={t("printQuotation")}>
+            <Printer className={`h-4 w-4 ${look === "icon" ? "" : "me-1"}`} />
+            {look !== "icon" && (look === "short" ? QUOTE_T[lang].quoteShort : t("printQuotation"))}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {(["lines", "average"] as const).map((mode) => (
+            <DropdownMenuItem
+              key={mode}
+              onSelect={() => {
+                if (!printQuotation(s, order, (k) => t(k as TKey), lang, mode)) toast.error(t("popupBlocked"));
+              }}
+            >
+              {QUOTE_T[lang][mode === "lines" ? "printLines" : "printAverage"]}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {hasDrawings(order) && (
+        <Button size="sm" variant="outline" data-drawings-btn onClick={onDrawings} aria-label={QUOTE_T[lang].drawings} title={QUOTE_T[lang].drawings}>
+          <PencilRuler className={`h-4 w-4 ${look === "icon" ? "" : "me-1"}`} />
+          {look !== "icon" && QUOTE_T[lang].drawings}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function DocumentUploader({
   attachments,
   kind,
@@ -715,8 +813,7 @@ function DocumentUploader({
   onRemove: (index: number) => void;
 }) {
   const t = useT();
-  const kindLabel = (k: OrderAttachment["kind"]) =>
-    k === "quotation" ? t("quotation") : t("drawingKind");
+  const kindLabel = (k: OrderAttachment["kind"]) => t(KIND_LABEL[k]);
   return (
     <div className="rounded-lg border border-dashed border-border p-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -801,7 +898,12 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
   );
   // Its share of the workshop's running cost (wages, rent, depreciation) by m².
   const opRate = useMemo(() => operatingRate(s).rate, [s]);
-  const [kind, setKind] = useState<OrderAttachment["kind"]>("quotation");
+  // Which kind the next picked file is (materials / cutting button).
+  const uploadKind = useRef<OrderAttachment["kind"]>("materials");
+  const [showPayForm, setShowPayForm] = useState(false);
+  const [showMatForm, setShowMatForm] = useState(false);
+  const [showCostDetails, setShowCostDetails] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
   const [payNote, setPayNote] = useState("");
@@ -849,8 +951,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     }
   };
   const attachments = order.attachments ?? [];
-  const kindLabel = (k: OrderAttachment["kind"]) =>
-    k === "quotation" ? t("quotation") : t("drawingKind");
+  const kindLabel = (k: OrderAttachment["kind"]) => t(KIND_LABEL[k]);
   const openingPaid = order.openingPaid ?? 0;
   const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0) + openingPaid;
   const remaining = order.total - paidTotal;
@@ -982,7 +1083,7 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     }
     try {
       for (const file of selected) {
-        await addOrderAttachment(order.id, file, kind);
+        await addOrderAttachment(order.id, file, uploadKind.current);
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -1008,6 +1109,30 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
     }
   };
 
+  const itemsCount = order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0);
+  const area = order.totalArea ?? 0;
+  const jobFiles = attachments.filter((a) => a.kind === "materials" || a.kind === "cutting");
+  const otherFiles = attachments.filter((a) => a.kind !== "materials" && a.kind !== "cutting");
+  const fileRow = (attachment: OrderAttachment) => (
+    <li key={attachment.id} data-file={attachment.kind} className="flex items-center justify-between gap-2 rounded-lg border p-2.5">
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium"><FileText className="me-1.5 inline h-4 w-4" />{attachment.name}</div>
+        <div className="mt-0.5 text-xs text-muted-foreground">{kindLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div>
+      </div>
+      <div className="flex shrink-0 gap-1">
+        <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button>
+        <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button>
+        <Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+      </div>
+    </li>
+  );
+  const stat = (label: string, value: string, cls = "") => (
+    <div className="rounded-lg border bg-background p-2.5">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={`mt-0.5 font-bold tabular-nums ${cls}`}>{value}</div>
+    </div>
+  );
+
   return (
     <>
     {drawingsOpen && (
@@ -1019,74 +1144,69 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
       />
     )}
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader><DialogTitle>{order.number}</DialogTitle></DialogHeader>
-
-        {/* ---- where this job stands, and what it can become next ---- */}
-        <div className="card-surface p-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">{t("status")}</span>
+      <DialogContent
+        data-order-card
+        className="flex max-h-[92vh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 [&>button:last-child]:hidden"
+      >
+        {/* ---- header: who, when, where it stands; always visible ---- */}
+        <div className="flex items-start gap-3 border-b bg-background px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <DialogTitle className="text-lg">{order.number}</DialogTitle>
               <StatusBadge status={order.status} />
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="mt-1 text-sm">
+              <span className="font-medium">{customer?.name ?? "—"}</span>
+              {customer?.customerNo ? <span className="ms-1 text-xs text-muted-foreground">#{customer.customerNo}</span> : null}
+              <ReferrerTag referrerId={customer?.referrerId} className="ms-1" />
+            </div>
+            {customer?.mobile && <div className="text-sm text-muted-foreground"><span dir="ltr">{customer.mobile}</span></div>}
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              {fmtDate(order.date)}
+              {order.expectedDate && <> · {t("expectedDate")}: {fmtDate(order.expectedDate)}</>}
+              {customer?.address && <> · {customer.address}</>}
+            </div>
+          </div>
+          <Button data-card-close size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={onClose} aria-label={t("close")}>
+            <X className="h-6 w-6" />
+          </Button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          {/* ---- next step ---- */}
+          {(order.status === "quotation" || order.status === "rejected" || (!isSales && NEXT_STATUS[order.status].length > 0)) && (
+            <div className="flex flex-wrap gap-2" data-card-steps>
               {/* Sales cannot move stages (advance_order_stage refuses them). */}
               {!isSales && NEXT_STATUS[order.status].map((step) => (
-                <Button
-                  key={step.to}
-                  size="sm"
-                  variant={step.to === "cancelled" ? "outline" : "default"}
-                  onClick={() => void moveTo(step.to)}
-                >
+                <Button key={step.to} size="sm" variant={step.to === "cancelled" ? "outline" : "default"} onClick={() => void moveTo(step.to)}>
                   {t(step.key)}
                 </Button>
               ))}
               {order.status === "quotation" && !rejecting && (
-                <Button size="sm" variant="outline" onClick={() => setRejecting(true)}>
-                  {t("rejectQuotation")}
-                </Button>
+                <Button size="sm" variant="outline" onClick={() => setRejecting(true)}>{t("rejectQuotation")}</Button>
               )}
               {order.status === "rejected" && (
-                <Button size="sm" variant="outline" onClick={() => void reopen()}>
-                  {t("reopenQuotation")}
-                </Button>
-              )}
-              {NEXT_STATUS[order.status].length === 0 && order.status !== "rejected" && (
-                <span className="text-xs text-muted-foreground">
-                  {t(order.status)}
-                </span>
+                <Button size="sm" variant="outline" onClick={() => void reopen()}>{t("reopenQuotation")}</Button>
               )}
             </div>
-          </div>
-
+          )}
           {order.status === "rejected" && order.rejectionReason && (
-            <p className="mt-2 text-sm">
+            <p className="text-sm">
               <span className="text-muted-foreground">{t("rejectionReason")}: </span>
               <span className="font-medium text-destructive">{order.rejectionReason}</span>
             </p>
           )}
-
           {rejecting && (
-            <div className="mt-3 rounded-lg border border-destructive/30 p-3">
+            <div className="rounded-lg border border-destructive/30 p-3">
               <Label>{t("rejectionReason")}</Label>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {LOST_REASONS.map((r) => (
-                  <Button
-                    key={r}
-                    size="sm"
-                    variant={rejectReason === r ? "default" : "outline"}
-                    onClick={() => setRejectReason(r)}
-                  >
+                  <Button key={r} size="sm" variant={rejectReason === r ? "default" : "outline"} onClick={() => setRejectReason(r)}>
                     {t(`reason_${r}` as TKey)}
                   </Button>
                 ))}
               </div>
-              <Input
-                className="mt-2"
-                value={rejectNote}
-                onChange={(e) => setRejectNote(e.target.value)}
-                placeholder={t("notes")}
-              />
+              <Input className="mt-2" value={rejectNote} onChange={(e) => setRejectNote(e.target.value)} placeholder={t("notes")} />
               <p className="mt-2 text-xs text-muted-foreground">{t("rejectHint")}</p>
               <div className="mt-2 flex justify-end gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setRejecting(false)}>{t("cancel")}</Button>
@@ -1095,426 +1215,377 @@ function DocumentSetDetail({ id, onClose }: { id: string | null; onClose: () => 
             </div>
           )}
 
-          {order.status === "quotation" && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t("quotationNotRevenue")}
-            </p>
+          {/* ---- the numbers, once ---- */}
+          <div data-card-summary>
+            <div className={`grid gap-2 text-sm ${showPayments ? "grid-cols-3" : "grid-cols-1 sm:grid-cols-3"}`}>
+              {stat(t("total"), fmtMoney(order.total))}
+              {showPayments && stat(t("paid"), fmtMoney(paidTotal), "text-green-600")}
+              {showPayments && stat(t("remaining"), fmtMoney(remaining), remaining > 0 ? "text-orange-600" : "text-green-600")}
+            </div>
+            {(itemsCount > 0 || area > 0) && (
+              <div className="mt-1.5 text-xs text-muted-foreground" data-card-size>
+                {itemsCount > 0 && <>{itemsCount} {t("itemsShort")}</>}
+                {itemsCount > 0 && area > 0 && " · "}
+                {area > 0 && <>{area} m²</>}
+              </div>
+            )}
+            {order.notes && <p className="mt-2 text-sm text-muted-foreground">{order.notes}</p>}
+          </div>
+
+          {(order.productionStartedAt || order.installedAt) && (
+            <div className="grid grid-cols-3 gap-2 text-sm">
+              {stat(t("productionTime"), fmtDuration(productionTime(order)))}
+              {stat(t("endedAt"), order.productionEndedAt ? fmtDate(order.productionEndedAt) : "—")}
+              {stat(t("installedAt"), order.installedAt ? fmtDate(order.installedAt) : "—")}
+            </div>
+          )}
+
+          {/* ---- payments ---- */}
+          {!showPayments && order.status === "quotation" ? (
+            <Button size="sm" variant="outline" onClick={() => { setShowDeposit(true); setShowPayForm(true); }}>
+              <Plus className="h-4 w-4 me-1" /> {t("recordDeposit")}
+            </Button>
+          ) : showPayments && (
+            <section data-card-payments>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="font-semibold">{t("payments")}</h2>
+                {!showPayForm && (
+                  <Button size="sm" variant="outline" data-pay-open onClick={() => setShowPayForm(true)}>
+                    <Plus className="h-4 w-4 me-1" /> {t("showForm")}
+                  </Button>
+                )}
+              </div>
+              {openingPaid > 0 && (
+                <div className="mb-2 flex items-center justify-between rounded-lg border border-dashed p-2.5 text-sm">
+                  <span className="text-muted-foreground">{t("openingPaid")}</span>
+                  <span className="font-medium">{fmtMoney(openingPaid)}</span>
+                </div>
+              )}
+              {showPayForm && (
+                <div className="mb-3 rounded-lg border p-3" data-pay-form>
+                  <div className="grid gap-2 sm:grid-cols-4">
+                    <div>
+                      <Label>{t("amount")}</Label>
+                      <Input type="number" min="0" step="0.01" value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
+                    </div>
+                    <div>
+                      <Label>{t("date")}</Label>
+                      <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+                    </div>
+                    {!isSales && (
+                      <div>
+                        <AccountSelect label={t("receivedIn")} value={payAccount} onChange={setPayAccount} />
+                      </div>
+                    )}
+                    <div className={isSales ? "sm:col-span-2" : ""}>
+                      <Label>{t("notes")}</Label>
+                      <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder={t("notePlaceholder")} />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-3">
+                    <p className="text-xs text-muted-foreground">{isSales ? t("paymentPendingNote") : ""}</p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="ghost" onClick={() => setShowPayForm(false)}>{t("cancel")}</Button>
+                      <Button size="sm" onClick={addPayment}>
+                        <Plus className="h-4 w-4 me-1" /> {isSales ? t("recordPaymentForReview") : t("addPayment")}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {orderRequests.length > 0 && (
+                <ul className="mb-2 space-y-2">
+                  {orderRequests.map((p) => <PaymentRequestRow key={p.id} payment={p} />)}
+                </ul>
+              )}
+              {orderPayments.length === 0 ? (
+                orderRequests.length === 0 && <div className="rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
+              ) : (
+                <ul className="space-y-2">
+                  {orderPayments.map((p) => (
+                    <li key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-sm">
+                      <div className="min-w-0">
+                        <div className="font-medium">{fmtMoney(p.amount)}</div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">
+                          {fmtDate(p.date)} · {p.accountId ? (accounts.find((a) => a.id === p.accountId)?.name ?? "—") : t("noAccount")}
+                          {p.note ? ` · ${p.note}` : ""}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {p.receiptNo && (
+                          <Button size="sm" variant="outline" onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}>
+                            <Printer className="h-3.5 w-3.5 me-1" /> {t("receiptNo")} {p.receiptNo}
+                          </Button>
+                        )}
+                        {!isSales && (
+                          <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {/* ---- materials and cost (jobs only, never sales) ---- */}
+          {!isSales && !quote && (
+            <section data-card-materials>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="font-semibold">{t("materialsUsed")}</h2>
+                {!showMatForm && inventory.length > 0 && (
+                  <Button size="sm" variant="outline" data-mat-open onClick={() => setShowMatForm(true)}>
+                    <Plus className="h-4 w-4 me-1" /> {t("issueMaterialOpen")}
+                  </Button>
+                )}
+              </div>
+              <PendingForOrder orderId={order.id} customerName={customer?.name ?? ""} />
+              <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                {stat(t("jobTotalCost"), fmtMoney(cost.spent))}
+                {stat(t("expected"), cost.budget > 0 ? fmtMoney(cost.budget) : "—")}
+                {stat(t("grossProfit"), fmtMoney(cost.grossProfit), cost.grossProfit >= 0 ? "text-success" : "text-destructive")}
+                {stat(t("margin"), cost.spent === 0 ? t("noCostsYet") : `${(cost.grossMargin * 100).toFixed(0)}%`, cost.spent === 0 ? "text-sm font-medium text-muted-foreground" : "")}
+              </div>
+              {(() => {
+                const op = jobOperatingCost(order, opRate, cost.grossProfit);
+                if (!op) return null;
+                return (
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-sm" data-order-op>
+                    <div className="rounded-lg border p-2.5">
+                      <div className="text-xs text-muted-foreground">
+                        {t("jobOperating")} · {op.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(opRate ?? 0)}
+                      </div>
+                      <div className="font-semibold">{fmtMoney(op.operating)}</div>
+                    </div>
+                    <div className="rounded-lg border p-2.5">
+                      <div className="text-xs text-muted-foreground">{t("jobNetProfit")}</div>
+                      <div className={`font-semibold ${op.netProfit < 0 ? "text-destructive" : "text-success"}`}>
+                        {fmtMoney(op.netProfit)} · {(op.netMargin * 100).toFixed(0)}%
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+              {cost.overBudget && (
+                <div className="card-surface mt-2 border-warning/40 p-3 text-sm">
+                  {t("overBudgetMsg")} ({fmtMoney(cost.materialsCost + cost.directPurchasesCost - cost.serviceCost)} {t("vs")} {fmtMoney(cost.budget)}).
+                </div>
+              )}
+              <button type="button" data-cost-details className="mt-2 text-xs text-primary underline-offset-2 hover:underline" onClick={() => setShowCostDetails((v) => !v)}>
+                {t("costDetails")} {showCostDetails ? "▲" : "▼"}
+              </button>
+              {showCostDetails && (
+                <div className="mt-2 space-y-2">
+                  {(order.openingCost ?? 0) > 0 && (
+                    <div data-opening-cost className="flex items-center justify-between rounded-lg border border-dashed p-2.5 text-sm">
+                      <span className="text-muted-foreground">{t("openingCost")}</span>
+                      <span className="font-semibold">{fmtMoney(order.openingCost ?? 0)}</span>
+                    </div>
+                  )}
+                  {/* Where the cost came from (0023). */}
+                  <div className="grid gap-2 text-sm sm:grid-cols-3">
+                    <div className="rounded-lg border p-2.5">
+                      <div className="text-xs text-muted-foreground">{t("costFromStock")}</div>
+                      <div className="font-semibold">{fmtMoney(cost.materialsCost)}</div>
+                    </div>
+                    <div className="rounded-lg border p-2.5">
+                      <div className="text-xs text-muted-foreground">{t("costDirectPurchases")}</div>
+                      <div className="font-semibold">{fmtMoney(cost.directPurchasesCost)}</div>
+                      {cost.directPurchases.length > 0 && (
+                        <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                          {cost.directPurchases.map((l, i) => (
+                            <li key={`${l.purchaseId}-${i}`}>
+                              {l.description} · {l.quantity} × {fmtMoney(l.price)} · {s.suppliers.find((x) => x.id === l.supplierId)?.name ?? ""} · {fmtDate(l.date)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="rounded-lg border p-2.5">
+                      <div className="text-xs text-muted-foreground">{t("costJobExpenses")}</div>
+                      <div className="font-semibold">{fmtMoney(cost.expensesCost)}</div>
+                      {cost.expenses.length > 0 && (
+                        <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                          {cost.expenses.map((e) => (
+                            <li key={e.id}>{e.category}{e.description ? ` — ${e.description}` : ""} · {fmtMoney(e.amount)} · {fmtDate(e.date)}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {inventory.length === 0 ? (
+                <div className="mt-2 rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("addItemsFirst")}</div>
+              ) : showMatForm && (
+                <div className="mt-3 rounded-lg border p-3" data-mat-form>
+                  <div className="grid gap-2 sm:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <Label>{t("material")}</Label>
+                      <Select value={matItem} onValueChange={setMatItem}>
+                        <SelectTrigger>
+                          <SelectValue placeholder={t("chooseMaterial")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {pick.mine.map((i) => (
+                            <SelectItem key={i.id} value={i.id}>
+                              {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile || t("generalShort")} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
+                            </SelectItem>
+                          ))}
+                          {pick.others.length > 0 && (
+                            <SelectGroup>
+                              <SelectLabel>{t("otherProfiles")}</SelectLabel>
+                              {pick.others.map((i) => (
+                                <SelectItem key={i.id} value={i.id}>
+                                  {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          )}
+                        </SelectContent>
+                      </Select>
+                      {otherProfile(inventory.find((i) => i.id === matItem), jobProfs) && (
+                        <div className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-profile-warn>
+                          {t("profileMismatch")
+                            .replace("{job}", [...jobProfs].join(" / "))
+                            .replace("{item}", inventory.find((i) => i.id === matItem)?.profile ?? "")}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <Label>
+                        {t("quantity")}
+                        {inventory.find((i) => i.id === matItem)?.unit ? ` (${inventory.find((i) => i.id === matItem)?.unit})` : ""}
+                      </Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        data-f="matQty"
+                        step={inventory.find((i) => i.id === matItem)?.unit === BAR ? 1 : 0.001}
+                        value={matQty}
+                        onChange={(e) => setMatQty(Number(e.target.value))}
+                      />
+                    </div>
+                    <div>
+                      <Label>{t("notes")}</Label>
+                      <Input value={matNote} onChange={(e) => setMatNote(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setShowMatForm(false)}>{t("cancel")}</Button>
+                    <Button size="sm" onClick={issueMaterial}>
+                      <Plus className="h-4 w-4 me-1" /> {t("issueToOrder")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {cost.materials.length === 0 ? (
+                <div className="mt-2 rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("noMaterialYet")}</div>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {cost.materials.map((m) => {
+                    const item = inventory.find((i) => i.id === m.itemId);
+                    return (
+                      <li key={m.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 text-sm">
+                        <div className="min-w-0">
+                          <div className="font-medium">{item?.name ?? "—"} · {fmtQty(item, m.quantity)}</div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {fmtDate(m.date)} · {fmtMoney(m.unitCost)} {t("each")} · {fmtMoney(m.quantity * m.unitCost)}
+                            {m.note ? ` · ${m.note}` : ""}
+                          </div>
+                        </div>
+                        <Button size="icon" variant="ghost" onClick={() => void removeMaterial(m.id)} aria-label={t("returnToStock")}>
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {/* ---- files: a job's materials / cutting files; a quotation uploaded as a file ---- */}
+          {(!quote || otherFiles.length > 0) && (
+            <section data-card-files>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">{quote ? t("attachedDocuments") : t("jobFiles")}</h2>
+                {!quote && (
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      ref={inputRef}
+                      className="hidden"
+                      type="file"
+                      data-file-input
+                      accept=".pdf,.xls,.xlsx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      multiple
+                      onChange={(event) => void addFiles(event.target.files)}
+                    />
+                    {(["materials", "cutting"] as const).map((k) => (
+                      <Button
+                        key={k}
+                        size="sm"
+                        variant="outline"
+                        data-attach={k}
+                        onClick={() => {
+                          uploadKind.current = k;
+                          inputRef.current?.click();
+                        }}
+                      >
+                        <Upload className="h-4 w-4 me-1" /> {t(k === "materials" ? "attachMaterials" : "attachCutting")}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {[...jobFiles, ...otherFiles].length === 0 ? (
+                <div className="rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("noJobFiles")}</div>
+              ) : (
+                <ul className="space-y-2">{[...jobFiles, ...otherFiles].map(fileRow)}</ul>
+              )}
+            </section>
           )}
 
           {order.statusHistory.length > 0 && (
-            <div className="mt-3 border-t border-border pt-3">
-              <div className="text-xs text-muted-foreground mb-2">{t("timeline")}</div>
-              <ul className="space-y-1 text-xs">
-                {[...order.statusHistory]
-                  .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
-                  .map((h, i) => (
-                    <li key={`${h.at}-${i}`} className="flex items-center gap-2">
-                      <StatusBadge status={h.status} />
-                      <span className="text-muted-foreground">{fmtDate(h.at)}</span>
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        <div className="grid gap-3 text-sm sm:grid-cols-2">
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("customer")}</div><div className="mt-1 font-semibold">{customer?.name ?? "—"} <ReferrerTag referrerId={customer?.referrerId} /></div><div className="mt-1 text-muted-foreground">{customer?.mobile || t("noMobile")}</div><div className="text-muted-foreground">{customer?.address}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("orderDate")}</div><div className="mt-1 font-semibold">{fmtDate(order.date)}</div>{order.expectedDate && <div className="mt-1 text-xs text-muted-foreground">{t("expectedDate")}: {fmtDate(order.expectedDate)}</div>}{order.notes && <div className="mt-3 text-muted-foreground">{order.notes}</div>}</div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("items")}</div><div className="mt-1 text-lg font-bold">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("area")}</div><div className="mt-1 text-lg font-bold">{order.totalArea ?? 0} m²</div></div>
-          <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("totalAmount")}</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
-        </div>
-
-        {(order.productionStartedAt || order.installedAt) && (
-          <div className="card-surface p-3 mt-3 grid gap-2 sm:grid-cols-3 text-sm">
-            <div>
-              <div className="text-xs text-muted-foreground">{t("productionTime")}</div>
-              <div className="mt-1 font-semibold">
-                {fmtDuration(productionTime(order))}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">{t("endedAt")}</div>
-              <div className="mt-1 font-semibold">
-                {order.productionEndedAt ? fmtDate(order.productionEndedAt) : "—"}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">{t("installedAt")}</div>
-              <div className="mt-1 font-semibold">
-                {order.installedAt ? fmtDate(order.installedAt) : "—"}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {!showPayments && order.status === "quotation" && (
-          <div className="mt-4 flex justify-end">
-            <Button size="sm" variant="outline" onClick={() => setShowDeposit(true)}>
-              <Plus className="h-4 w-4 me-1" /> {t("recordDeposit")}
-            </Button>
-          </div>
-        )}
-
-        {showPayments && (
-        <div className="mt-4">
-          <h2 className="mb-2 font-semibold">{t("payments")}</h2>
-          <div className="grid grid-cols-3 gap-3 text-sm mb-3">
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("paid")}</div><div className="mt-1 text-lg font-bold text-green-600">{fmtMoney(paidTotal)}</div></div>
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("remaining")}</div><div className={`mt-1 text-lg font-bold ${remaining > 0 ? "text-orange-600" : "text-green-600"}`}>{fmtMoney(remaining)}</div></div>
-            <div className="card-surface p-3"><div className="text-xs text-muted-foreground">{t("total")}</div><div className="mt-1 text-lg font-bold">{fmtMoney(order.total)}</div></div>
-          </div>
-
-          {openingPaid > 0 && (
-            <div className="mb-3 flex items-center justify-between rounded-lg border border-dashed p-3 text-sm">
-              <span className="text-muted-foreground">{t("openingPaid")}</span>
-              <span className="font-medium">{fmtMoney(openingPaid)}</span>
-            </div>
-          )}
-
-          <div className="rounded-lg border p-3 mb-3">
-            <div className="grid gap-2 sm:grid-cols-4">
-              <div className="sm:col-span-1">
-                <Label>{t("amount")}</Label>
-                <Input type="number" min="0" step="0.01" value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
-              </div>
-              <div className="sm:col-span-1">
-                <Label>{t("date")}</Label>
-                <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
-              </div>
-              {!isSales && (
-                <div className="sm:col-span-1">
-                  <AccountSelect
-                    label={t("receivedIn")}
-                    value={payAccount}
-                    onChange={setPayAccount}
-                  />
-                </div>
-              )}
-              <div className={isSales ? "sm:col-span-2" : "sm:col-span-1"}>
-                <Label>{t("notes")}</Label>
-                <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder={t("notePlaceholder")} />
-              </div>
-            </div>
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="text-xs text-muted-foreground">
-                {isSales ? t("paymentPendingNote") : ""}
-              </p>
-              <Button size="sm" onClick={addPayment}>
-                <Plus className="h-4 w-4 me-1" /> {isSales ? t("recordPaymentForReview") : t("addPayment")}
-              </Button>
-            </div>
-          </div>
-
-          {orderRequests.length > 0 && (
-            <ul className="space-y-2 mb-3">
-              {orderRequests.map((p) => (
-                <PaymentRequestRow key={p.id} payment={p} />
-              ))}
-            </ul>
-          )}
-
-          {orderPayments.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
-          ) : (
-            <ul className="space-y-2">
-              {orderPayments.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-                  <div className="min-w-0">
-                    <div className="font-medium">{fmtMoney(p.amount)}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {fmtDate(p.date)}
-                      {" · "}
-                      {p.accountId
-                        ? (accounts.find((a) => a.id === p.accountId)?.name ?? "—")
-                        : t("noAccount")}
-                      {p.note ? ` · ${p.note}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {p.receiptNo && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}
-                      >
-                        <Printer className="h-3.5 w-3.5 me-1" /> {t("receiptNo")} {p.receiptNo}
-                      </Button>
-                    )}
-                    {!isSales && (
-                      <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        )}
-
-        {!isSales && !quote && (
-        <div className="mt-4">
-          <h2 className="mb-2 font-semibold">{t("materialsUsed")}</h2>
-          <PendingForOrder
-            orderId={order.id}
-            customerName={s.customers.find((c) => c.id === order.customerId)?.name ?? ""}
-          />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm mb-3">
-            <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">{t("jobTotalCost")}</div>
-              <div className="mt-1 text-lg font-bold">{fmtMoney(cost.spent)}</div>
-            </div>
-            <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">{t("expected")}</div>
-              <div className="mt-1 text-lg font-bold">
-                {cost.budget > 0 ? fmtMoney(cost.budget) : "—"}
-              </div>
-            </div>
-            <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">{t("grossProfit")}</div>
-              <div
-                className={`mt-1 text-lg font-bold ${
-                  cost.grossProfit >= 0 ? "text-success" : "text-destructive"
-                }`}
-              >
-                {fmtMoney(cost.grossProfit)}
-              </div>
-            </div>
-            <div className="card-surface p-3">
-              <div className="text-xs text-muted-foreground">{t("margin")}</div>
-              <div className="mt-1 text-lg font-bold">
-                {cost.spent === 0 ? (
-                  <span className="text-sm font-medium text-muted-foreground">{t("noCostsYet")}</span>
-                ) : (
-                  `${(cost.grossMargin * 100).toFixed(0)}%`
-                )}
-              </div>
-            </div>
-          </div>
-
-          {(() => {
-            const op = jobOperatingCost(order, opRate, cost.grossProfit);
-            if (!op) return null;
-            return (
-              <div className="mb-3 grid grid-cols-2 gap-3 text-sm" data-order-op>
-                <div className="rounded-lg border p-2.5">
-                  <div className="text-xs text-muted-foreground">
-                    {t("jobOperating")} · {op.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(opRate ?? 0)}
-                  </div>
-                  <div className="font-semibold">{fmtMoney(op.operating)}</div>
-                </div>
-                <div className="rounded-lg border p-2.5">
-                  <div className="text-xs text-muted-foreground">{t("jobNetProfit")}</div>
-                  <div className={`font-semibold ${op.netProfit < 0 ? "text-destructive" : "text-success"}`}>
-                    {fmtMoney(op.netProfit)} · {(op.netMargin * 100).toFixed(0)}%
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          {(order.openingCost ?? 0) > 0 && (
-            <div data-opening-cost className="mb-2 flex items-center justify-between rounded-lg border border-dashed p-2.5 text-sm">
-              <span className="text-muted-foreground">{t("openingCost")}</span>
-              <span className="font-semibold">{fmtMoney(order.openingCost ?? 0)}</span>
-            </div>
-          )}
-          {/* Where the cost came from (0023). */}
-          <div className="mb-3 grid gap-2 text-sm sm:grid-cols-3">
-            <div className="rounded-lg border p-2.5">
-              <div className="text-xs text-muted-foreground">{t("costFromStock")}</div>
-              <div className="font-semibold">{fmtMoney(cost.materialsCost)}</div>
-            </div>
-            <div className="rounded-lg border p-2.5">
-              <div className="text-xs text-muted-foreground">{t("costDirectPurchases")}</div>
-              <div className="font-semibold">{fmtMoney(cost.directPurchasesCost)}</div>
-              {cost.directPurchases.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                  {cost.directPurchases.map((l, i) => (
-                    <li key={`${l.purchaseId}-${i}`}>
-                      {l.description} · {l.quantity} × {fmtMoney(l.price)} ·{" "}
-                      {s.suppliers.find((x) => x.id === l.supplierId)?.name ?? ""} · {fmtDate(l.date)}
-                    </li>
-                  ))}
+            <section>
+              <button type="button" data-timeline-toggle className="text-xs text-primary underline-offset-2 hover:underline" onClick={() => setShowTimeline((v) => !v)}>
+                {t("timelineShow")} ({order.statusHistory.length}) {showTimeline ? "▲" : "▼"}
+              </button>
+              {showTimeline && (
+                <ul className="mt-2 space-y-1 text-xs">
+                  {[...order.statusHistory]
+                    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+                    .map((h, i) => (
+                      <li key={`${h.at}-${i}`} className="flex items-center gap-2">
+                        <StatusBadge status={h.status} />
+                        <span className="text-muted-foreground">{fmtDate(h.at)}</span>
+                      </li>
+                    ))}
                 </ul>
               )}
-            </div>
-            <div className="rounded-lg border p-2.5">
-              <div className="text-xs text-muted-foreground">{t("costJobExpenses")}</div>
-              <div className="font-semibold">{fmtMoney(cost.expensesCost)}</div>
-              {cost.expenses.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                  {cost.expenses.map((e) => (
-                    <li key={e.id}>
-                      {e.category}{e.description ? ` — ${e.description}` : ""} · {fmtMoney(e.amount)} · {fmtDate(e.date)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          {cost.overBudget && (
-            <div className="card-surface border-warning/40 p-3 mb-3 text-sm">
-              {t("overBudgetMsg")}
-              {" "}({fmtMoney(cost.materialsCost + cost.directPurchasesCost - cost.serviceCost)} {t("vs")} {fmtMoney(cost.budget)}).
-            </div>
-          )}
-
-          {inventory.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-              {t("addItemsFirst")}
-            </div>
-          ) : (
-            <div className="rounded-lg border p-3 mb-3">
-              <div className="grid gap-2 sm:grid-cols-4">
-                <div className="sm:col-span-2">
-                  <Label>{t("material")}</Label>
-                  <Select value={matItem} onValueChange={setMatItem}>
-                    <SelectTrigger>
-                      <SelectValue placeholder={t("chooseMaterial")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {pick.mine.map((i) => (
-                        <SelectItem key={i.id} value={i.id}>
-                          {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile || t("generalShort")} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
-                        </SelectItem>
-                      ))}
-                      {pick.others.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>{t("otherProfiles")}</SelectLabel>
-                          {pick.others.map((i) => (
-                            <SelectItem key={i.id} value={i.id}>
-                              {i.itemCode ? `${i.itemCode} — ` : ""}{i.name} · {i.profile} — {fmtQty(i, i.quantity)} @ {fmtMoney(i.purchasePrice)}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )}
-                    </SelectContent>
-                  </Select>
-                  {otherProfile(inventory.find((i) => i.id === matItem), jobProfs) && (
-                    <div className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-profile-warn>
-                      {t("profileMismatch")
-                        .replace("{job}", [...jobProfs].join(" / "))
-                        .replace("{item}", inventory.find((i) => i.id === matItem)?.profile ?? "")}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <Label>
-                    {t("quantity")}
-                    {inventory.find((i) => i.id === matItem)?.unit ? ` (${inventory.find((i) => i.id === matItem)?.unit})` : ""}
-                  </Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    data-f="matQty"
-                    step={inventory.find((i) => i.id === matItem)?.unit === BAR ? 1 : 0.001}
-                    value={matQty}
-                    onChange={(e) => setMatQty(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <Label>{t("notes")}</Label>
-                  <Input value={matNote} onChange={(e) => setMatNote(e.target.value)} />
-                </div>
-              </div>
-              <div className="mt-3 flex justify-end">
-                <Button size="sm" onClick={issueMaterial}>
-                  <Plus className="h-4 w-4 me-1" /> {t("issueToOrder")}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {cost.materials.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-              {t("noMaterialYet")}
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {cost.materials.map((m) => {
-                const item = inventory.find((i) => i.id === m.itemId);
-                return (
-                  <li key={m.id} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-                    <div className="min-w-0">
-                      <div className="font-medium">
-                        {item?.name ?? "—"} · {fmtQty(item, m.quantity)}
-                      </div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        {fmtDate(m.date)} · {fmtMoney(m.unitCost)} {t("each")} ·{" "}
-                        {fmtMoney(m.quantity * m.unitCost)}
-                        {m.note ? ` · ${m.note}` : ""}
-                      </div>
-                    </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => void removeMaterial(m.id)}
-                      aria-label={t("returnToStock")}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
+            </section>
           )}
         </div>
-        )}
 
-        <div className="mt-4">
-          <h2 className="mb-2 font-semibold">{t("attachedDocuments")}</h2>
-          {attachments.length === 0 ? <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">{t("noDocumentsYet")}</div> : <ul className="space-y-2">{attachments.map((attachment) => <li key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><div className="truncate font-medium"><FileText className="me-2 inline h-4 w-4" />{attachment.name}</div><div className="mt-1 text-xs text-muted-foreground">{kindLabel(attachment.kind)} · {fileSize(attachment.size)} · {fmtDate(attachment.uploadedAt)}</div></div><div className="flex gap-1"><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button><Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button></div></li>)}</ul>}
-        </div>
-
-        <div className="mt-4"><DocumentUploader attachments={[]} kind={kind} inputRef={inputRef} onKindChange={setKind} onFiles={addFiles} onRemove={() => undefined} /></div>
-        <DialogFooter className="sm:justify-between">
+        {/* ---- actions; always visible ---- */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-background px-4 py-3">
           {!isSales ? (
-            <Button variant="ghost" onClick={() => void removeOrder()}>
+            <Button variant="ghost" size="sm" onClick={() => void removeOrder()}>
               <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
             </Button>
           ) : (
             <span />
           )}
           <div className="flex flex-wrap gap-2">
-            {hasDrawings(order) && (
-              <Button variant="outline" data-drawings-btn onClick={() => setDrawingsOpen(true)}>
-                <Printer className="h-4 w-4 me-1" /> {QUOTE_T[lang].drawings}
-              </Button>
-            )}
-            {order.quote && (
-              // Prices on every line, or only the average price per m² under them.
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline">
-                    <Printer className="h-4 w-4 me-1" /> {t("printQuotation")}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {(["lines", "average"] as const).map((mode) => (
-                    <DropdownMenuItem
-                      key={mode}
-                      onSelect={() => {
-                        if (!printQuotation(s, order, (k) => t(k as TKey), lang, mode)) toast.error(t("popupBlocked"));
-                      }}
-                    >
-                      {QUOTE_T[lang][mode === "lines" ? "printLines" : "printAverage"]}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+            {/* Jobs keep the print buttons here too; quotations have them on the list. */}
+            {!quote && <QuoteDocButtons order={order} onDrawings={() => setDrawingsOpen(true)} />}
             {order.status !== "rejected" && (!isSales || order.status === "quotation") && (
-              <Button variant="outline" onClick={() => setEditing(true)}>{t("edit")}</Button>
+              <Button variant="outline" size="sm" onClick={() => setEditing(true)}>{t("edit")}</Button>
             )}
-            <Button variant="outline" onClick={onClose}>{t("close")}</Button>
           </div>
-        </DialogFooter>
+        </div>
         {/* A quotation built in the app is edited line by line while it is still a quotation. */}
         {order.quote && order.status === "quotation" ? (
           <QuotationBuilder open={editing} setOpen={setEditing} order={order} />

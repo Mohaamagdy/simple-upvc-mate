@@ -1180,7 +1180,7 @@ export async function deleteOrder(id: string) {
 export async function addOrderAttachment(
   orderId: string,
   file: File,
-  kind: "quotation" | "drawing",
+  kind: OrderAttachment["kind"],
 ) {
   const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
   const path = `orders/${orderId}/${Date.now()}-${safeName}`;

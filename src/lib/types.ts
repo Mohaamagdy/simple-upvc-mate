@@ -212,7 +212,8 @@ export interface OrderAttachment {
   storagePath?: string;
   size: number;
   type: string;
-  kind: "quotation" | "drawing";
+  /** quotation: a quotation uploaded as a file; materials / cutting: job files (0060); drawing: old rows. */
+  kind: "quotation" | "drawing" | "materials" | "cutting";
   uploadedAt: string;
 }
 
