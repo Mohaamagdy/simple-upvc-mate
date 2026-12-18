@@ -375,6 +375,14 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
   for (const [w, n] of Object.entries(words)) if (t.includes(w)) out.sashes = n;
   // Tilt sashes: «جمب بعض» (side by side); «فوق بعض» is the usual.
   if (familyOf(type) === "tilt" && /(?:جمب|جنب|بجانب)\s*بعض/.test(t)) out.sideBySide = true;
+  // Sash in a sash: «الضلفة الصغيرة 60» = the small sash's height (cm or mm).
+  if (familyOf(type) === "sashInSash") {
+    const small = t.match(/صغير[ةه]?\s*(?:ارتفاع\S*\s*)?(\d+(?:\.\d+)?)/);
+    if (small) {
+      const v = mmOf(Number(small[1]));
+      if (v > 0 && (!height || v < height)) out.inner = v;
+    }
+  }
   return out;
 }
 

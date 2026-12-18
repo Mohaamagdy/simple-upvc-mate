@@ -62,6 +62,7 @@ import {
   readMoney,
   salaryRows,
   stageOrders,
+  needsDrawingsConfirmed,
   type Line,
   type MoneyDraft,
   type MoneyKind,
@@ -1140,6 +1141,7 @@ function DraftCard({
                   {d.kind === "collect" || (d.kind === "stage" && d.stage === "completed")
                     ? ` — ${tm("outstanding")} ${fmtMoney(o.total - o.paid)}`
                     : ` — ${fmtDate(o.date)}`}
+                  {d.kind === "stage" && d.stage === "in_production" && needsDrawingsConfirmed(o) ? ` ⚠ ${tm("drawingsPending")}` : ""}
                 </option>
               ))}
             </select>

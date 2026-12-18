@@ -367,6 +367,10 @@ export const owingOrders = (s: AppState, customerId: string) =>
     .filter((o) => o.customerId === customerId && isSold(o) && o.total - o.paid > 0.005)
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
+/** The database refuses production for a job with quotation lines whose drawings aren't confirmed (0062). */
+export const needsDrawingsConfirmed = (o: { quote?: { lines?: unknown[] } | null; drawingsConfirmedAt?: string | null }) =>
+  !!o.quote?.lines?.length && !o.drawingsConfirmedAt;
+
 /** Jobs that can move to `stage` (approved → in production → ready). */
 export const stageOrders = (s: AppState, customerId: string | null, stage: Stage) =>
   s.orders
@@ -377,7 +381,8 @@ export const stageOrders = (s: AppState, customerId: string | null, stage: Stage
           ? o.status === "ready_for_installation" || o.status === "installing"
           : o.status === (stage === "in_production" ? "approved" : "in_production")),
     )
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    // Production: jobs with confirmed drawings first, so the card doesn't open on one the database will refuse.
+    .sort((a, b) => (stage === "in_production" ? Number(needsDrawingsConfirmed(a)) - Number(needsDrawingsConfirmed(b)) : 0) || (a.date < b.date ? -1 : 1));
 
 /** Jobs materials are reserved/issued for: approved or in production. */
 export const materialOrders = (s: AppState, customerId: string | null) =>
@@ -901,6 +906,7 @@ export type Missing =
   | "lines"
   | "lineItem"
   | "nothingReserved"
+  | "drawingsNotConfirmed"
   | "sameAccount"
   | "assetName"
   | "assetMin"
@@ -924,6 +930,10 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
       if (o && d.amount > o.total - o.paid + 0.005) out.push("over");
     }
     if (d.kind === "issue" && d.orderId && !s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0)) out.push("nothingReserved");
+    if (d.kind === "stage" && d.stage === "in_production" && d.orderId) {
+      const o = s.orders.find((x) => x.id === d.orderId);
+      if (o && needsDrawingsConfirmed(o)) out.push("drawingsNotConfirmed");
+    }
   }
   if (d.kind === "supplier") {
     if (!d.supplierId) out.push("supplier");
