@@ -1080,7 +1080,7 @@ function MoneyBotPage() {
                 send();
               }
             }}
-            className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-card px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+            className="min-h-11 flex-1 resize-none rounded-2xl border border-input bg-field focus:bg-card px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
           />
           <Button type="button" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("send")} onClick={() => send()} disabled={!text.trim() && !image}>
             <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />
@@ -1093,7 +1093,7 @@ function MoneyBotPage() {
 
 // ---------- the confirmation card ----------
 
-const fieldCls = "h-9 w-full rounded-md border border-input bg-card px-2 text-sm";
+const fieldCls = "h-9 w-full rounded-md border border-input bg-field focus:bg-card px-2 text-sm";
 const warnCls = "text-xs text-amber-700 dark:text-amber-400";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

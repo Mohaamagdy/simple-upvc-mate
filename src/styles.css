@@ -36,6 +36,7 @@
   --color-info-foreground: var(--info-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-field: var(--field);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -118,6 +119,8 @@
   --border: var(--brand-border);
   /* Border of inputs, selects and outline buttons: visibly darker than cards (#e5e7eb) and the page. */
   --input: #cbd5e1;
+  /* Fill of inputs, selects and text areas: a light grey that stands out on white cards and on the page; white while typing. */
+  --field: #eef1f5;
   --ring: var(--brand-gold);
 
   --chart-1: var(--brand-gold);

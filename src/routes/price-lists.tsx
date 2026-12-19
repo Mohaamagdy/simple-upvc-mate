@@ -395,7 +395,7 @@ function PriceListsPage() {
               <tbody>
                 {textToList(g.types).map((type) => {
                   const d = typeDefs[type] ?? {};
-                  const pick = "h-9 w-full rounded-md border border-input bg-card px-2 text-sm";
+                  const pick = "h-9 w-full rounded-md border border-input bg-field focus:bg-card px-2 text-sm";
                   const none = <option value="">{tq("asWritten")}</option>;
                   return (
                     <tr key={type} className="border-t border-border">

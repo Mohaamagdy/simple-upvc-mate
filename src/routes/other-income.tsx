@@ -206,7 +206,7 @@ function OtherIncomePage() {
                 <Label>{t("otherIncomeKind")}</Label>
                 <select
                   data-oi-kind
-                  className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm"
+                  className="h-10 w-full rounded-md border border-input bg-field focus:bg-card px-3 text-sm"
                   value={form.kind}
                   onChange={(e) => patch({ kind: e.target.value as OtherIncomeKind })}
                 >

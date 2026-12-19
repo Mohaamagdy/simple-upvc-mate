@@ -48,7 +48,7 @@ const focusCell = (id: string, tries = 10) =>
     el.select?.();
   }, 16);
 
-const selectCls = "block h-9 w-full rounded-md border border-input bg-card px-2 text-sm";
+const selectCls = "block h-9 w-full rounded-md border border-input bg-field focus:bg-card px-2 text-sm";
 /** The invoice table's columns (md and up). */
 export const LINE_GRID = "md:grid-cols-[2.75rem_minmax(14rem,1fr)_10rem_6rem_5rem_7.5rem_8rem_2.75rem]";
 /** One grid cell: a line between columns, room to breathe. */

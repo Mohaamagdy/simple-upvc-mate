@@ -11,7 +11,7 @@ import type { QuoteConfig } from "@/lib/types";
 /** A price-list edit in the money assistant: every price old → new, saved on confirm. */
 export type PriceCardState = { edit: PriceEdit; status: "open" | "done" | "cancelled"; list?: string; n?: number };
 
-const fieldCls = "h-9 w-full rounded-md border border-input bg-card px-2 text-sm";
+const fieldCls = "h-9 w-full rounded-md border border-input bg-field focus:bg-card px-2 text-sm";
 const numIn = (v: string) => {
   const s = latinDigits(v).replace(/[^\d.-]/g, "");
   return s === "" || s === "-" ? 0 : Number(s) || 0;
@@ -159,7 +159,7 @@ export function PriceEditCard({
                     {e.mode === "percent" ? (
                       <input
                         data-price-new-value
-                        className="h-8 w-24 rounded-md border border-input bg-card px-2 text-sm"
+                        className="h-8 w-24 rounded-md border border-input bg-field focus:bg-card px-2 text-sm"
                         inputMode="decimal"
                         value={c.price}
                         disabled={locked}

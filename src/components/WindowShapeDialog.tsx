@@ -71,7 +71,7 @@ export function WindowThumb({ line, onClick, size = 34 }: { line: QuoteLine; onC
   );
 }
 
-const numIn = "h-9 w-24 rounded-md border border-input bg-card px-2 text-sm tabular-nums";
+const numIn = "h-9 w-24 rounded-md border border-input bg-field focus:bg-card px-2 text-sm tabular-nums";
 
 function Seg<T extends string | number>({ value, options, onChange, name }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; name: string }) {
   return (

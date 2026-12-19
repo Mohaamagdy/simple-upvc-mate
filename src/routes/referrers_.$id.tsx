@@ -99,7 +99,7 @@ function ReferrerStatementPage() {
   ];
   const chip = (active: boolean) =>
     `rounded-full border px-3 py-1 text-xs transition-colors ${active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`;
-  const pick = "block h-9 rounded-md border border-input bg-card px-2 text-sm";
+  const pick = "block h-9 rounded-md border border-input bg-field focus:bg-card px-2 text-sm";
   const filtered = !!(search.from || search.to || search.customerId || search.status || search.owingOnly || search.payer);
 
   const period = search.from ? `${fmtDate(search.from)} — ${fmtDate(search.to ?? today)}` : `${t("fromStart")} — ${fmtDate(search.to ?? today)}`;
