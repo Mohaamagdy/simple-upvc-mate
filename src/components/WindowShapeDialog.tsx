@@ -70,11 +70,11 @@ export function WindowThumb({ line, onClick, size = 34 }: { line: QuoteLine; onC
   );
 }
 
-const numIn = "h-9 w-24 rounded-md border border-input bg-background px-2 text-sm tabular-nums";
+const numIn = "h-9 w-24 rounded-md border border-input bg-card px-2 text-sm tabular-nums";
 
 function Seg<T extends string | number>({ value, options, onChange, name }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; name: string }) {
   return (
-    <div className="inline-flex rounded-md border overflow-hidden" role="radiogroup">
+    <div className="inline-flex rounded-md border border-input overflow-hidden" role="radiogroup">
       {options.map((o) => (
         <button
           key={String(o.v)}
@@ -83,7 +83,7 @@ function Seg<T extends string | number>({ value, options, onChange, name }: { va
           aria-checked={value === o.v}
           data-seg={`${name}-${o.v}`}
           onClick={() => onChange(o.v)}
-          className={`px-3 h-9 text-sm border-e last:border-e-0 ${value === o.v ? "bg-[color:var(--brand-navy,#1f2a44)] text-white" : "bg-background hover:bg-muted"}`}
+          className={`px-3 h-9 text-sm border-e last:border-e-0 ${value === o.v ? "bg-[color:var(--brand-navy,#1f2a44)] text-white" : "bg-card hover:bg-muted"}`}
         >
           {o.label}
         </button>
@@ -153,8 +153,29 @@ function SideEditor({ side, onChange, tq }: { side?: SidePanel; onChange: (p?: S
   );
 }
 
-function PanelEditor({ label, panel, onChange, tq, name }: { label: string; panel?: FixedPanel; onChange: (p?: FixedPanel) => void; tq: (k: QuoteTKey) => string; name: string }) {
+function PanelEditor({
+  label,
+  panel,
+  onChange,
+  tq,
+  name,
+  width,
+  sashes,
+}: {
+  label: string;
+  panel?: FixedPanel;
+  onChange: (p?: FixedPanel) => void;
+  tq: (k: QuoteTKey) => string;
+  name: string;
+  /** The window's width: typed part widths add up to it. */
+  width: number;
+  /** How many sashes stand next to the panel (more than one offers "on the sashes"). */
+  sashes: number;
+}) {
   const on = !!panel;
+  const parts = panel ? Math.min(3, Math.max(1, panel.split ?? 1)) : 1;
+  const splitValue: number | "match" = panel?.match ? "match" : parts;
+  const pw = panel?.widths?.length === parts ? panel.widths : null;
   return (
     <div className="rounded-md border p-2 space-y-2">
       <label className="flex items-center gap-2 text-sm font-medium">
@@ -168,10 +189,56 @@ function PanelEditor({ label, panel, onChange, tq, name }: { label: string; pane
             <input data-panel-h={name} className={numIn} type="number" inputMode="numeric" min={0} value={panel.h || ""} onChange={(e) => onChange({ ...panel, h: Number(e.target.value) || 0 })} />
           </label>
           {!panel.fan && (
-            <label className="flex items-center gap-1">
-              <input type="checkbox" className="h-4 w-4" checked={(panel.split ?? 1) === 2} onChange={(e) => onChange({ ...panel, split: e.target.checked ? 2 : undefined })} />
-              {tq("shapeSplit")}
-            </label>
+            <div className="flex basis-full flex-wrap items-center gap-2">
+              <span>{tq("shapeSplit")}</span>
+              <Seg
+                name={`${name}-split`}
+                value={splitValue}
+                options={[
+                  { v: 1 as number | "match", label: "1" },
+                  { v: 2 as number | "match", label: "2" },
+                  { v: 3 as number | "match", label: "3" },
+                  ...(sashes > 1 ? [{ v: "match" as number | "match", label: tq("shapeSplitMatch") }] : []),
+                ]}
+                onChange={(v) =>
+                  onChange(
+                    v === "match"
+                      ? { ...panel, split: undefined, widths: undefined, match: true }
+                      : { ...panel, split: v === 1 ? undefined : v, widths: undefined, match: undefined },
+                  )
+                }
+              />
+            </div>
+          )}
+          {!panel.fan && !panel.match && parts > 1 && (
+            <div className="flex basis-full flex-wrap items-center gap-2" data-panel-widths={name}>
+              <span>{tq("shapePanelWidths")}</span>
+              {Array.from({ length: parts }, (_, k) => (
+                <input
+                  key={k}
+                  data-panel-w={`${name}-${k}`}
+                  className={`${numIn} w-20`}
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  placeholder={String(Math.round((width / parts) * 10) / 10)}
+                  value={pw ? pw[k] || "" : ""}
+                  onChange={(e) => {
+                    const base = pw ? [...pw] : Array.from({ length: parts }, () => 0);
+                    base[k] = Number(e.target.value) || 0;
+                    // The last one fills what is left, once the others are typed.
+                    if (k < parts - 1) {
+                      const rest = width - base.slice(0, parts - 1).reduce((a, b) => a + b, 0);
+                      if (base.slice(0, parts - 1).every((w) => w > 0) && rest > 0) base[parts - 1] = Math.round(rest * 10) / 10;
+                    }
+                    onChange({ ...panel, widths: base });
+                  }}
+                />
+              ))}
+              <Button type="button" size="sm" variant="outline" onClick={() => onChange({ ...panel, widths: undefined })}>
+                {tq("shapeEqual")}
+              </Button>
+            </div>
           )}
           <label className="flex items-center gap-1">
             <input
@@ -182,7 +249,7 @@ function PanelEditor({ label, panel, onChange, tq, name }: { label: string; pane
               onChange={(e) =>
                 onChange(
                   e.target.checked
-                    ? { ...panel, split: undefined, h: panel.h || roundPanelH(15), fan: { size: 15, side: "center", round: true } }
+                    ? { ...panel, split: undefined, widths: undefined, match: undefined, h: panel.h || roundPanelH(15), fan: { size: 15, side: "center", round: true } }
                     : { ...panel, fan: undefined },
                 )
               }
@@ -263,6 +330,8 @@ export function WindowShapeDialog({
   const stacked = fam === "tilt" && n > 1 && !sh.sideBySide;
   const openH = layoutOf(draft).rows.filter((r) => r.cols.some((c) => c.pane.kind !== "fixed" && c.pane.kind !== "fan")).reduce((a, r) => a + r.h, 0);
   const heights = sh.heights?.length === n ? sh.heights : null;
+  // Sashes (and a side column) a fixed panel can follow: none when tilt sashes are one above the other.
+  const panelSashes = stacked ? 1 : n + (fam === "casement" && sh.side ? 1 : 0);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -403,8 +472,10 @@ export function WindowShapeDialog({
                     {tq("shapeOpensOut")}
                   </label>
                 )}
-                {!hasTurn && <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} />}
-                <PanelEditor name="below" label={tq("shapeBelow")} panel={sh.below} onChange={(p) => set({ below: p })} tq={tq} />
+                {!hasTurn && (
+                  <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} width={line.width} sashes={panelSashes} />
+                )}
+                <PanelEditor name="below" label={tq("shapeBelow")} panel={sh.below} onChange={(p) => set({ below: p })} tq={tq} width={line.width} sashes={panelSashes} />
               </>
             )}
             {!readOnly && hasTurn && (

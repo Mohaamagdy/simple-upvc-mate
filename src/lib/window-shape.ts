@@ -48,8 +48,12 @@ export interface RoundFan {
 
 export interface FixedPanel {
   h: number;
-  /** Split into this many equal panes (1–2). */
+  /** Split side by side into this many panes (1–3), equal unless `widths` are typed. */
   split?: number;
+  /** One width per pane, left to right, when they are not equal; must add up to the window's width. */
+  widths?: number[];
+  /** Split on the lines of the sashes next to it: one pane over / under each sash. */
+  match?: boolean;
   /**
    * An extractor fan (شفاط), size in cm. Square (20, 25, 30): its own cell
    * on one side. Round (usually 15): a hole in the middle of the fixed glass.
@@ -139,7 +143,8 @@ export type ShapeProblem =
   | "shapeTurnWithAbove"
   | "shapeNoSize"
   | "shapeNotesUnread"
-  | "shapeSideTooWide";
+  | "shapeSideTooWide"
+  | "shapePanelWidthsSum";
 
 type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
 
@@ -179,6 +184,12 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   if (fam === "tilt" && n > 1 && !sh.sideBySide && sh.heights?.length && (sh.heights.length !== n || Math.abs(sh.heights.reduce((a, b) => a + (Number(b) || 0), 0) - mainH) > 1))
     out.push("shapeHeightsSum");
   if (fam === "sashInSash" && Number(sh.inner) > 0 && (Number(sh.inner) < 200 || Number(sh.inner) > mainH - 150)) out.push("shapeInnerTooBig");
+  for (const p of [sh.above, sh.below]) {
+    if (!p || p.fan || p.match || !p.widths?.length) continue;
+    const pn = clampInt(p.split, 1, 3, 1);
+    if (p.widths.length !== pn || Math.abs(p.widths.reduce((a, b) => a + (Number(b) || 0), 0) - l.width) > 1 || p.widths.some((w) => !(Number(w) > 0)))
+      if (!out.includes("shapePanelWidthsSum")) out.push("shapePanelWidthsSum");
+  }
   if (!l.shape && l.notes && SHAPE_WORDS.test(l.notes) && !notesFound(l)) out.push("shapeNotesUnread");
   return out;
 }
@@ -200,7 +211,14 @@ function splitWidths(total: number, n: number, widths?: number[]): number[] {
   return Array.from({ length: n }, (_, i) => (i === n - 1 ? Math.round((total - each * (n - 1)) * 10) / 10 : each));
 }
 
-function panelRow(W: number, p: FixedPanel): DrawRow {
+/** The panes of a fixed panel without a fan: on the sashes' lines, typed widths, or equal. */
+export function panelWidths(W: number, p: FixedPanel, sashWidths: number[]): number[] {
+  if (p.match && sashWidths.length) return sashWidths;
+  const n = clampInt(p.split, 1, 3, 1);
+  return splitWidths(W, n, p.widths);
+}
+
+function panelRow(W: number, p: FixedPanel, sashWidths: number[]): DrawRow {
   const fan = p.fan && Number(p.fan.size) > 0 ? p.fan : undefined;
   if (fan?.round) {
     return { h: p.h, cols: [{ w: W, pane: { kind: "fixed", hole: { size: Number(fan.size), side: fan.side ?? "center" } } }] };
@@ -212,8 +230,7 @@ function panelRow(W: number, p: FixedPanel): DrawRow {
     const fixedCol = { w: rest, pane: { kind: "fixed" as const } };
     return { h: p.h, cols: fan.side === "left" ? [fanCol, fixedCol] : [fixedCol, fanCol] };
   }
-  const n = clampInt(p.split, 1, 2, 1);
-  return { h: p.h, cols: splitWidths(W, n).map((w) => ({ w, pane: { kind: "fixed" as const } })) };
+  return { h: p.h, cols: panelWidths(W, p, sashWidths).map((w) => ({ w, pane: { kind: "fixed" as const } })) };
 }
 
 /** A casement's side column: the fan cell and the fixed glass, top to bottom. */
@@ -279,12 +296,15 @@ export function layoutOf(l: LineLike): WindowLayout {
     else main.cols.push(col);
   }
   const rows: DrawRow[] = [];
-  if (usePanels && above) rows.push(panelRow(W, above));
-  if (fam === "tilt" && n > 1 && !sh.sideBySide) {
+  const stackedTilt = fam === "tilt" && n > 1 && !sh.sideBySide;
+  // The lines a fixed panel can follow: the columns of the row next to it.
+  const sashWidths = stackedTilt ? [W] : main.cols.map((c) => c.w);
+  if (usePanels && above) rows.push(panelRow(W, above, sashWidths));
+  if (stackedTilt) {
     // Tilt sashes one above the other (the usual): one row per sash, full width.
     for (const h of splitWidths(mainH, n, sh.heights)) rows.push({ h, cols: [{ w: W, pane: { kind: "tilt" } }] });
   } else rows.push(main);
-  if (usePanels && below) rows.push(panelRow(W, below));
+  if (usePanels && below) rows.push(panelRow(W, below, sashWidths));
   return { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
 }
 

@@ -63,7 +63,7 @@ export const AI_ERR: Record<AiError, QuoteTKey> = {
 const fill = (str: string, vars: Record<string, string | number>) =>
   str.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
 
-const box = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+const box = "h-9 w-full min-w-0 rounded-md border border-input bg-card px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const label = (s: string) => <span className="mb-0.5 block text-[11px] text-muted-foreground">{s}</span>;
 
 export const MIC_ERR: Record<RecorderError, QuoteTKey> = { denied: "micDenied", unsupported: "micUnsupported", failed: "micFailed" };

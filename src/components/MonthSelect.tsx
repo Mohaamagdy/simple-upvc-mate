@@ -30,7 +30,7 @@ export function MonthSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       data-month-select
-      className={`h-9 rounded-md border border-input bg-background px-2 text-sm ${className}`}
+      className={`h-9 rounded-md border border-input bg-card px-2 text-sm ${className}`}
     >
       {months.map((m) => (
         <option key={m} value={m}>

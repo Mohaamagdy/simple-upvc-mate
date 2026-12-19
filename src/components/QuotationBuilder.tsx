@@ -102,11 +102,11 @@ function normalize(cfg: QuoteConfig, q: Quote): Quote {
 }
 
 const cell =
-  "h-8 w-full min-w-0 rounded-md border border-input bg-background px-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+  "h-8 w-full min-w-0 rounded-md border border-input bg-card px-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const field =
-  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+  "h-10 w-full rounded-md border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const small =
-  "h-7 min-w-[110px] rounded-md border border-input bg-background px-1.5 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-ring";
+  "h-7 min-w-[110px] rounded-md border border-input bg-card px-1.5 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-ring";
 
 type Opt = { value: string; label: string };
 const opts = (list: string[]): Opt[] => list.map((x) => ({ value: x, label: x }));
@@ -167,7 +167,7 @@ function DateField({ value, onChange, mobile }: { value: string; onChange: (v: s
   const [y, m, d] = value.split("-");
   return (
     <div className="relative">
-      <div className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 text-sm tabular-nums" dir="ltr">
+      <div className="flex h-10 w-full items-center rounded-md border border-input bg-card px-3 text-sm tabular-nums" dir="ltr">
         {value ? `${d}/${m}/${y}` : "—"}
       </div>
       <input
@@ -984,7 +984,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               onChange={(e) => setQuote({ ...quote, discount: num(e.target.value) })}
             />
             <NSelect
-              className="h-10 w-20 shrink-0 rounded-md border border-input bg-background px-2 text-sm"
+              className="h-10 w-20 shrink-0 rounded-md border border-input bg-card px-2 text-sm"
               value={quote.discountType ?? "pct"}
               options={[
                 { value: "pct", label: "%" },

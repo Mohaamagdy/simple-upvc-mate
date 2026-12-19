@@ -116,7 +116,8 @@
   --info-foreground: #ffffff;
 
   --border: var(--brand-border);
-  --input: #ffffff;
+  /* Border of inputs, selects and outline buttons: visibly darker than cards (#e5e7eb) and the page. */
+  --input: #cbd5e1;
   --ring: var(--brand-gold);
 
   --chart-1: var(--brand-gold);

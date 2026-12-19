@@ -303,7 +303,7 @@ function Expenses() {
               <div className={catObl.length > 0 && form.obl === "" ? "rounded-md border border-amber-300 p-2" : ""}>
                 <Label>{t("forObligation")}</Label>
                 <select
-                  className="mt-1 w-full h-9 rounded-md border border-input bg-background px-2 text-sm"
+                  className="mt-1 w-full h-9 rounded-md border border-input bg-card px-2 text-sm"
                   value={form.obl}
                   data-f="obligation"
                   onChange={(e) => pickObl(e.target.value)}

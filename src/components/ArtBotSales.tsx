@@ -68,7 +68,7 @@ function DateChips({ value, onPick }: { value: string | null; onPick: (d: string
         min={today}
         value={value ?? ""}
         onChange={(e) => e.target.value && onPick(e.target.value)}
-        className="h-7 rounded-md border border-input bg-background px-2 text-xs"
+        className="h-7 rounded-md border border-input bg-card px-2 text-xs"
         aria-label={ts("pickDate")}
       />
     </div>
@@ -169,7 +169,7 @@ export function ActionCard({
           <select
             data-sales-customer-select
             disabled={locked}
-            className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+            className="h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
             value=""
             onChange={(e) => set({ customerId: e.target.value || null, ambiguous: [] })}
           >
@@ -234,7 +234,7 @@ export function ActionCard({
         <select
           data-sales-stage
           disabled={locked}
-          className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+          className="h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
           value={d.stage ?? ""}
           onChange={(e) => {
             const v = (e.target.value || null) as ActionDraft["stage"];

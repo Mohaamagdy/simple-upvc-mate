@@ -67,7 +67,7 @@ export function LinkLine({ lineId, orderId }: { lineId: string; orderId?: string
     <div className="flex items-center gap-1">
       {!orderId && (
         <select
-          className="h-8 min-w-0 max-w-[12rem] rounded-md border border-input bg-background px-2 text-xs"
+          className="h-8 min-w-0 max-w-[12rem] rounded-md border border-input bg-card px-2 text-xs"
           value={target}
           data-link-order={lineId}
           onChange={(e) => setTarget(e.target.value)}

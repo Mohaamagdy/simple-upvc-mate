@@ -44,7 +44,7 @@ const emptyForm = (): Form => ({
   notes: "",
 });
 const fill = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(v[k] ?? ""));
-const selCls = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
+const selCls = "h-10 w-full rounded-md border border-input bg-card px-3 text-sm";
 
 function Obligations() {
   const lang = useLang();

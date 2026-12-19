@@ -45,7 +45,7 @@ const FUNDING_LABEL: Record<AssetFunding, TKey> = {
   supplier: "fundSupplier",
 };
 const catLabel = (c: AssetCategory) => `assetCat_${c}` as TKey;
-const selCls = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
+const selCls = "h-10 w-full rounded-md border border-input bg-card px-3 text-sm";
 
 const emptyForm = (): NewFixedAsset => ({
   name: "",

@@ -210,7 +210,7 @@ export function PartyStatementPage({
             <div>
               <Label className="text-xs">{t("orderNumber")}</Label>
               <select
-                className="block h-9 rounded-md border border-input bg-background px-2 text-sm"
+                className="block h-9 rounded-md border border-input bg-card px-2 text-sm"
                 value={orderId}
                 data-st-order
                 onChange={(e) => setOrderId(e.target.value)}

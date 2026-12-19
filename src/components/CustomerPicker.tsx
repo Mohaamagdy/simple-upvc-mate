@@ -33,7 +33,7 @@ export function CustomerPicker({
           type="button"
           role="combobox"
           aria-expanded={open}
-          className={`flex ${className} w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring`}
+          className={`flex ${className} w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring`}
         >
           <span className={`truncate ${current ? "" : "text-muted-foreground"}`}>{current ? label(current) : placeholder}</span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />

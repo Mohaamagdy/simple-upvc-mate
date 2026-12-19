@@ -41,7 +41,7 @@ export const Route = createFileRoute("/bills")({
   component: Bills,
 });
 
-const selectCls = "h-9 rounded-md border border-input bg-background px-2 text-sm";
+const selectCls = "h-9 rounded-md border border-input bg-card px-2 text-sm";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");
 
 function Bills() {

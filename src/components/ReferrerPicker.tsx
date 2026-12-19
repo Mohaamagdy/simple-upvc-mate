@@ -49,7 +49,7 @@ export function ReferrerPicker({ value, onChange }: { value: string | null; onCh
     <div>
       <Label>{t("referredBy")}</Label>
       <select
-        className="mt-1 block h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+        className="mt-1 block h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
         value={adding ? NEW : value ?? ""}
         data-f="referrer"
         onChange={(e) => {
