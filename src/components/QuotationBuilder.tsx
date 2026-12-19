@@ -483,6 +483,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   };
 
   const back = () => navigate({ to: "/quotations" });
+  // "Back" until something is changed, then "Cancel": the form as it was once loaded is the baseline.
+  const snapshot = JSON.stringify({ customerId, date, notes, quote });
+  const [baseline, setBaseline] = useState<string | null>(null);
+  useEffect(() => {
+    if (ready && baseline === null) setBaseline(snapshot);
+  }, [ready, baseline, snapshot]);
+  const dirty = baseline !== null && snapshot !== baseline;
 
   const save = async () => {
     if (!customerId) return toast.error(t("chooseCustomerFirst"));
@@ -885,7 +892,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         action={
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => void back()}>
-              <BackIcon className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t("cancel")}
+              <BackIcon className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t(dirty ? "cancel" : "back")}
             </Button>
             <Button onClick={save} disabled={saving || !ready || noLists}>{t("save")}</Button>
           </div>
