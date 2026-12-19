@@ -2,16 +2,76 @@ import { useEffect, useState } from "react";
 import { BadgeCheck, Link2, MessageSquareWarning, ShieldAlert, Send } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
-import { createDrawingShare, refreshDrawingShares } from "@/lib/db";
+import { createDrawingShare, refreshAllDrawingShares, refreshDrawingShares } from "@/lib/db";
 import { waLink } from "@/lib/money-extras";
 import { fmtDate } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { Button } from "@/components/ui/button";
-import type { DrawingShare, Order } from "@/lib/types";
+import type { AppState, DrawingShare, Order } from "@/lib/types";
 
 /** The newest approval link of a job (0067). */
 export const latestShare = (shares: DrawingShare[], orderId: string) => shares.find((x) => x.orderId === orderId) ?? null;
+
+export type ApprovalState = "changes" | "waiting" | "customer";
+
+/** Where a quotation's customer approval stands, for the lists (0067). */
+export function approvalState(order: Order, shares: DrawingShare[]): ApprovalState | null {
+  if (order.drawingsConfirmedAt) return order.drawingsConfirmedVia === "customer" ? "customer" : null;
+  if (order.status !== "quotation" && order.status !== "approved") return null;
+  const sh = latestShare(shares, order.id);
+  if (!sh) return null;
+  if (sh.status === "changes") return "changes";
+  if (sh.status === "open" && new Date(sh.expiresAt) >= new Date()) return "waiting";
+  return null;
+}
+
+/** Change requests nobody has acted on yet: a new link, a confirmation or a rejection clears them. */
+export function pendingChangeRequests(s: Pick<AppState, "orders" | "drawingShares">) {
+  return s.orders
+    .filter((o) => approvalState(o, s.drawingShares) === "changes")
+    .map((o) => ({ order: o, share: latestShare(s.drawingShares, o.id)! }))
+    .sort((a, b) => ((a.share.respondedAt ?? "") < (b.share.respondedAt ?? "") ? 1 : -1));
+}
+
+/** Keep the approval links fresh while the app is open: every minute and when the window comes back. */
+export function useDrawingSharesWatch(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const look = () => {
+      if (document.visibilityState === "visible") void refreshAllDrawingShares();
+    };
+    const timer = window.setInterval(look, 60_000);
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [enabled]);
+}
+
+/** A small mark on a quotation in the lists. */
+export function ApprovalBadge({ order }: { order: Order }) {
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  const shares = useStore((x) => x.drawingShares);
+  const st = approvalState(order, shares);
+  if (!st) return null;
+  const look =
+    st === "changes"
+      ? "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
+      : st === "customer"
+        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+        : "bg-muted text-muted-foreground";
+  const label = st === "changes" ? tq("badgeChanges") : st === "customer" ? tq("badgeApproved") : tq("badgeWaiting");
+  return (
+    <span data-approval-badge={st} className={`ms-2 inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ${look}`}>
+      {label}
+    </span>
+  );
+}
 
 const hasMobile = (mobile: string | undefined | null) => (mobile ?? "").replace(/\D/g, "").length >= 4;
 

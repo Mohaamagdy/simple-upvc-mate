@@ -2149,6 +2149,23 @@ export async function refreshDrawingShares(orderId: string): Promise<boolean> {
   return answered;
 }
 
+/**
+ * Re-read every approval link this user can see (0067), for the lists and the
+ * sidebar count. An answer that arrived since reloads the data.
+ */
+export async function refreshAllDrawingShares(): Promise<void> {
+  const { data, error } = await supabase.from("drawing_shares").select("*");
+  if (error) return;
+  const fresh = (data ?? []).map(mapDrawingShare).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  const prev = getState().drawingShares;
+  const changed =
+    fresh.length !== prev.length || fresh.some((f) => prev.find((p) => p.id === f.id)?.status !== f.status);
+  if (!changed) return;
+  const answered = fresh.some((f) => f.status !== "open" && prev.find((p) => p.id === f.id)?.status === "open");
+  replaceState({ drawingShares: fresh });
+  if (answered) await refreshAll();
+}
+
 /** What the customer's page shows (no sign-in needed). */
 export async function getDrawingShare(token: string): Promise<PublicDrawingShare> {
   const { data, error } = await supabase.rpc("get_drawing_share", { p_token: token });

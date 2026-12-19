@@ -8,6 +8,11 @@ import type { Customer } from "@/lib/types";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
 import { PageHeader, StatCard } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
+import { Link } from "@tanstack/react-router";
+import { MessageSquareWarning } from "lucide-react";
+import { pendingChangeRequests } from "@/components/DrawingsApproval";
+import { QUOTE_T } from "@/lib/i18n-quote";
+import { useLang } from "@/lib/i18n";
 
 /**
  * A salesperson's home: what to do today, who still needs a first call, and
@@ -115,6 +120,8 @@ export function SalesDashboard() {
         />
       </div>
 
+      <ChangeRequestsCard />
+
       {/* ---- today: overdue first ---- */}
       <div className="card-surface mt-4 p-4">
         <h2 className="mb-2 font-semibold">{t("todayTasks")}</h2>
@@ -211,6 +218,40 @@ export function SalesDashboard() {
       )}
 
       <CustomerDetail id={viewId} onClose={() => setViewId(null)} />
+    </div>
+  );
+}
+
+/** Customers' change requests on the drawings (0067): newest first, each opens its quotation. */
+function ChangeRequestsCard() {
+  const lang = useLang();
+  const tq = QUOTE_T[lang];
+  const orders = useStore((s) => s.orders);
+  const drawingShares = useStore((s) => s.drawingShares);
+  const rows = useMemo(() => pendingChangeRequests({ orders, drawingShares }), [orders, drawingShares]);
+  const customers = useStore((s) => s.customers);
+  if (!rows.length) return null;
+  return (
+    <div className="card-surface mt-4 border-amber-300 p-4" data-change-requests>
+      <h2 className="mb-2 flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+        <MessageSquareWarning className="h-4 w-4" /> {tq.changeRequestsTitle} ({rows.length})
+      </h2>
+      <ul className="divide-y divide-border">
+        {rows.map(({ order, share }) => (
+          <li key={order.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
+            <div className="min-w-0">
+              <div className="font-medium">
+                {order.number} · {customers.find((c) => c.id === order.customerId)?.name ?? "—"}
+                {share.respondedAt && <span className="ms-2 text-xs text-muted-foreground">{fmtDate(share.respondedAt.slice(0, 10))}</span>}
+              </div>
+              {share.changeNote && <div className="mt-0.5 text-muted-foreground">{share.changeNote}</div>}
+            </div>
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/quotations/$id" params={{ id: order.id }}>{tq.openQuote}</Link>
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

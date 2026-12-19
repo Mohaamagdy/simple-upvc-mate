@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
 import { JobCloseBox } from "@/components/JobCloseCard";
-import { DrawingsApprovalStatus } from "@/components/DrawingsApproval";
+import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
 import {
@@ -167,6 +167,13 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const [drawingsId, setDrawingsId] = useState<string | null>(null);
   const drawingsOrder = orders.find((o) => o.id === drawingsId) ?? null;
   const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
+  // Quotations whose customer asked for a change in the drawings (0067).
+  const shares = useStore((s) => s.drawingShares);
+  const [onlyChanges, setOnlyChanges] = useState(false);
+  const changesCount = useMemo(
+    () => (quotes ? orders.filter((o) => approvalState(o, shares) === "changes").length : 0),
+    [orders, shares, quotes],
+  );
 
   // The header's "New quotation" button links here with #new.
   const location = useRouterState({ select: (s) => s.location });
@@ -178,7 +185,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
     () =>
       orders
         .filter((o) => statuses.includes(o.status))
-        .filter((o) => filter === "all" || o.status === filter)
+        .filter((o) => (onlyChanges ? approvalState(o, shares) === "changes" : filter === "all" || o.status === filter))
         .sort((a, b) => {
           if (quotes) return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
           const ua = orderUrgency(a);
@@ -188,7 +195,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
             return a.expectedDate.localeCompare(b.expectedDate);
           return b.createdAt.localeCompare(a.createdAt);
         }),
-    [orders, filter, statuses, quotes],
+    [orders, filter, statuses, quotes, onlyChanges, shares],
   );
   const customerName = (customerId: string) =>
     customers.find((customer) => customer.id === customerId)?.name ?? "—";
@@ -236,7 +243,8 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
         {t(quotes ? "quotationsIntro" : "ordersIntroSold")}
       </p>
 
-      <div className="mb-3 w-56">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="w-56">
         <Select
           value={filter}
           onValueChange={(v) => setFilter(v as OrderStatus | "all")}
@@ -253,6 +261,18 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
             ))}
           </SelectContent>
         </Select>
+      </div>
+      {quotes && (changesCount > 0 || onlyChanges) && (
+        <Button
+          size="sm"
+          variant={onlyChanges ? "default" : "outline"}
+          data-filter-changes
+          className={onlyChanges ? "" : "border-amber-400 text-amber-800 dark:text-amber-300"}
+          onClick={() => setOnlyChanges((v) => !v)}
+        >
+          {QUOTE_T[lang].filterChanges} ({changesCount})
+        </Button>
+      )}
       </div>
 
       {quotes && customers.length === 0 && (
@@ -278,6 +298,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   <div className="min-w-0">
                     <div className="font-semibold">
                       {order.number}
+                      {quotes && <ApprovalBadge order={order} />}
                       {!quotes && isDelayed(order) && (
                         <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">{t("delayed")}</span>
                       )}
@@ -338,6 +359,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   <tr key={order.id} className="border-t border-border">
                     <td className="p-3 font-semibold">
                       {order.number}
+                      {quotes && <ApprovalBadge order={order} />}
                       {!quotes && isDelayed(order) && (
                         <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
                           {t("delayed")}

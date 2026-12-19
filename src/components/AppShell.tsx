@@ -34,6 +34,8 @@ import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { crmAttentionCount } from "@/lib/crm";
+import { pendingChangeRequests, useDrawingSharesWatch } from "@/components/DrawingsApproval";
+import { QUOTE_T } from "@/lib/i18n-quote";
 import { BRAND } from "@/lib/brand";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { canUseAi } from "@/lib/quote-ai";
@@ -256,6 +258,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
   // Overdue + due today + never contacted, among the customers this user sees.
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
+  // Customers' change requests on the drawings nobody has acted on yet (0067).
+  const changeRequests = useStore((s) => (isTechnician ? 0 : pendingChangeRequests(s).length));
+  useDrawingSharesWatch(!isTechnician);
   const limitedPaths = isTechnician ? TECHNICIAN_PATHS : isSales ? SALES_PATHS : null;
   // Settings are the partners' only; the accountant also keeps the price lists.
   const hiddenPaths = [
@@ -357,7 +362,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                   const active = onItem(path, it);
                   const Icon = it.icon;
                   const badge =
-                    it.key === "customers" && !isTechnician && crmAttention > 0
+                    it.key === "quotations" && changeRequests > 0
+                      ? { n: changeRequests, cls: "bg-red-500 text-white", label: QUOTE_T[lang].changeRequestsTitle }
+                      : it.key === "customers" && !isTechnician && crmAttention > 0
                       ? { n: crmAttention, cls: "bg-red-500 text-white", label: t("myFollowUps") }
                       : it.key === "payments" && isMoneyUser && pendingPayments > 0
                         ? { n: pendingPayments, cls: "bg-amber-400 text-black", label: t("pendingPayments") }
