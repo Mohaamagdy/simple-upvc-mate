@@ -197,6 +197,7 @@ const mapStocktakeLine = (r: any): StocktakeLine => ({
   systemQty: Number(r.system_qty),
   countedQty: Number(r.counted_qty),
   unitCost: Number(r.unit_cost),
+  firstCount: !!r.first_count,
 });
 
 const mapInventory = (r: any): InventoryItem => ({
@@ -213,6 +214,7 @@ const mapInventory = (r: any): InventoryItem => ({
   profile: r.profile ?? "",
   unit: r.unit ?? "",
   perJob: !!r.per_job,
+  counted: !!r.counted,
 });
 
 const mapSupplierPayment = (r: any): SupplierPayment => ({
@@ -1322,6 +1324,21 @@ export async function addOrderMaterial(m: {
     p_unit_cost: m.unitCost ?? null,
     p_date: m.date,
     p_note: m.note,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/**
+ * A job's materials file, issued in one go (0071): all lines or none. A price
+ * typed for an item with none becomes its price.
+ */
+export async function issueMaterialList(orderId: string, date: string, note: string, lines: { itemId: string; quantity: number; unitCost?: number }[]) {
+  const { error } = await supabase.rpc("issue_material_list", {
+    p_order: orderId,
+    p_date: date,
+    p_note: note,
+    p_lines: lines.map((l) => ({ item_id: l.itemId, quantity: l.quantity, unit_cost: l.unitCost ?? null })),
   });
   fail(error);
   await refreshAll();

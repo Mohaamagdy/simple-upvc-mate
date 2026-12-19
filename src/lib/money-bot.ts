@@ -1169,9 +1169,11 @@ export const materialsPlan = (s: AppState, d: MoneyDraft) =>
 export const issuePlan = (s: AppState, d: MoneyDraft) =>
   d.lines.map((l) => {
     if (!l.itemId) return { line: l, qty: l.qty, free: 0, short: l.qty };
-    const qty = wholeFor(s.inventory.find((i) => i.id === l.itemId), l.qty);
+    const item = s.inventory.find((i) => i.id === l.itemId);
+    const qty = wholeFor(item, l.qty);
     const p = linePlan(s, d.orderId, l.itemId, qty);
-    return { line: l, qty, free: p.free, short: Math.max(0, qty - p.free) };
+    // An item nobody counted yet (0071) is issued without a balance to take it from.
+    return { line: l, qty, free: p.free, short: item && !item.counted ? 0 : Math.max(0, qty - p.free) };
   });
 
 /** Customers' jobs a cost can be charged to (open ones). */

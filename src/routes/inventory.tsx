@@ -89,7 +89,7 @@ function Inventory() {
   }, [cat]);
   const tabStats = (c: string) => {
     const mine = c === "all" ? items : items.filter((i) => i.category === c);
-    return { n: mine.length, low: mine.some((i) => i.quantity <= i.minStock) };
+    return { n: mine.length, low: mine.some((i) => i.counted && i.quantity <= i.minStock) };
   };
   const [prof, setProf] = useState<string>("all");
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -130,7 +130,9 @@ function Inventory() {
     });
   const profName = (p: string) => p || t("generalShort");
 
-  const lowCount = items.filter((i) => i.quantity <= i.minStock).length;
+  // Low stock means something only for items that were counted (0071).
+  const lowCount = items.filter((i) => i.counted && i.quantity <= i.minStock).length;
+  const uncountedCount = items.filter((i) => !i.counted).length;
 
   const remove = async (id: string) => {
     if (!(await confirmDialog(t("areYouSure")))) return;
@@ -170,6 +172,12 @@ function Inventory() {
         }
       />
 
+      {uncountedCount > 0 && (
+        <div className="mb-3 card-surface flex items-center gap-2 p-3 text-sm text-muted-foreground" data-uncounted>
+          <ClipboardCheck className="h-4 w-4" />
+          {t("uncountedBanner").replace("{n}", String(uncountedCount))}
+        </div>
+      )}
       {lowCount > 0 && (
         <div className="mb-4 card-surface p-3 border-warning/40 bg-warning/10 flex items-center gap-2 text-sm">
           <AlertTriangle className="h-4 w-4 text-warning" />
@@ -264,13 +272,16 @@ function Inventory() {
                         <div key={pg.profile} data-profile-group={profName(pg.profile)}>
                           <div className="bg-muted/50 px-3 py-1.5 text-xs font-semibold text-muted-foreground">{profName(pg.profile)}</div>
                           {pg.items.map((i) => {
-                            const low = i.quantity <= i.minStock;
+                            const low = !!i.counted && i.quantity <= i.minStock;
                             const held = reservedOf({ materialReservations: reservations }, i.id);
                             return (
                               <div key={i.id} className="border-t border-border p-3 text-sm" data-item={i.name}>
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="font-medium">{i.name}</div>
+                                    <div className="font-medium">
+                                      {i.name}
+                                      {!i.counted && <NotCounted />}
+                                    </div>
                                     <div className="text-xs text-muted-foreground" dir="ltr">
                                       {[i.itemCode, i.brand].filter(Boolean).join(" · ") || "—"}
                                     </div>
@@ -328,12 +339,15 @@ function Inventory() {
                               </td>
                             </tr>
                             {pg.items.map((i) => {
-                              const low = i.quantity <= i.minStock;
+                              const low = !!i.counted && i.quantity <= i.minStock;
                               const held = reservedOf({ materialReservations: reservations }, i.id);
                               return (
                                 <tr key={i.id} className="border-t border-border" data-item={i.name}>
                                   <td className="p-3 text-muted-foreground" dir="ltr">{i.itemCode || "—"}</td>
-                                  <td className="p-3 font-medium">{i.name}</td>
+                                  <td className="p-3 font-medium">
+                                    {i.name}
+                                    {!i.counted && <NotCounted />}
+                                  </td>
                                   <td className="p-3 text-muted-foreground">{i.brand || "—"}</td>
                                   <td className="p-3">
                                     <span className={low ? "text-destructive font-semibold" : "font-medium"} data-qty>{fmtQty(i, i.quantity)}</span>
@@ -536,7 +550,7 @@ function StocktakeDialog({
                               : ""
                       }`}
                     >
-                      {has ? (diff > 0 ? `+${diff}` : diff) : "—"}
+                      {has ? (!i.counted ? t("firstCount") : diff > 0 ? `+${diff}` : diff) : "—"}
                     </td>
                   </tr>
                 );
@@ -1226,5 +1240,15 @@ function ReservationsList() {
         </table>
       </div>
     </div>
+  );
+}
+
+/** An item nobody counted yet (0071): issued below zero, balance = bought − issued. */
+function NotCounted() {
+  const t = useT();
+  return (
+    <span className="ms-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground" title={t("notCountedHint")} data-not-counted>
+      {t("notCounted")}
+    </span>
   );
 }

@@ -333,6 +333,8 @@ export function stocktakeVariance(st: Stocktake) {
   let valueDiff = 0;
   let itemsWrong = 0;
   for (const l of st.lines) {
+    // An item's first count is its opening stock, not stock gained or lost.
+    if (l.firstCount) continue;
     const diff = l.countedQty - l.systemQty;
     if (diff !== 0) itemsWrong += 1;
     quantityDiff += diff;

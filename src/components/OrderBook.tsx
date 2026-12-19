@@ -7,6 +7,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
+import { FILE_ISSUE_NOTE, IssueListDialog } from "@/components/IssueListDialog";
 import { JobCloseBox } from "@/components/JobCloseCard";
 import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
@@ -996,11 +997,22 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const locked = !!order && jobLockedFor(order, profile?.role);
   // Closed (0066): its cost is frozen for everyone but a partner.
   const costClosed = !!order?.closedAt && profile?.role !== "partner";
+  // The last day its materials file was issued to it in one press (0071), if ever.
+  const fileIssuedOn = useMemo(
+    () =>
+      id
+        ? s.orderMaterials
+            .filter((m) => m.orderId === id && m.note === FILE_ISSUE_NOTE)
+            .reduce<string | null>((d, m) => (!d || m.date > d ? m.date : d), null)
+        : null,
+    [s.orderMaterials, id],
+  );
   const [showPayForm, setShowPayForm] = useState(false);
   const [showMatForm, setShowMatForm] = useState(false);
   const [showCostDetails, setShowCostDetails] = useState(false);
   // The materials file reader: a file to read, or null for the saved list; undefined = closed.
   const [bom, setBom] = useState<{ file?: File; attachment?: OrderAttachment } | null | undefined>(undefined);
+  const [issueFile, setIssueFile] = useState(false);
   const [showTimeline, setShowTimeline] = useState(false);
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
@@ -1118,7 +1130,8 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       toast.error(t("wholeBarsOnly"));
       return;
     }
-    if (matQty > item.quantity) {
+    // Only a counted item has a balance to check (0071).
+    if (item.counted && matQty > item.quantity) {
       toast.error(t("notEnoughStock"));
       return;
     }
@@ -1253,6 +1266,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       />
     )}
     {bom !== undefined && <BomReader order={order} source={bom} onClose={() => setBom(undefined)} />}
+    <IssueListDialog order={order} open={issueFile} onClose={() => setIssueFile(false)} />
     <CardShell inline={inline} onClose={onClose}>
         {/* ---- header: who, when, where it stands; always visible ---- */}
         {!inline && (
@@ -1461,8 +1475,20 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                       <ListChecks className="me-1 inline h-3.5 w-3.5" />
                       {t("bomListSummary").replace("{file}", order.materialList.fileName).replace("{n}", String(order.materialList.lines.length))}
                     </span>
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" data-bom-open onClick={() => setBom(null)}>{t("bomOpenList")}</Button>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" data-bom-open onClick={() => setBom(null)}>{t("bomOpenList")}</Button>
+                      {!costClosed && (
+                        <Button size="sm" variant={fileIssuedOn ? "ghost" : "outline"} className="h-7 px-2 text-xs" data-issue-file-open onClick={() => setIssueFile(true)}>
+                          {t(fileIssuedOn ? "issueFileAgain" : "issueFileOpen")}
+                        </Button>
+                      )}
+                    </div>
                   </div>
+                  {fileIssuedOn && (
+                    <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400" data-issue-file-done>
+                      {t("issueFileIssuedOn").replace("{date}", fmtDate(fileIssuedOn))}
+                    </p>
+                  )}
                   {cost.expected?.fromFile && (() => {
                     const e = cost.expected;
                     const materialSpent = cost.materialsCost + cost.directPurchasesCost - cost.serviceCost + cost.openingCost;

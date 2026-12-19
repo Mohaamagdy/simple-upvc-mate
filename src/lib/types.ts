@@ -384,6 +384,8 @@ export interface StocktakeLine {
   /** What was actually there. */
   countedQty: number;
   unitCost: number;
+  /** The item's first count (0071): its opening stock, neither a gain nor a loss. */
+  firstCount?: boolean;
 }
 
 export interface Stocktake {
@@ -476,6 +478,8 @@ export interface InventoryItem {
   unit?: string;
   /** Ordered per job (glass types): no balance, never stocked or reserved (0064). */
   perJob?: boolean;
+  /** Counted at least once (0071). Not counted: issued below zero, priced at the last bill. */
+  counted?: boolean;
 }
 
 /**
