@@ -718,7 +718,7 @@ export function QuoteAiImport({
               <Button type="button" variant="outline" onClick={() => close(false)} disabled={busy}>
                 {t("cancel")}
               </Button>
-              <Button type="button" onClick={() => void read()} disabled={busy}>
+              <Button type="button" onClick={() => read()} disabled={busy}>
                 {busy ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <Sparkles className="h-4 w-4 me-1" />}
                 {busy ? tq("aiReading") : tq("aiRead")}
               </Button>
@@ -753,7 +753,7 @@ export function QuoteAiImport({
                 <Button type="button" variant="outline" onClick={() => setDrafts(null)} disabled={busy}>
                   {tq("aiBack")}
                 </Button>
-                <Button type="button" onClick={() => void add()} disabled={!drafts.length || !!problem || busy}>
+                <Button type="button" onClick={() => add()} disabled={!drafts.length || !!problem || busy}>
                   {busy && <Loader2 className="h-4 w-4 me-1 animate-spin" />}
                   {tq("aiAdd")} ({drafts.length})
                 </Button>

@@ -252,7 +252,7 @@ function Assets() {
                     <td className="p-3">
                       <div className="flex justify-end gap-1">
                         {a.disposedAt ? (
-                          <Button size="sm" variant="ghost" onClick={() => void undoSale(a)} data-undo-sale>
+                          <Button size="sm" variant="ghost" onClick={() => undoSale(a)} data-undo-sale>
                             <Undo2 className="h-4 w-4 me-1" /> {t("undoDisposal")}
                           </Button>
                         ) : (
@@ -269,7 +269,7 @@ function Assets() {
                           <Pencil className="h-4 w-4" />
                         </Button>
                         {isPartner && (
-                          <Button size="icon" variant="ghost" aria-label={t("delete")} onClick={() => void remove(a)}>
+                          <Button size="icon" variant="ghost" aria-label={t("delete")} onClick={() => remove(a)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         )}
@@ -442,7 +442,7 @@ function Assets() {
             </div>
           </div>
           <DialogFooter>
-            <Button data-a-save onClick={() => void save()} disabled={saving || (form.cost > 0 && form.cost < ASSET_MIN_COST)}>
+            <Button data-a-save onClick={() => save()} disabled={saving || (form.cost > 0 && form.cost < ASSET_MIN_COST)}>
               {t("save")}
             </Button>
           </DialogFooter>
@@ -480,7 +480,7 @@ function Assets() {
             </div>
           )}
           <DialogFooter>
-            <Button data-sell-confirm onClick={() => void sell()}>
+            <Button data-sell-confirm onClick={() => sell()}>
               {t("confirm")}
             </Button>
           </DialogFooter>

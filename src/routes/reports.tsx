@@ -464,12 +464,12 @@ function Reports() {
           <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
         </Button>
         {canClose && !closedRow && monthEnded && (
-          <Button size="sm" variant="secondary" onClick={() => void toggleLock()} disabled={locking} data-close-month>
+          <Button size="sm" variant="secondary" onClick={() => toggleLock()} disabled={locking} data-close-month>
             <Lock className="h-4 w-4 me-1" /> {t("closeMonthBtn")}
           </Button>
         )}
         {isPartner && closedRow && (
-          <Button size="sm" variant="outline" onClick={() => void toggleLock()} disabled={locking} data-reopen-month>
+          <Button size="sm" variant="outline" onClick={() => toggleLock()} disabled={locking} data-reopen-month>
             <LockOpen className="h-4 w-4 me-1" /> {t("reopenMonthBtn")}
           </Button>
         )}
@@ -538,7 +538,7 @@ function Reports() {
               <Button
                 variant={check?.ok ? "default" : "destructive"}
                 disabled={locking}
-                onClick={() => void lockAction(() => closeMonth(closeOf), "monthClosedToast")}
+                onClick={() => lockAction(() => closeMonth(closeOf), "monthClosedToast")}
                 data-pre-close-confirm
               >
                 <Lock className="h-4 w-4 me-1" /> {t(check?.ok ? "closeMonthBtn" : "preCloseAnyway")}
@@ -1131,7 +1131,7 @@ function Reports() {
               <Label>{t("opManualRate")}</Label>
               <Input type="number" min={0} className="w-40" value={manualRate} onChange={(e) => setManualRate(e.target.value)} />
             </div>
-            <Button size="sm" variant="outline" onClick={() => void saveManualRate()} data-op-manual-save>
+            <Button size="sm" variant="outline" onClick={() => saveManualRate()} data-op-manual-save>
               {t("save")}
             </Button>
           </div>

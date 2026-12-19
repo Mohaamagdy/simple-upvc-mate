@@ -172,7 +172,7 @@ export function IssueListDialog({ order, open, onClose }: { order: Order; open: 
             <Button variant="outline" onClick={onClose} disabled={busy}>
               {t("cancel")}
             </Button>
-            <Button onClick={() => void save()} disabled={busy || !rows.length} data-issue-file-save>
+            <Button onClick={() => save()} disabled={busy || !rows.length} data-issue-file-save>
               {busy && <Loader2 className="me-1 h-4 w-4 animate-spin" />}
               {t("issueFileSave")}
             </Button>

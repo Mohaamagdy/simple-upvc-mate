@@ -478,7 +478,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => void signOut()}
+                onClick={() => signOut()}
                 aria-label="Sign out"
               >
                 <LogOut className="h-[18px] w-[18px]" />

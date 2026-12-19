@@ -197,7 +197,7 @@ export function AuditLogCard() {
               </SelectContent>
             </Select>
           </div>
-          <Button size="icon" variant="outline" onClick={() => void load(false)} aria-label={t("auditRefresh")}>
+          <Button size="icon" variant="outline" onClick={() => load(false)} aria-label={t("auditRefresh")}>
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>
@@ -237,7 +237,7 @@ export function AuditLogCard() {
 
       {!done && rows.length > 0 && (
         <div className="mt-3 flex justify-center">
-          <Button size="sm" variant="outline" disabled={loading} onClick={() => void load(true)}>
+          <Button size="sm" variant="outline" disabled={loading} onClick={() => load(true)}>
             {t("auditLoadMore")}
           </Button>
         </div>

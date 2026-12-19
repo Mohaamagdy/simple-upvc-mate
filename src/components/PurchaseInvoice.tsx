@@ -696,7 +696,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                             <Input type="number" value={r.newItem.length || ""} data-f="newLength" onChange={(e) => setRow(idx, { newItem: { ...r.newItem!, length: Number(e.target.value) } })} />
                           </div>
                         )}
-                        <Button size="sm" data-new-item-save onClick={() => void saveNewItem(idx)}>
+                        <Button size="sm" data-new-item-save onClick={() => saveNewItem(idx)}>
                           {t("addToStock")}
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => setRow(idx, { newItem: undefined })}>

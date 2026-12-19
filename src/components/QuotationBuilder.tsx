@@ -891,7 +891,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         title={order ? `${t("edit")} · ${order.number}` : t("newQuotation")}
         action={
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => void back()}>
+            <Button variant="outline" onClick={() => back()}>
               <BackIcon className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t(dirty ? "cancel" : "back")}
             </Button>
             <Button onClick={save} disabled={saving || !ready || noLists}>{t("save")}</Button>

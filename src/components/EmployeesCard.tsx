@@ -182,7 +182,7 @@ export function EmployeesCard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => void toggleActive(e.id, !e.active)}
+                onClick={() => toggleActive(e.id, !e.active)}
               >
                 {e.active ? (
                   <>
@@ -193,7 +193,7 @@ export function EmployeesCard() {
                 )}
               </Button>
               {isPartner && !hasPayroll(e.id) && (
-                <Button variant="ghost" size="icon" onClick={() => void remove(e.id)}>
+                <Button variant="ghost" size="icon" onClick={() => remove(e.id)}>
                   <Trash2 className="h-4 w-4 text-destructive" />
                 </Button>
               )}

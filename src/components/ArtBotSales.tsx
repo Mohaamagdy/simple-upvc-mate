@@ -261,7 +261,7 @@ export function ActionCard({
           <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>
             {ts("cancel")}
           </Button>
-          <Button size="sm" data-sales-save onClick={() => void save()} disabled={busy}>
+          <Button size="sm" data-sales-save onClick={() => save()} disabled={busy}>
             <Check className="me-1 h-4 w-4" /> {ts("save")}
           </Button>
         </div>

@@ -1229,7 +1229,7 @@ function ReservationsList() {
                     {short > 0 ? fmtQty(it, short) : "—"}
                   </td>
                   <td className="p-3 text-end">
-                    <Button variant="ghost" size="sm" disabled={busy === r.id} onClick={() => void release(r.id)}>
+                    <Button variant="ghost" size="sm" disabled={busy === r.id} onClick={() => release(r.id)}>
                       {rt.release}
                     </Button>
                   </td>

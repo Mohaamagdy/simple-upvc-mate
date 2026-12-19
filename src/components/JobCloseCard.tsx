@@ -90,14 +90,14 @@ export function JobCloseBox({ order }: { order: Order }) {
           <DialogFooter className="gap-2">
             {order.closedAt ? (
               isPartner && (
-                <Button variant="outline" disabled={busy} data-job-reopen onClick={() => void doReopen()}>
+                <Button variant="outline" disabled={busy} data-job-reopen onClick={() => doReopen()}>
                   <LockOpen className="me-1 h-4 w-4" /> {t("jobReopen")}
                 </Button>
               )
             ) : (
               <>
                 <Button variant="outline" onClick={() => setOpen(false)}>{t("cancel")}</Button>
-                <Button disabled={busy} data-job-close-confirm onClick={() => void doClose()}>
+                <Button disabled={busy} data-job-close-confirm onClick={() => doClose()}>
                   <Lock className="me-1 h-4 w-4" /> {t("jobCloseConfirm")}
                 </Button>
               </>

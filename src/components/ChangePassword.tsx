@@ -62,7 +62,7 @@ export function ChangePasswordDialog({ open, setOpen }: { open: boolean; setOpen
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => close(false)}>{t("cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy || !current || !next}>{t("save")}</Button>
+          <Button onClick={() => submit()} disabled={busy || !current || !next}>{t("save")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

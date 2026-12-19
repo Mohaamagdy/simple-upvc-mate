@@ -253,7 +253,7 @@ function ReferrerStatementPage() {
             {t("rsGroup")}
           </label>
           {filtered && (
-            <button type="button" className="text-xs text-primary underline" onClick={() => void navigate({ search: {}, replace: true })}>
+            <button type="button" className="text-xs text-primary underline" onClick={() => navigate({ search: {}, replace: true })}>
               {t("rsClear")}
             </button>
           )}
@@ -509,7 +509,7 @@ function OfficePayDialog({ open, onClose, referrerId, label }: { open: boolean; 
             {t("cancel")}
           </Button>
           {jobs.length > 0 && (
-            <Button onClick={() => void save()} disabled={saving || total <= 0 || Math.abs(rest) > 0.005 || over} data-op-save>
+            <Button onClick={() => save()} disabled={saving || total <= 0 || Math.abs(rest) > 0.005 || over} data-op-save>
               {t("rsSavePay")}
             </Button>
           )}

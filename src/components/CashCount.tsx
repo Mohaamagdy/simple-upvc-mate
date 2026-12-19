@@ -123,7 +123,7 @@ export function CashCountDialog({ account, onClose }: { account: Account | null;
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{t("cancel")}</Button>
-          <Button disabled={busy} onClick={() => void save()}>{t("save")}</Button>
+          <Button disabled={busy} onClick={() => save()}>{t("save")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -201,7 +201,7 @@ export function CashCountHistory() {
                   </td>
                   {isPartner && (
                     <td className="p-3">
-                      <Button size="icon" variant="ghost" onClick={() => void remove(c.id)} aria-label={t("delete")}>
+                      <Button size="icon" variant="ghost" onClick={() => remove(c.id)} aria-label={t("delete")}>
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     </td>

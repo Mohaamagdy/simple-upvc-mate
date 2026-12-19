@@ -215,12 +215,12 @@ export function BomReader({
         <DialogFooter className="flex-row flex-wrap justify-end gap-2 border-t px-4 py-3">
           <Button variant="ghost" onClick={onClose}>{t("close")}</Button>
           {lines && !error && missing.length > 0 && (
-            <Button variant="outline" disabled={busy} onClick={() => void addMissing()} data-bom-add>
+            <Button variant="outline" disabled={busy} onClick={() => addMissing()} data-bom-add>
               {t("bomAddMissing").replace("{n}", String(missing.length))}
             </Button>
           )}
           {lines && !error && (
-            <Button disabled={busy || !rows.length} onClick={() => void save()} data-bom-save>
+            <Button disabled={busy || !rows.length} onClick={() => save()} data-bom-save>
               {busy && <Loader2 className="me-1 h-4 w-4 animate-spin" />}
               {t("bomSave")}
             </Button>

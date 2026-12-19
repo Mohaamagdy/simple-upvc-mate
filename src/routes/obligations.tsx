@@ -186,7 +186,7 @@ function Obligations() {
                           <Pencil className="h-4 w-4" />
                         </Button>
                         {profile?.role === "partner" && (
-                          <Button size="icon" variant="ghost" aria-label={tm("o_delete")} onClick={() => void remove(o.id)}>
+                          <Button size="icon" variant="ghost" aria-label={tm("o_delete")} onClick={() => remove(o.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         )}
@@ -262,7 +262,7 @@ function Obligations() {
             )}
           </div>
           <DialogFooter>
-            <Button data-o-save onClick={() => void save()}>
+            <Button data-o-save onClick={() => save()}>
               {tm("confirm")}
             </Button>
           </DialogFooter>
@@ -292,7 +292,7 @@ function Obligations() {
             </div>
           )}
           <DialogFooter>
-            <Button data-pay-confirm onClick={() => void pay()}>
+            <Button data-pay-confirm onClick={() => pay()}>
               {tm("confirm")}
             </Button>
           </DialogFooter>

@@ -138,7 +138,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
       setLosing(true);
       return;
     }
-    void run(() => updateCustomerCrm(customer.id, { stage: s }), t("save"));
+    return run(() => updateCustomerCrm(customer.id, { stage: s }), t("save"));
   };
 
   const confirmLost = () => {
@@ -147,7 +147,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
       return;
     }
     const text = t(`reason_${reason}` as TKey) + (reasonNote.trim() ? ` — ${reasonNote.trim()}` : "");
-    void run(async () => {
+    return run(async () => {
       await updateCustomerCrm(customer.id, {
         stage: "lost",
         lostReason: text,
@@ -166,7 +166,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
     }
     const next =
       nextType !== NONE && nextDate ? { type: nextType, date: nextDate } : null;
-    void run(async () => {
+    return run(async () => {
       await logActivity({ customerId: customer.id, type, note: note.trim(), next });
       setNote("");
       setNextDate("");
@@ -175,7 +175,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
 
   const removeActivity = async (aid: string) => {
     if (!(await confirmDialog(t("areYouSure")))) return;
-    void run(() => deleteActivity(aid));
+    return run(() => deleteActivity(aid));
   };
 
   const overdue = customer.nextActionDate && customer.nextActionDate < localDay();
@@ -375,7 +375,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
                     {a.note && <div className="mt-1 whitespace-pre-wrap">{a.note}</div>}
                   </div>
                   {isPartner && (
-                    <Button size="icon" variant="ghost" onClick={() => void removeActivity(a.id)} aria-label={t("delete")}>
+                    <Button size="icon" variant="ghost" onClick={() => removeActivity(a.id)} aria-label={t("delete")}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   )}

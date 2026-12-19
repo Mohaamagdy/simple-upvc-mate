@@ -211,7 +211,7 @@ function ApprovePage() {
             </p>
           )}
           <div className="flex gap-2">
-            <Button disabled={busy} onClick={() => void submit()} data-approve-submit>
+            <Button disabled={busy} onClick={() => submit()} data-approve-submit>
               {mode === "approve" ? T.approve : T.sendChanges}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => { setMode("view"); setError(""); }}>

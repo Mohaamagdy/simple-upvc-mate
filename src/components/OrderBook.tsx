@@ -330,7 +330,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   </Button>
                   <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="short" />
                   {!isSales && order.status === "quotation" && (
-                    <Button size="sm" onClick={() => void approve(order)}>{t("approveOrder")}</Button>
+                    <Button size="sm" onClick={() => approve(order)}>{t("approveOrder")}</Button>
                   )}
                 </div>
               </div>
@@ -405,7 +405,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                         </Button>
                         <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="icon" />
                         {!isSales && order.status === "quotation" && (
-                          <Button size="sm" onClick={() => void approve(order)}>
+                          <Button size="sm" onClick={() => approve(order)}>
                             {t("approveOrder")}
                           </Button>
                         )}
@@ -811,7 +811,7 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
           data-quote-lines-open
           aria-label={QUOTE_T[lang].quoteLinesView}
           title={QUOTE_T[lang].quoteLinesView}
-          onClick={() => void navigate({ to: "/quotations/$id", params: { id: order.id } })}
+          onClick={() => navigate({ to: "/quotations/$id", params: { id: order.id } })}
         >
           <ListChecks className={`h-4 w-4 ${look === "icon" ? "" : "me-1"}`} />
           {look !== "icon" && QUOTE_T[lang].quoteLinesView}
@@ -1238,12 +1238,12 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
           <Button size="icon" variant="outline" data-bom-read onClick={() => setBom({ attachment })} aria-label={`${t("bomRead")} ${attachment.name}`} title={t("bomRead")}><ScanText className="h-4 w-4" /></Button>
         )}
         {attachment.kind === "cutting" && (
-          <Button size="icon" variant="outline" data-print-file onClick={() => void printAttachment(attachment).catch((e) => toast.error(e instanceof Error ? e.message : String(e)))} aria-label={`${t("printFile")} ${attachment.name}`} title={t("printFile")}><Printer className="h-4 w-4" /></Button>
+          <Button size="icon" variant="outline" data-print-file onClick={() => printAttachment(attachment).catch((e) => toast.error(e instanceof Error ? e.message : String(e)))} aria-label={`${t("printFile")} ${attachment.name}`} title={t("printFile")}><Printer className="h-4 w-4" /></Button>
         )}
-        <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button>
-        <Button size="icon" variant="outline" onClick={() => void openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button>
+        <Button size="icon" variant="outline" onClick={() => openAttachment(attachment)} aria-label={`${t("openFile")} ${attachment.name}`}><Eye className="h-4 w-4" /></Button>
+        <Button size="icon" variant="outline" onClick={() => openAttachment(attachment, true)} aria-label={`${t("download")} ${attachment.name}`}><Download className="h-4 w-4" /></Button>
         {!locked && (
-          <Button size="icon" variant="ghost" onClick={() => void removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+          <Button size="icon" variant="ghost" onClick={() => removeAttachment(attachment)} aria-label={`${t("delete")} ${attachment.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
         )}
       </div>
     </li>
@@ -1300,7 +1300,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
             <div className="flex flex-wrap gap-2" data-card-steps>
               {/* Sales cannot move stages (advance_order_stage refuses them). */}
               {!isSales && NEXT_STATUS[order.status].map((step) => (
-                <Button key={step.to} size="sm" variant={step.to === "cancelled" ? "outline" : "default"} onClick={() => void moveTo(step.to)}>
+                <Button key={step.to} size="sm" variant={step.to === "cancelled" ? "outline" : "default"} onClick={() => moveTo(step.to)}>
                   {t(step.key)}
                 </Button>
               ))}
@@ -1308,7 +1308,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                 <Button size="sm" variant="outline" onClick={() => setRejecting(true)}>{t("rejectQuotation")}</Button>
               )}
               {order.status === "rejected" && (
-                <Button size="sm" variant="outline" onClick={() => void reopen()}>{t("reopenQuotation")}</Button>
+                <Button size="sm" variant="outline" onClick={() => reopen()}>{t("reopenQuotation")}</Button>
               )}
             </div>
           )}
@@ -1332,7 +1332,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
               <p className="mt-2 text-xs text-muted-foreground">{t("rejectHint")}</p>
               <div className="mt-2 flex justify-end gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setRejecting(false)}>{t("cancel")}</Button>
-                <Button size="sm" variant="destructive" onClick={() => void confirmReject()}>{t("rejectQuotation")}</Button>
+                <Button size="sm" variant="destructive" onClick={() => confirmReject()}>{t("rejectQuotation")}</Button>
               </div>
             </div>
           )}
@@ -1673,7 +1673,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                             {m.note ? ` · ${m.note}` : ""}
                           </div>
                         </div>
-                        {!costClosed && <Button size="icon" variant="ghost" onClick={() => void removeMaterial(m.id)} aria-label={t("returnToStock")}>
+                        {!costClosed && <Button size="icon" variant="ghost" onClick={() => removeMaterial(m.id)} aria-label={t("returnToStock")}>
                           <Trash2 className="h-4 w-4 text-destructive" />
                         </Button>}
                       </li>
@@ -1749,7 +1749,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
         {/* ---- actions; always visible ---- */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-background px-4 py-3">
           {!isSales ? (
-            <Button variant="ghost" size="sm" onClick={() => void removeOrder()}>
+            <Button variant="ghost" size="sm" onClick={() => removeOrder()}>
               <Trash2 className="h-4 w-4 me-1 text-destructive" /> {t("delete")}
             </Button>
           ) : (

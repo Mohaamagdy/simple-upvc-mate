@@ -140,7 +140,7 @@ function Production() {
               <Button
                 className="mt-3 w-full"
                 disabled={busy === o.id}
-                onClick={() => void move(o, "ready_for_installation")}
+                onClick={() => move(o, "ready_for_installation")}
               >
                 <Square className="h-4 w-4 me-1" /> {t("endProduction")}
               </Button>
@@ -180,7 +180,7 @@ function Production() {
                       <Button
                         size="sm"
                         disabled={busy === o.id}
-                        onClick={() => void move(o, "in_production")}
+                        onClick={() => move(o, "in_production")}
                       >
                         <Play className="h-4 w-4 me-1" /> {t("startProduction")}
                       </Button>

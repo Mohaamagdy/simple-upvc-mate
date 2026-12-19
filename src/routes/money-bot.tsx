@@ -981,7 +981,7 @@ function MoneyBotPage() {
             <p className="truncate text-xs text-muted-foreground">{tm("subtitle")}</p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void reset()} disabled={busy}>
+        <Button variant="outline" size="sm" onClick={() => reset()} disabled={busy}>
           <RotateCcw className="h-4 w-4 me-1" /> {tm("newChat")}
         </Button>
       </div>
@@ -1677,7 +1677,7 @@ function DraftCard({
         <Button variant="outline" size="sm" onClick={onCancel} disabled={locked}>
           {tm("cancel")}
         </Button>
-        <Button size="sm" data-confirm onClick={() => void confirm()} disabled={locked || problems.length > 0}>
+        <Button size="sm" data-confirm onClick={() => confirm()} disabled={locked || problems.length > 0}>
           {saving ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <Check className="h-4 w-4 me-1" />}
           {saving ? tm("saving") : tm("confirm")}
         </Button>
@@ -2120,7 +2120,7 @@ function WaitingCard({ s, tm }: { s: AppState; tm: (k: MoneyTKey) => string }) {
             <span>
               {o ? orderLabel(s, o) : "—"} · {item?.name}: {tm("short")} {Math.round((r.requested - r.reserved) * 1000) / 1000}، {tm("freeNow")} {free}
             </span>
-            <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy === r.id} onClick={() => void reserve(r.orderId, r.itemId, r.requested, r.id)}>
+            <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy === r.id} onClick={() => reserve(r.orderId, r.itemId, r.requested, r.id)}>
               {tm("reserveNow")}
             </Button>
           </div>

@@ -177,7 +177,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
                   <Eye className="h-4 w-4 me-1" /> {tq("fixPreview")}
                 </Button>
                 {fix && fix.fixes.length > 0 && (
-                  <Button size="sm" data-drawings-fix-save disabled={saving} onClick={() => void saveFixes()}>
+                  <Button size="sm" data-drawings-fix-save disabled={saving} onClick={() => saveFixes()}>
                     {tq("fixSave")} ({fix.fixes.length})
                   </Button>
                 )}
@@ -264,13 +264,13 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               {t("close")}
             </Button>
             {canReopen && (
-              <Button variant="outline" data-drawings-reopen disabled={saving} onClick={() => void reopen()}>
+              <Button variant="outline" data-drawings-reopen disabled={saving} onClick={() => reopen()}>
                 <LockOpen className="h-4 w-4 me-1" /> {tq("drawingsReopen")}
               </Button>
             )}
             {canConfirm && <SendApprovalButton order={order} />}
             {canConfirm && (
-              <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => void confirm()}>
+              <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => confirm()}>
                 <BadgeCheck className="h-4 w-4 me-1" /> {tq("drawingsConfirm")}
               </Button>
             )}
@@ -282,10 +282,10 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
             >
               <Printer className="h-4 w-4 me-1" /> {tq("drawingsPrint")}
             </Button>
-            <Button variant="outline" data-drawings-pdf onClick={() => void downloadPdf(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
+            <Button variant="outline" data-drawings-pdf onClick={() => downloadPdf(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
               <FileDown className="h-4 w-4 me-1" /> {tq("pdfDownload")}
             </Button>
-            <Button variant="outline" data-drawings-whatsapp onClick={() => void sharePdfWhatsApp(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
+            <Button variant="outline" data-drawings-whatsapp onClick={() => sharePdfWhatsApp(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
               <Share2 className="h-4 w-4 me-1" /> {tq("pdfWhatsApp")}
             </Button>
           </DialogFooter>

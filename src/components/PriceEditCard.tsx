@@ -191,7 +191,7 @@ export function PriceEditCard({
         <Button variant="outline" size="sm" onClick={onCancel} disabled={locked}>
           {tm("cancel")}
         </Button>
-        <Button size="sm" data-confirm onClick={() => void confirm()} disabled={locked || problems.length > 0}>
+        <Button size="sm" data-confirm onClick={() => confirm()} disabled={locked || problems.length > 0}>
           {saving ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <Check className="h-4 w-4 me-1" />}
           {saving ? tm("saving") : tm("pr_save")}
         </Button>

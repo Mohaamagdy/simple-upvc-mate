@@ -208,11 +208,11 @@ function MeasureTrials() {
                       value={e.h}
                       onChange={(x) => setEdit({ ...edit, [t.id]: { ...e, h: x.target.value } })}
                     />
-                    <Button size="sm" className="h-8" data-actual-save disabled={busy === t.id} onClick={() => void save(t)}>
+                    <Button size="sm" className="h-8" data-actual-save disabled={busy === t.id} onClick={() => save(t)}>
                       {busy === t.id && <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />}
                       {tm("save")}
                     </Button>
-                    <Button size="icon" variant="ghost" className="ms-auto h-8 w-8" aria-label={tm("delete")} onClick={() => void remove(t)}>
+                    <Button size="icon" variant="ghost" className="ms-auto h-8 w-8" aria-label={tm("delete")} onClick={() => remove(t)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>

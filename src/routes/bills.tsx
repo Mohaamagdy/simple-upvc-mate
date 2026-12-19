@@ -148,7 +148,7 @@ function Bills() {
           </Button>
         )}
         {filtered && (
-          <Button size="sm" variant="ghost" data-filter="clear" onClick={() => void navigate({ search: {}, replace: true })}>
+          <Button size="sm" variant="ghost" data-filter="clear" onClick={() => navigate({ search: {}, replace: true })}>
             {t("clearFilters")}
           </Button>
         )}
@@ -185,7 +185,7 @@ function Bills() {
                     key={p.id}
                     className="cursor-pointer border-t border-border hover:bg-muted/40"
                     data-bill-row={p.id}
-                    onClick={() => void navigate({ to: "/bills/$id", params: { id: p.id } })}
+                    onClick={() => navigate({ to: "/bills/$id", params: { id: p.id } })}
                   >
                     <td className="p-3 text-muted-foreground">
                       {fmtDate(p.date)}

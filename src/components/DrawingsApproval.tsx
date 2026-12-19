@@ -259,7 +259,7 @@ export function SendApprovalButton({ order }: { order: Order }) {
 
   return (
     <div className="space-y-1">
-      <Button variant="outline" disabled={busy} data-drawings-send-approval onClick={() => void send()}>
+      <Button variant="outline" disabled={busy} data-drawings-send-approval onClick={() => send()}>
         <Send className="me-1 h-4 w-4" /> {tq("approvalSend")}
       </Button>
       {toReferrer && referrerPhone && referrer && (

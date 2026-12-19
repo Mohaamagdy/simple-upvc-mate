@@ -36,11 +36,54 @@ export interface ButtonProps
   asChild?: boolean;
 }
 
+/**
+ * A button whose click handler returns a promise (a save, a delete, a send)
+ * stays disabled until that promise settles, so a second press can't do the
+ * same thing twice. Handlers that return nothing behave as before.
+ */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, onClick, disabled, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
+    const [busy, setBusy] = React.useState(false);
+    // Set at once, before React re-renders: a double click in one frame is caught too.
+    const running = React.useRef(false);
+    const mounted = React.useRef(true);
+    React.useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
+    const handleClick = onClick
+      ? (e: React.MouseEvent<HTMLButtonElement>) => {
+          if (running.current) {
+            e.preventDefault();
+            return;
+          }
+          const r = (onClick as (e: React.MouseEvent<HTMLButtonElement>) => unknown)(e);
+          if (r && typeof (r as Promise<unknown>).then === "function") {
+            running.current = true;
+            setBusy(true);
+            (r as Promise<unknown>).then(
+              () => undefined,
+              () => undefined,
+            ).finally(() => {
+              running.current = false;
+              if (mounted.current) setBusy(false);
+            });
+          }
+        }
+      : undefined;
     return (
-      <Comp className={cn(buttonVariants({ variant, size, className }))} ref={ref} {...props} />
+      <Comp
+        className={cn(buttonVariants({ variant, size, className }))}
+        ref={ref}
+        onClick={handleClick}
+        disabled={disabled || busy}
+        aria-busy={busy || undefined}
+        data-busy={busy || undefined}
+        {...props}
+      />
     );
   },
 );

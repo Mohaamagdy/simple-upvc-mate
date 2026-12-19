@@ -280,7 +280,7 @@ function UsersCard() {
                       </Button>
                       {u.id !== profile?.id && (
                         <>
-                          <Button variant="ghost" size="sm" onClick={() => void toggleActive(u.id, !u.active)}>
+                          <Button variant="ghost" size="sm" onClick={() => toggleActive(u.id, !u.active)}>
                             {u.active ? (
                               <>
                                 <UserMinus className="h-4 w-4 me-1" /> {t("deactivateUser")}
@@ -291,7 +291,7 @@ function UsersCard() {
                               </>
                             )}
                           </Button>
-                          <Button variant="ghost" size="icon" onClick={() => void remove(u.id)} aria-label={t("delete")}>
+                          <Button variant="ghost" size="icon" onClick={() => remove(u.id)} aria-label={t("delete")}>
                             <Trash2 className="h-4 w-4 text-destructive" />
                           </Button>
                         </>
@@ -319,7 +319,7 @@ function UsersCard() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPwFor(null)}>{t("cancel")}</Button>
-            <Button onClick={() => void savePassword()} disabled={busy}>{t("save")}</Button>
+            <Button onClick={() => savePassword()} disabled={busy}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

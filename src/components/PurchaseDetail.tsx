@@ -221,7 +221,7 @@ export function BillView({ id }: { id: string }) {
                     <Button
                       size="icon"
                       variant="ghost"
-                      onClick={() => void deleteSupplierPayment(p.id)}
+                      onClick={() => deleteSupplierPayment(p.id)}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
@@ -308,20 +308,20 @@ export function BillView({ id }: { id: string }) {
                     </div>
                   </div>
                   <div className="flex gap-1">
-                    <Button size="icon" variant="outline" onClick={() => void openFile(a)}>
+                    <Button size="icon" variant="outline" onClick={() => openFile(a)}>
                       <Eye className="h-4 w-4" />
                     </Button>
                     <Button
                       size="icon"
                       variant="outline"
-                      onClick={() => void openFile(a, true)}
+                      onClick={() => openFile(a, true)}
                     >
                       <Download className="h-4 w-4" />
                     </Button>
                     <Button
                       size="icon"
                       variant="ghost"
-                      onClick={() => void deletePurchaseAttachment(a)}
+                      onClick={() => deletePurchaseAttachment(a)}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>

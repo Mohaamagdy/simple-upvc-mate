@@ -131,7 +131,7 @@ function Installation() {
               <Button
                 className="mt-3 w-full"
                 disabled={busy === o.id}
-                onClick={() => void move(o, "completed")}
+                onClick={() => move(o, "completed")}
               >
                 <CheckCircle2 className="h-4 w-4 me-1" /> {t("markInstalled")}
               </Button>
@@ -187,7 +187,7 @@ function Installation() {
                     <Button
                       size="sm"
                       disabled={busy === o.id}
-                      onClick={() => void move(o, "installing")}
+                      onClick={() => move(o, "installing")}
                     >
                       <Play className="h-4 w-4 me-1" /> {t("startInstallation")}
                     </Button>

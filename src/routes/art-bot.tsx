@@ -583,7 +583,7 @@ function ArtBotPage() {
         <Button variant="outline" size="sm" data-agenda-btn onClick={askAgenda} disabled={busy}>
           <ClipboardList className="h-4 w-4 sm:me-1" /> <span className="hidden sm:inline">{SALES_T[lang].agendaBtn}</span>
         </Button>
-        <Button variant="outline" size="sm" onClick={() => void reset()} disabled={busy || making}>
+        <Button variant="outline" size="sm" onClick={() => reset()} disabled={busy || making}>
           <RotateCcw className="h-4 w-4 me-1" /> {tq("botNew")}
         </Button>
         </div>
@@ -613,7 +613,7 @@ function ArtBotPage() {
             {drafts.length > 0 && <AiHeaderBox header={header ?? toHeader(null, cfg)} onChange={setHeader} cfg={cfg} />}
             <AiLinesEditor drafts={drafts} onChange={setDrafts} cfg={cfg} header={header ?? toHeader(null, cfg)} />
             <div className="flex justify-end">
-              <Button onClick={() => void make()} disabled={making || busy || !drafts.length || !!problem}>
+              <Button onClick={() => make()} disabled={making || busy || !drafts.length || !!problem}>
                 {making ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <FilePlus2 className="h-4 w-4 me-1" />}
                 {tq("botMake")}
               </Button>

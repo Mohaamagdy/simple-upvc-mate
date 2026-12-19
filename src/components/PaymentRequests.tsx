@@ -62,7 +62,7 @@ export function PaymentRequestRow({
       toast.error(t("chooseAccount"));
       return;
     }
-    void run(
+    return run(
       () => reviewPayment(payment.id, { approve: true, accountId }),
       t("paymentConfirmed"),
     );
@@ -73,7 +73,7 @@ export function PaymentRequestRow({
       toast.error(t("rejectionReasonRequired"));
       return;
     }
-    void run(
+    return run(
       () => reviewPayment(payment.id, { approve: false, reason: reason.trim() }),
       t("paymentRejected"),
     );

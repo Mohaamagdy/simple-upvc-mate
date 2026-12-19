@@ -7,6 +7,7 @@ import {
   addCapitalMovement,
   addTransfer,
   assignUnassignedTo,
+  deleteAccount,
   deleteCapitalMovement,
   deleteTransfer,
   updateAccount,
@@ -49,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/treasury")({
   component: Treasury,
@@ -70,6 +72,8 @@ function Treasury() {
   const t = useT();
   const lang = useLang();
   const s = useStore((x) => x);
+  const { profile } = useAuth();
+  const isPartner = profile?.role === "partner";
   const [counting, setCounting] = useState<Account | null>(null);
   const [statementOf, setStatementOf] = useState<Account | null>(null);
 
@@ -104,6 +108,28 @@ function Treasury() {
           : ledger.filter((e) => e.accountId === filterAccount);
     return rows.slice(0, 200);
   }, [ledger, loose, filterAccount]);
+
+  // An account nothing was ever recorded on (no opening balance, no movement, no count) can be deleted.
+  const usedAccounts = useMemo(() => {
+    const used = new Set<string>();
+    for (const e of ledger) if (e.accountId) used.add(e.accountId);
+    for (const c of s.cashCounts) used.add(c.accountId);
+    for (const a of s.advances) if (a.accountId) used.add(a.accountId);
+    return used;
+  }, [ledger, s.cashCounts, s.advances]);
+  const canDeleteAccount = (a: Account) => isPartner && !usedAccounts.has(a.id) && !a.openingBalance;
+
+  const removeAccount = async (a: Account) => {
+    if (!(await confirmDialog(t("deleteAccountConfirm").replace("{name}", a.name)))) return;
+    try {
+      await deleteAccount(a.id);
+      toast.success(t("accountDeleted"));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // Something still points at it (a database guard): deactivate it instead.
+      toast.error(/foreign key|violates/i.test(msg) ? t("accountInUse") : msg);
+    }
+  };
 
   const openNewAccount = () => {
     setEditingId(null);
@@ -259,9 +285,16 @@ function Treasury() {
                       {!a.active ? ` · ${t("inactive")}` : ""}
                     </div>
                   </div>
-                  <Button size="icon" variant="ghost" onClick={() => openEditAccount(a)} aria-label={t("edit")}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
+                  <div className="flex shrink-0">
+                    <Button size="icon" variant="ghost" onClick={() => openEditAccount(a)} aria-label={t("edit")}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                    {canDeleteAccount(a) && (
+                      <Button size="icon" variant="ghost" data-account-delete onClick={() => removeAccount(a)} aria-label={t("delete")} title={t("delete")}>
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-3 text-2xl font-bold tracking-tight">
                   {fmtMoney(b?.balance ?? a.openingBalance)}
@@ -373,7 +406,7 @@ function Treasury() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        onClick={() => void removeLedgerEntry(e)}
+                        onClick={() => removeLedgerEntry(e)}
                         aria-label={t("delete")}
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
