@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowRight, Lock } from "lucide-react";
 import { DocumentSetDetail } from "@/components/OrderBook";
 import { QuotationEditor } from "@/components/QuotationBuilder";
@@ -26,15 +26,18 @@ export function QuotationPage({ id }: { id: string }) {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const navigate = useNavigate();
+  const router = useRouter();
   const order = useStore((s) => s.orders.find((o) => o.id === id) ?? null);
   const close = () => void navigate({ to: "/quotations" });
+  // Opened from the orders list (its lines, read only): back returns there.
+  const back = () => (typeof window !== "undefined" && window.history.length > 1 ? router.history.back() : close());
 
   // Not loaded yet (or gone): the editor shows "loading" with a way back.
   if (!order) return <QuotationEditor key={id} orderId={id} />;
   const editable = order.status === "quotation" && !!order.quote;
   return (
     <div className="space-y-6" data-quote-page>
-      {editable ? <QuotationEditor key={id} orderId={id} /> : <QuoteView order={order} onBack={close} />}
+      {editable ? <QuotationEditor key={id} orderId={id} /> : <QuoteView order={order} onBack={back} />}
       <section className="space-y-2">
         <h2 className="font-semibold">{tq("quotePanel")}</h2>
         <DocumentSetDetail id={id} onClose={close} inline />
@@ -62,7 +65,7 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
         title={`${tq("quoteViewTitle")} · ${order.number}`}
         action={
           <Button variant="outline" onClick={onBack}>
-            <ArrowRight className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t("quotations")}
+            <ArrowRight className={`h-4 w-4 me-1 ${lang === "ar" ? "" : "rotate-180"}`} /> {t("back")}
           </Button>
         }
       />

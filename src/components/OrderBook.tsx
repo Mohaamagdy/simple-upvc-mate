@@ -298,7 +298,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   <div className="min-w-0">
                     <div className="font-semibold">
                       {order.number}
-                      {quotes && <ApprovalBadge order={order} />}
+                      <ApprovalBadge order={order} />
                       {!quotes && isDelayed(order) && (
                         <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">{t("delayed")}</span>
                       )}
@@ -359,7 +359,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                   <tr key={order.id} className="border-t border-border">
                     <td className="p-3 font-semibold">
                       {order.number}
-                      {quotes && <ApprovalBadge order={order} />}
+                      <ApprovalBadge order={order} />
                       {!quotes && isDelayed(order) && (
                         <span className="ms-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
                           {t("delayed")}
@@ -795,9 +795,26 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
   const t = useT();
   const lang = useLang();
   const s = useStore((st) => st);
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (st) => st.location.pathname });
   if (!order.quote) return null;
+  // Once it is an order, its quotation is read only: open its page to see the lines (not on that page itself).
+  const showLines = order.status !== "quotation" && !!order.quote.lines?.length && path !== `/quotations/${order.id}`;
   return (
     <>
+      {showLines && (
+        <Button
+          size="sm"
+          variant="outline"
+          data-quote-lines-open
+          aria-label={QUOTE_T[lang].quoteLinesView}
+          title={QUOTE_T[lang].quoteLinesView}
+          onClick={() => void navigate({ to: "/quotations/$id", params: { id: order.id } })}
+        >
+          <ListChecks className={`h-4 w-4 ${look === "icon" ? "" : "me-1"}`} />
+          {look !== "icon" && QUOTE_T[lang].quoteLinesView}
+        </Button>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant="outline" data-print-quote aria-label={t("printQuotation")} title={t("printQuotation")}>
