@@ -2122,6 +2122,13 @@ export async function clearMaterialList(orderId: string) {
   await refreshAll();
 }
 
+/** A partner reopens confirmed drawings for editing (0068): the confirmation is cancelled and logged. */
+export async function reopenDrawings(orderId: string) {
+  const { error } = await supabase.rpc("reopen_drawings", { p_order: orderId });
+  fail(error);
+  await refreshAll();
+}
+
 // ---------- the customer approves the drawings (0067) ----------
 
 /** A new approval link for the job (older open links stop). Returns the token. */

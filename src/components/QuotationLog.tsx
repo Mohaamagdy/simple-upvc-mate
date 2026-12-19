@@ -41,7 +41,9 @@ function describe(
   const out: string[] = [];
   if (o.status !== n.status) out.push(fill("logStatus", { a: t(str(o.status) as TKey), b: t(str(n.status) as TKey) }));
   if (!o.drawings_confirmed_at && n.drawings_confirmed_at) out.push(tq("logDrawingsConfirmed"));
-  if (o.drawings_confirmed_at && !n.drawings_confirmed_at) out.push(tq("logDrawingsUnconfirmed"));
+  if (o.drawings_confirmed_at && !n.drawings_confirmed_at)
+    // Same quotation: a partner reopened them (0068); otherwise a size or type changed.
+    out.push(same(o.quote, n.quote) ? tq("logDrawingsReopened") : tq("logDrawingsUnconfirmed"));
   if (o.customer_id !== n.customer_id) out.push(fill("logCustomer", { a: customerName(o.customer_id), b: customerName(n.customer_id) }));
   if (num(o.total) !== num(n.total)) out.push(fill("logTotal", { a: fmtMoney(num(o.total)), b: fmtMoney(num(n.total)) }));
   if (o.date !== n.date) out.push(fill("logDate", { a: o.date ? fmtDate(String(o.date)) : "—", b: n.date ? fmtDate(String(n.date)) : "—" }));

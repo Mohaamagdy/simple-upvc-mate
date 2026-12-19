@@ -154,7 +154,14 @@ export function DrawingsApprovalStatus({ order }: { order: Order }) {
     );
   }
   if (!order.drawingsConfirmedAt && sh) {
-    if (sh.status === "changes") {
+    if (sh.status === "approved") {
+      rows.push(
+        <div key="reopened" className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300" data-drawings-reopened>
+          <MessageSquareWarning className="h-4 w-4 shrink-0" />
+          {tq("approvalReopenedAfter").replace("{name}", sh.customerName ?? "").replace("{date}", sh.respondedAt ? day(sh.respondedAt) : "")}
+        </div>,
+      );
+    } else if (sh.status === "changes") {
       rows.push(
         <div key="chg" className="flex items-start gap-1.5 rounded border border-amber-300 bg-amber-50 p-1.5 text-amber-900" data-drawings-changes>
           <MessageSquareWarning className="mt-0.5 h-4 w-4 shrink-0" />

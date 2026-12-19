@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { BadgeCheck, CheckCircle2, Eye, FileDown, Lock, PenLine, Printer, Share2, TriangleAlert, Wand2 } from "lucide-react";
+import { BadgeCheck, CheckCircle2, Eye, FileDown, Lock, LockOpen, PenLine, Printer, Share2, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
 import { DrawingsApprovalStatus, SendApprovalButton } from "@/components/DrawingsApproval";
-import { confirmDrawings, setLineShapes } from "@/lib/db";
+import { confirmDrawings, reopenDrawings, setLineShapes } from "@/lib/db";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate } from "@/lib/format";
@@ -33,9 +33,13 @@ const mayDraw = (o: Pick<Order, "status">, role: UserRole | undefined) =>
   !jobLockedFor(o, role) &&
   (role === "partner" || role === "accountant" || (role === "sales" && (o.status === "quotation" || o.status === "approved")));
 
-/** Confirmed drawings (0062): only a partner changes them. */
+/** Confirmed drawings are locked for everyone (0068); a partner reopens them first, which cancels the confirmation. */
 export const canEditDrawings = (o: Pick<Order, "status" | "drawingsConfirmedAt">, role: UserRole | undefined) =>
-  mayDraw(o, role) && (!o.drawingsConfirmedAt || role === "partner");
+  mayDraw(o, role) && !o.drawingsConfirmedAt;
+
+/** A partner may reopen confirmed drawings for editing (0068). */
+export const canReopenDrawings = (o: Pick<Order, "status" | "quote" | "drawingsConfirmedAt">, role: UserRole | undefined) =>
+  role === "partner" && hasDrawings(o) && !!o.drawingsConfirmedAt;
 
 /** Whoever may draw may confirm, once; the database checks it again (confirm_drawings). */
 export const canConfirmDrawings = (o: Pick<Order, "status" | "quote" | "drawingsConfirmedAt">, role: UserRole | undefined) =>
@@ -58,6 +62,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
   const [fix, setFix] = useState<ShapeFixes | null>(null);
   const { profile } = useAuth();
   const canConfirm = canConfirmDrawings(order, profile?.role);
+  const canReopen = canReopenDrawings(order, profile?.role);
   const confirmed = !!order.drawingsConfirmedAt;
   const lines = order.quote?.lines ?? [];
   const issues = lines.map((l) => shapeProblems(l));
@@ -83,6 +88,20 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
     try {
       await confirmDrawings(order.id);
       toast.success(tq("drawingsConfirmedMsg"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Partner: unlock confirmed drawings. The confirmation is cancelled; the customer's old approval stays on record.
+  const reopen = async () => {
+    if (!(await confirmDialog(tq("drawingsReopenAsk")))) return;
+    setSaving(true);
+    try {
+      await reopenDrawings(order.id);
+      toast.success(tq("drawingsReopened"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -244,6 +263,11 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
             <Button variant="outline" onClick={onClose}>
               {t("close")}
             </Button>
+            {canReopen && (
+              <Button variant="outline" data-drawings-reopen disabled={saving} onClick={() => void reopen()}>
+                <LockOpen className="h-4 w-4 me-1" /> {tq("drawingsReopen")}
+              </Button>
+            )}
             {canConfirm && <SendApprovalButton order={order} />}
             {canConfirm && (
               <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => void confirm()}>

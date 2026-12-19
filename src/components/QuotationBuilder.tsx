@@ -221,8 +221,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const [aiOpen, setAiOpen] = useState(false);
   /** The line whose shape (drawing) is being edited (0059). */
   const [shapeIdx, setShapeIdx] = useState<number | null>(null);
-  // Confirmed drawings (0062): only a partner changes a window's shape.
-  const shapesLocked = !!order?.drawingsConfirmedAt && !isPartner;
+  // Confirmed drawings are locked for everyone (0068): a partner first reopens them on the drawings sheet.
+  const shapesLocked = !!order?.drawingsConfirmedAt;
+  // A new size or type cancels a confirmation the database keeps for non-partners (0062).
+  const sizeUnconfirms = !!order?.drawingsConfirmedAt && !isPartner;
   const openShape = (i: number) => (shapesLocked ? toast.error(t("drawingsLocked")) : setShapeIdx(i));
 
   const blank = (from: string): Quote => {
@@ -511,7 +513,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     if (quote.split.some((p) => p < 0) || Math.abs(quote.split[0] + quote.split[1] + quote.split[2] - 100) > 0.001)
       return toast.error(t("splitMust100"));
     // A new size or type after the drawings were confirmed means they must be confirmed again (0062).
-    if (shapesLocked && order?.quote && sizeKey(quote) !== sizeKey(order.quote) && !(await confirmDialog(tq("sizeChangeUnconfirms")))) return;
+    if (sizeUnconfirms && order?.quote && sizeKey(quote) !== sizeKey(order.quote) && !(await confirmDialog(tq("sizeChangeUnconfirms")))) return;
     const fields = { customerId, date, notes, quote, total: totals.grandTotal, totalArea: totals.area, itemCount: totals.count };
     setSaving(true);
     try {
