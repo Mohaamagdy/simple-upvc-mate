@@ -467,7 +467,7 @@ function ArtBotPage() {
   const make = async () => {
     if (!drafts.length) return toast.error(tq("botNeedLines"));
     if (drafts.some(draftMissing)) return toast.error(tq("aiFillMissing"));
-    if (problem || !choice) return toast.error(tq(problem ?? "aiNeedMobile"));
+    if (problem || !choice) return toast.error(tq(problem ?? "aiNeedName"));
     setMaking(true);
     try {
       const customerId = await customerFromChoice(choice, customers);

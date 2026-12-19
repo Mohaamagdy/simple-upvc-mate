@@ -51,7 +51,10 @@ export interface Referrer {
   id: string;
   name: string;
   kind: "engineer" | "office";
+  /** The first of phones (kept for older readers). */
   phone: string;
+  /** Every number of the engineer / office (0070); the first is the main one. */
+  phones: string[];
   notes: string;
   active: boolean;
   createdAt: string;

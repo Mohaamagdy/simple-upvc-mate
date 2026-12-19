@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { isSold } from "@/lib/finance";
-import { ALL_STAGES, OPEN_STAGES, localDay } from "@/lib/crm";
+import { ALL_STAGES, OPEN_STAGES, localDay, sameNameCustomers, sameNameList } from "@/lib/crm";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -316,6 +316,13 @@ function CustomerDialog({
     else setForm({ name: "", mobile: "", address: "", notes: "", referrerId: null });
   }, [editing, open]);
 
+  const customers = useStore((x) => x.customers);
+  // With no mobile there is nothing else to tell a repeat by: warn on the same name.
+  const sameName = useMemo(
+    () => (form.mobile.trim() ? [] : sameNameCustomers(form.name, customers, editing?.id)),
+    [form.name, form.mobile, customers, editing],
+  );
+
   const submit = async () => {
     if (!form.name.trim()) {
       toast.error(t("name"));
@@ -349,11 +356,19 @@ function CustomerDialog({
             />
           </div>
           <div>
-            <Label>{t("mobile")}</Label>
+            <Label>{`${t("mobile")} (${t("optional")})`}</Label>
             <Input
               value={form.mobile}
+              type="tel"
+              inputMode="tel"
+              dir="ltr"
               onChange={(e) => setForm({ ...form, mobile: e.target.value })}
             />
+            {sameName.length > 0 && (
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-same-name>
+                {t("sameNameCustomer").replace("{list}", sameNameList(sameName))}
+              </p>
+            )}
           </div>
           <div>
             <Label>{t("address")}</Label>

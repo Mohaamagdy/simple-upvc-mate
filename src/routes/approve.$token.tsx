@@ -12,7 +12,8 @@ import { fmtDate } from "@/lib/format";
 /**
  * The customer's page (0067): the drawings of one job, opened from a link sent
  * on WhatsApp, with no sign-in. The customer proves who they are with the last
- * 4 digits of the mobile saved on them, then approves the drawings or asks for
+ * 4 digits of the mobile saved on them (or, for a customer with no mobile, of
+ * their engineer's / office's numbers, 0070), then approves the drawings or asks for
  * a change. No prices and nothing else from the app is shown or reachable.
  */
 export const Route = createFileRoute("/approve/$token")({
@@ -27,7 +28,7 @@ const T = {
   intro: "دي رسومات الشبابيك بتاعتك. راجع المقاسات والأشكال كويس، وبعدها وافق عليها أو اطلب تعديل.",
   count: "العدد",
   last4: "آخر 4 أرقام من موبايلك",
-  last4Hint: "الرقم اللي متسجل عندنا باسمك.",
+  last4Hint: "رقم الموبايل اللي متسجل عندنا باسمك.",
   name: "اسمك",
   approve: "موافق على الرسومات",
   changes: "محتاج تعديل",

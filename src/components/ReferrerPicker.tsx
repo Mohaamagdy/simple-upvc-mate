@@ -33,7 +33,7 @@ export function ReferrerPicker({ value, onChange }: { value: string | null; onCh
     if (!name.trim()) return;
     setBusy(true);
     try {
-      const id = await addReferrer({ name, kind, phone, notes: "" });
+      const id = await addReferrer({ name, kind, phones: phone.trim() ? [phone.trim()] : [], notes: "" });
       onChange(id);
       setAdding(false);
       setName("");

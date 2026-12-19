@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Edit2, FileText, Plus, Trash2, Users } from "lucide-react";
+import { Edit2, FileText, MessageCircle, Phone, Plus, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
@@ -10,6 +10,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { isSold, isPipeline } from "@/lib/finance";
 import { referrerLabel, referrerStats } from "@/lib/referrers";
+import { waLink } from "@/lib/money-extras";
 import type { Referrer } from "@/lib/types";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ function Referrers() {
   const rows = useMemo(
     () =>
       s.referrers
-        .filter((r) => [r.name, r.phone].join(" ").toLowerCase().includes(q.trim().toLowerCase()))
+        .filter((r) => matches(r, q))
         .map((r) => ({ r, st: referrerStats(s, r.id) }))
         .sort((a, b) => Number(b.r.active) - Number(a.r.active) || b.st.sold - a.st.sold || a.r.name.localeCompare(b.r.name)),
     [s, q],
@@ -89,9 +90,9 @@ function Referrers() {
                   <div className="font-semibold truncate">{referrerLabel(r, lang)}</div>
                   <div className="text-xs text-muted-foreground">
                     {t(r.kind === "office" ? "refOffice" : "refEngineer")}
-                    {r.phone ? ` • ${r.phone}` : ""}
                     {!r.active ? ` • ${t("inactive")}` : ""}
                   </div>
+                  <PhoneLinks phones={r.phones} />
                 </div>
                 <div className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
                   <Button variant="ghost" size="icon" asChild title={t("referrerStatement")} aria-label={t("referrerStatement")}>
@@ -134,6 +135,36 @@ function Referrers() {
   );
 }
 
+/** Search by name or by any of the numbers (digits only, so spaces and dashes don't matter). */
+function matches(r: Referrer, q: string) {
+  const text = q.trim().toLowerCase();
+  if (!text) return true;
+  if (r.name.toLowerCase().includes(text)) return true;
+  const digits = text.replace(/\D/g, "");
+  return digits.length >= 3 && r.phones.some((p) => p.replace(/\D/g, "").includes(digits));
+}
+
+/** Each number with a call and a WhatsApp button. */
+function PhoneLinks({ phones }: { phones: string[] }) {
+  const t = useT();
+  if (!phones.length) return null;
+  return (
+    <div className="mt-1 space-y-0.5" data-ref-phones onClick={(e) => e.stopPropagation()}>
+      {phones.map((p) => (
+        <div key={p} className="flex items-center gap-1 text-xs">
+          <bdi dir="ltr" className="tabular-nums">{p}</bdi>
+          <a href={`tel:${p.replace(/[^\d+]/g, "")}`} className="rounded p-1 text-muted-foreground hover:bg-muted" title={t("call")} aria-label={t("call")}>
+            <Phone className="h-3.5 w-3.5" />
+          </a>
+          <a href={waLink(p, "")} target="_blank" rel="noopener noreferrer" className="rounded p-1 text-emerald-700 hover:bg-muted" title="WhatsApp" aria-label="WhatsApp">
+            <MessageCircle className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Stat({ label, value, tone = "" }: { label: string; value: string; tone?: string }) {
   return (
     <div>
@@ -145,14 +176,19 @@ function Stat({ label, value, tone = "" }: { label: string; value: string; tone?
 
 function ReferrerDialog({ open, setOpen, editing }: { open: boolean; setOpen: (v: boolean) => void; editing: Referrer | null }) {
   const t = useT();
-  const [form, setForm] = useState({ name: "", kind: "engineer" as Referrer["kind"], phone: "", notes: "", active: true });
+  const [form, setForm] = useState({ name: "", kind: "engineer" as Referrer["kind"], phones: [""], notes: "", active: true });
   useMemo(() => {
     setForm(
       editing
-        ? { name: editing.name, kind: editing.kind, phone: editing.phone, notes: editing.notes, active: editing.active }
-        : { name: "", kind: "engineer", phone: "", notes: "", active: true },
+        ? { name: editing.name, kind: editing.kind, phones: editing.phones.length ? [...editing.phones] : [""], notes: editing.notes, active: editing.active }
+        : { name: "", kind: "engineer", phones: [""], notes: "", active: true },
     );
   }, [editing, open]);
+  const setPhone = (i: number, v: string) => setForm({ ...form, phones: form.phones.map((p, j) => (j === i ? v : p)) });
+  const dropPhone = (i: number) => {
+    const phones = form.phones.filter((_, j) => j !== i);
+    setForm({ ...form, phones: phones.length ? phones : [""] });
+  };
 
   const submit = async () => {
     if (!form.name.trim()) {
@@ -187,9 +223,30 @@ function ReferrerDialog({ open, setOpen, editing }: { open: boolean; setOpen: (v
             <Label>{t("name")}</Label>
             <Input value={form.name} data-f="refName" onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
-          <div>
-            <Label>{t("mobile")}</Label>
-            <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          <div className="space-y-2" data-ref-phone-list>
+            <Label>{t("mobileNumbers")}</Label>
+            {form.phones.map((p, i) => (
+              <div key={i} className="flex items-center gap-1">
+                <Input
+                  value={p}
+                  type="tel"
+                  inputMode="tel"
+                  dir="ltr"
+                  placeholder="01xxxxxxxxx"
+                  data-ref-phone={i}
+                  onChange={(e) => setPhone(i, e.target.value)}
+                />
+                {(form.phones.length > 1 || p) && (
+                  <Button type="button" variant="ghost" size="icon" onClick={() => dropPhone(i)} aria-label={t("delete")}>
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            ))}
+            <Button type="button" variant="outline" size="sm" data-ref-add-phone onClick={() => setForm({ ...form, phones: [...form.phones, ""] })}>
+              <Plus className="h-4 w-4 me-1" /> {t("addMobile")}
+            </Button>
+            {form.phones.length > 1 && <p className="text-xs text-muted-foreground">{t("firstMobileMain")}</p>}
           </div>
           <div>
             <Label>{t("notes")}</Label>

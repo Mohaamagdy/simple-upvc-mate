@@ -204,11 +204,16 @@ export function SendApprovalButton({ order }: { order: Order }) {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const customer = useStore((x) => x.customers.find((c) => c.id === order.customerId));
+  const referrer = useStore((x) => (customer?.referrerId ? x.referrers.find((r) => r.id === customer.referrerId) : undefined));
   const company = useStore((x) => x.company.name);
   const [busy, setBusy] = useState(false);
+  // A customer with no mobile: the link goes to their engineer / office (0070), to its first number.
+  const toReferrer = !hasMobile(customer?.mobile);
+  const referrerPhone = referrer?.phones.find(hasMobile) ?? null;
+  const target = toReferrer ? referrerPhone : (customer?.mobile ?? null);
 
   const send = async () => {
-    if (!hasMobile(customer?.mobile)) {
+    if (!target) {
       toast.error(tq("approvalNoMobile"));
       return;
     }
@@ -220,7 +225,8 @@ export function SendApprovalButton({ order }: { order: Order }) {
     try {
       const token = await createDrawingShare(order.id);
       const url = `${approvalOrigin()}/approve/${token}`;
-      const text = tq("approvalMessage")
+      const text = tq(toReferrer ? "approvalMessageReferrer" : "approvalMessage")
+        .replace("{referrer}", referrer?.name ?? "")
         .replace("{name}", customer?.name ?? "")
         .replace("{number}", order.number)
         .replace("{url}", url)
@@ -239,7 +245,7 @@ export function SendApprovalButton({ order }: { order: Order }) {
         });
         return;
       }
-      const wa = waLink(customer?.mobile ?? null, text);
+      const wa = waLink(target, text);
       if (win && !win.closed) win.location.href = wa;
       else window.open(wa, "_blank", "noopener");
       toast.success(tq("approvalSent"));
@@ -252,9 +258,16 @@ export function SendApprovalButton({ order }: { order: Order }) {
   };
 
   return (
-    <Button variant="outline" disabled={busy} data-drawings-send-approval onClick={() => void send()}>
-      <Send className="me-1 h-4 w-4" /> {tq("approvalSend")}
-    </Button>
+    <div className="space-y-1">
+      <Button variant="outline" disabled={busy} data-drawings-send-approval onClick={() => void send()}>
+        <Send className="me-1 h-4 w-4" /> {tq("approvalSend")}
+      </Button>
+      {toReferrer && referrerPhone && referrer && (
+        <p className="text-xs text-muted-foreground" data-approval-to-referrer>
+          {tq("approvalToReferrer").replace("{referrer}", referrer.name)}
+        </p>
+      )}
+    </div>
   );
 }
 

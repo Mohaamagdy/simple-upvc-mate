@@ -77,6 +77,7 @@ const mapReferrer = (r: any): Referrer => ({
   name: r.name,
   kind: r.kind === "office" ? "office" : "engineer",
   phone: r.phone ?? "",
+  phones: Array.isArray(r.phones) && r.phones.length ? r.phones : r.phone ? [r.phone] : [],
   notes: r.notes ?? "",
   active: r.active !== false,
   createdAt: r.created_at,
@@ -827,20 +828,23 @@ export async function setCustomerReferrer(customerId: string, referrerId: string
   await refreshAll();
 }
 
-export async function addReferrer(r: Pick<Referrer, "name" | "kind" | "phone" | "notes">): Promise<string> {
+/** Numbers trimmed, empty ones and repeats dropped (the database does the same, 0070). */
+const tidyPhones = (phones: string[]) => [...new Set(phones.map((p) => p.trim()).filter(Boolean))];
+
+export async function addReferrer(r: Pick<Referrer, "name" | "kind" | "phones" | "notes">): Promise<string> {
   const { data, error } = await supabase.from("referrers").insert({
-    name: r.name.trim(), kind: r.kind, phone: r.phone.trim(), notes: r.notes,
+    name: r.name.trim(), kind: r.kind, phones: tidyPhones(r.phones), notes: r.notes,
   }).select("id").single();
   fail(error);
   await refreshAll();
   return (data as { id: string }).id;
 }
 
-export async function updateReferrer(id: string, r: Partial<Pick<Referrer, "name" | "kind" | "phone" | "notes" | "active">>) {
+export async function updateReferrer(id: string, r: Partial<Pick<Referrer, "name" | "kind" | "phones" | "notes" | "active">>) {
   const patch: Record<string, unknown> = {};
   if (r.name !== undefined) patch.name = r.name.trim();
   if (r.kind !== undefined) patch.kind = r.kind;
-  if (r.phone !== undefined) patch.phone = r.phone.trim();
+  if (r.phones !== undefined) patch.phones = tidyPhones(r.phones);
   if (r.notes !== undefined) patch.notes = r.notes;
   if (r.active !== undefined) patch.active = r.active;
   const { error } = await supabase.from("referrers").update(patch).eq("id", id);

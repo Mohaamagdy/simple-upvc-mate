@@ -24,6 +24,7 @@ import type { Customer, QuoteConfig } from "@/lib/types";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { ReferrerPicker } from "@/components/ReferrerPicker";
 import { addCustomer, setCustomerReferrer } from "@/lib/db";
+import { sameNameCustomers, sameNameList } from "@/lib/crm";
 import { fmtSeconds, useRecorder, type RecorderError, type Voice } from "@/lib/voice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -126,25 +127,32 @@ export function VoiceChip({ voice, onRemove, disabled }: { voice: Voice; onRemov
 }
 
 /**
- * The mobile (typed by hand) decides: a known one picks that customer, a new
- * one needs a name. `required`: an empty customer part is a problem too
- * (Art Bot); otherwise it means "keep the customer already chosen".
+ * A mobile (typed by hand) picks a known customer; a new customer needs a name
+ * and may have no mobile (one who came through an office, or would not give a
+ * number). `required`: an empty customer part is a problem too (Art Bot);
+ * otherwise it means "keep the customer already chosen". `sameName`: saved
+ * customers with that name, when no mobile tells a repeat apart.
  */
 export function customerChoice(cust: CustomerInput, customers: Customer[], required = false) {
   const picked = cust.existingId ? customers.find((c) => c.id === cust.existingId) : undefined;
   const ref = cust.referrerId !== undefined ? { referrerId: cust.referrerId } : {};
-  if (picked) return { existing: picked, choice: { id: picked.id, ...ref } as AiCustomerChoice, problem: null as QuoteTKey | null };
+  if (picked) return { existing: picked, choice: { id: picked.id, ...ref } as AiCustomerChoice, problem: null as QuoteTKey | null, sameName: [] as Customer[] };
   const mobile = normalizeMobile(cust.mobile);
   const validMobile = /^01[0-25]\d{8}$/.test(mobile);
   const existing = validMobile ? customers.find((c) => normalizeMobile(c.mobile) === mobile) : undefined;
   let problem: QuoteTKey | null = null;
   let choice: AiCustomerChoice | null = null;
-  if (!cust.mobile.trim()) problem = cust.name.trim() || required ? "aiNeedMobile" : null;
-  else if (!validMobile) problem = "aiBadMobile";
+  let sameName: Customer[] = [];
+  if (!cust.mobile.trim()) {
+    if (cust.name.trim()) {
+      choice = { name: cust.name.trim(), mobile: "", address: cust.address.trim(), ...ref };
+      sameName = sameNameCustomers(cust.name, customers);
+    } else if (required) problem = "aiNeedName";
+  } else if (!validMobile) problem = "aiBadMobile";
   else if (existing) choice = { id: existing.id, ...ref };
   else if (!cust.name.trim()) problem = "aiNeedName";
   else choice = { name: cust.name.trim(), mobile, address: cust.address.trim(), ...ref };
-  return { existing, choice, problem };
+  return { existing, choice, problem, sameName };
 }
 
 /** The customer part of a review: mobile, then name and address for a new customer. */
@@ -161,7 +169,8 @@ export function AiCustomerBox({
 }) {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
-  const { existing, choice, problem } = customerChoice(cust, customers, required);
+  const t = useT();
+  const { existing, choice, problem, sameName } = customerChoice(cust, customers, required);
   const picked = !!cust.existingId && !!existing;
   return (
     <div data-ai-customer className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
@@ -224,9 +233,16 @@ export function AiCustomerBox({
           {existing.name}
         </p>
       ) : choice ? (
-        <p data-ai-cust-status="new" className="flex items-center gap-1 text-sm text-primary">
-          <UserPlus className="h-4 w-4" /> {tq("aiNewCustomer")}
-        </p>
+        <>
+          <p data-ai-cust-status="new" className="flex items-center gap-1 text-sm text-primary">
+            <UserPlus className="h-4 w-4" /> {tq(cust.mobile.trim() ? "aiNewCustomer" : "aiNewCustomerNoMobile")}
+          </p>
+          {sameName.length > 0 && (
+            <p data-ai-same-name className="text-xs text-amber-700 dark:text-amber-400">
+              {t("sameNameCustomer").replace("{list}", sameNameList(sameName))}
+            </p>
+          )}
+        </>
       ) : problem ? (
         <p data-ai-cust-status="problem" className="text-sm text-destructive">
           {tq(problem)}
@@ -543,6 +559,7 @@ export function QuoteAiImport({
   groups,
   defaultGroup,
   customers,
+  customerChosen = false,
   onAdd,
 }: {
   open: boolean;
@@ -553,6 +570,12 @@ export function QuoteAiImport({
   defaultGroup: number;
   /** Given on a new quotation: the customer can be picked/added from here too. */
   customers?: Customer[];
+  /**
+   * The quotation already has its customer: a name read from the message is not
+   * put in the new-customer fields (a customer may have no mobile now, so a name
+   * alone would add a new customer in place of the chosen one).
+   */
+  customerChosen?: boolean;
   /** Resolves false to keep the dialog open (e.g. the customer could not be saved). */
   onAdd: (lines: DraftLine[], group: number, customer: AiCustomerChoice | null) => boolean | Promise<boolean>;
 }) {
@@ -620,7 +643,7 @@ export function QuoteAiImport({
     setDrafts(d);
     const saidNo = !byNo && res.customer.customerNo ? customers?.find((c) => c.customerNo === res.customer.customerNo) : undefined;
     if (saidNo) setCust({ ...EMPTY_CUSTOMER, existingId: saidNo.id });
-    else if (customers && !byNo)
+    else if (customers && !byNo && !customerChosen)
       setCust((c) => (c.existingId ? c : { ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
   };
 

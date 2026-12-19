@@ -11,6 +11,7 @@ import { JobCloseBox } from "@/components/JobCloseCard";
 import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
+import { sameNameCustomers, sameNameList } from "@/lib/crm";
 import {
   addOrder,
   addCustomer,
@@ -1931,6 +1932,8 @@ function QuickAddCustomer({ onCreated }: { onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
   const [address, setAddress] = useState("");
+  const customers = useStore((x) => x.customers);
+  const sameName = useMemo(() => (mobile.trim() ? [] : sameNameCustomers(name, customers)), [name, mobile, customers]);
 
   const submit = async () => {
     if (!name.trim()) {
@@ -1966,8 +1969,13 @@ function QuickAddCustomer({ onCreated }: { onCreated: (id: string) => void }) {
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div>
-              <Label>{t("mobile")}</Label>
-              <Input value={mobile} onChange={(e) => setMobile(e.target.value)} />
+              <Label>{`${t("mobile")} (${t("optional")})`}</Label>
+              <Input value={mobile} type="tel" inputMode="tel" dir="ltr" onChange={(e) => setMobile(e.target.value)} />
+              {sameName.length > 0 && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-same-name>
+                  {t("sameNameCustomer").replace("{list}", sameNameList(sameName))}
+                </p>
+              )}
             </div>
             <div>
               <Label>{t("address")}</Label>

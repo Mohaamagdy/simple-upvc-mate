@@ -70,3 +70,31 @@ export function crmAttentionCount(customers: Customer[], activities: CustomerAct
   const ids = new Set([...a.overdue, ...a.today, ...a.uncontacted].map((c) => c.id));
   return ids.size;
 }
+
+/** A name as people type it: Arabic letter forms, diacritics, spaces and case don't matter. */
+export function nameKey(name: string): string {
+  return name
+    .normalize("NFKC")
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Saved customers with the same name: with no mobile there is nothing else to tell a repeat by. */
+export function sameNameCustomers<C extends { id: string; name: string }>(name: string, customers: C[], exceptId?: string): C[] {
+  const key = nameKey(name);
+  if (key.length < 2) return [];
+  return customers.filter((c) => c.id !== exceptId && nameKey(c.name) === key);
+}
+
+/** "#101 Ahmed, #205 Ahmed" for the same-name warning. */
+export function sameNameList(cs: { name: string; customerNo?: number | null }[]): string {
+  return cs
+    .slice(0, 3)
+    .map((c) => `${c.customerNo ? `#${c.customerNo} ` : ""}${c.name}`)
+    .join("، ");
+}

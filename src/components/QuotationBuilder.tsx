@@ -1010,6 +1010,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         groups={aiGroups}
         defaultGroup={quote.lines[quote.lines.length - 1]?.group ?? 0}
         customers={orderId ? undefined : customers}
+        customerChosen={!!customerId}
         onAdd={addFromAi}
       />
 
