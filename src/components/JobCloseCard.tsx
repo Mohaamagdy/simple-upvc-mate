@@ -79,15 +79,14 @@ export function JobCloseBox({ order }: { order: Order }) {
         </Button>
       )}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[92dvh] max-w-lg flex-col">
+        {/* No inner scroll box: the card scrolls only when it is taller than the screen (a phone). */}
+        <DialogContent className="max-w-lg overflow-y-auto overflow-x-hidden">
           <DialogHeader>
             <DialogTitle>
               {order.closedAt ? t("jobCloseCard") : t("jobClose")} — {order.number}
             </DialogTitle>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <JobFinalTable order={order} />
-          </div>
+          <JobFinalTable order={order} />
           <DialogFooter className="gap-2">
             {order.closedAt ? (
               isPartner && (
