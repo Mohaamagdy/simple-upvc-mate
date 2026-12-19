@@ -125,7 +125,6 @@ export function DrawingsApprovalStatus({ order }: { order: Order }) {
     };
   }, [waiting, order.id]);
 
-  const staffName = sh?.staffUser ? (users.find((u) => u.id === sh.staffUser)?.name ?? "—") : null;
 
   const rows: React.ReactNode[] = [];
   if (order.drawingsConfirmedAt && order.drawingsConfirmedVia === "customer") {
@@ -136,20 +135,28 @@ export function DrawingsApprovalStatus({ order }: { order: Order }) {
       </div>,
     );
   }
-  if (sh && sh.status === "approved" && staffName) {
+  // The approval's trace: from its link while it exists, else kept on the job once the links are deleted (0069).
+  const trace =
+    sh && sh.status === "approved"
+      ? { at: sh.respondedAt, userAgent: sh.userAgent, ip: sh.ip, staffUser: sh.staffUser }
+      : order.drawingsConfirmedVia === "customer"
+        ? order.drawingsApproval ?? null
+        : null;
+  const traceStaff = trace?.staffUser ? (users.find((u) => u.id === trace.staffUser)?.name ?? "—") : null;
+  if (trace && traceStaff) {
     rows.push(
       <div key="staff" className="flex items-start gap-1.5 rounded border border-destructive/50 bg-destructive/5 p-1.5 font-medium text-destructive" data-drawings-staff-flag>
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>{tq("approvalFromStaff").replace("{name}", staffName)}</span>
+        <span>{tq("approvalFromStaff").replace("{name}", traceStaff)}</span>
       </div>,
     );
   }
-  if (sh && sh.status === "approved" && (sh.userAgent || sh.ip)) {
+  if (trace && (trace.userAgent || trace.ip)) {
     rows.push(
       <div key="dev" className="text-[11px] text-muted-foreground" data-drawings-device>
-        {tq("approvalDevice")}: {deviceLabel(sh.userAgent)}
-        {sh.ip ? ` · ${sh.ip}` : ""}
-        {sh.respondedAt ? ` · ${new Date(sh.respondedAt).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB")}` : ""}
+        {tq("approvalDevice")}: {deviceLabel(trace.userAgent)}
+        {trace.ip ? ` · ${trace.ip}` : ""}
+        {trace.at ? ` · ${new Date(trace.at).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB")}` : ""}
       </div>,
     );
   }

@@ -60,10 +60,15 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
   // Drawings approved from a browser signed in to the app, last 60 days (0067): the partner should look.
   const staffApprovals = useMemo(() => {
     const since = Date.now() - 60 * 24 * 3600 * 1000;
-    return s.drawingShares
+    const fromLinks = s.drawingShares
       .filter((x) => x.status === "approved" && x.staffUser && x.respondedAt && new Date(x.respondedAt).getTime() >= since)
-      .map((x) => ({ share: x, order: s.orders.find((o) => o.id === x.orderId) }))
-      .filter((x) => !!x.order);
+      .map((x) => ({ id: x.id, staffUser: x.staffUser!, at: x.respondedAt!, order: s.orders.find((o) => o.id === x.orderId) }));
+    // Closed jobs keep the trace on the job once their links are deleted (0069).
+    const fromJobs = s.orders
+      .filter((o) => o.drawingsApproval?.staffUser && o.drawingsApproval.at && new Date(o.drawingsApproval.at).getTime() >= since)
+      .filter((o) => !s.drawingShares.some((x) => x.orderId === o.id))
+      .map((o) => ({ id: o.id, staffUser: o.drawingsApproval!.staffUser!, at: o.drawingsApproval!.at!, order: o }));
+    return [...fromLinks, ...fromJobs].filter((x) => !!x.order);
   }, [s.drawingShares, s.orders]);
 
   return (
@@ -74,13 +79,13 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <div className="card-surface mb-3 border-destructive/50 p-3 text-sm" data-staff-approvals>
           <div className="font-semibold text-destructive">{t("staffApprovalsTitle")}</div>
           <ul className="mt-1 space-y-0.5">
-            {staffApprovals.map(({ share, order }) => (
-              <li key={share.id}>
+            {staffApprovals.map(({ id, staffUser, at, order }) => (
+              <li key={id}>
                 <Link to={order!.status === "quotation" ? "/quotations" : "/orders"} className="text-primary hover:underline">
                   {order!.number} · {custName(order!.customerId)}
                 </Link>
                 {" · "}
-                {s.users.find((u) => u.id === share.staffUser)?.name ?? "—"} · {fmtDate(share.respondedAt!.slice(0, 10))}
+                {s.users.find((u) => u.id === staffUser)?.name ?? "—"} · {fmtDate(at.slice(0, 10))}
               </li>
             ))}
           </ul>

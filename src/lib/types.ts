@@ -262,6 +262,8 @@ export interface Order {
   /** Who confirmed them (0067): staff by hand, or the customer through the approval link. */
   drawingsConfirmedVia?: "staff" | "customer" | null;
   drawingsCustomerName?: string | null;
+  /** The customer's approval trace, kept on the job once its links are deleted (0069). */
+  drawingsApproval?: DrawingsApprovalTrace | null;
   /** The materials file read (0065): what the job needs, priced at warehouse prices for the expected cost. */
   materialList?: MaterialList | null;
   /** Closed by a partner (0066): its cost is frozen, only labor follows its month's payroll. */
@@ -292,6 +294,14 @@ export interface JobCloseSnapshot {
   area: number;
   laborAtClose: number | null;
   laborFinalAtClose: boolean;
+}
+
+export interface DrawingsApprovalTrace {
+  name: string | null;
+  at: string | null;
+  userAgent: string | null;
+  ip: string | null;
+  staffUser: string | null;
 }
 
 /** A link sent to the customer to approve the drawings (0067). The token itself is not kept in the app's state. */
