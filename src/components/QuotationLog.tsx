@@ -124,7 +124,9 @@ export function QuotationLog({ order }: { order: Order }) {
             <li key={r.id} data-log-entry className="relative">
               <span className="absolute -start-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary" />
               <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                <span className="font-medium">{r.actorName ?? tq("logSystem")}</span>
+                <span className="font-medium">
+                  {r.actorName ?? (r.newRow?.drawings_confirmed_via === "customer" && !r.oldRow?.drawings_confirmed_at ? `${tq("logByCustomer")}${r.newRow?.drawings_customer_name ? ` · ${String(r.newRow.drawings_customer_name)}` : ""}` : tq("logSystem"))}
+                </span>
                 {r.actorRole && ROLE[r.actorRole] && <span className="text-xs text-muted-foreground">{ROLE[r.actorRole][lang]}</span>}
                 <span className="text-xs text-muted-foreground">
                   {fmtDate(r.at)} {time(r.at)}

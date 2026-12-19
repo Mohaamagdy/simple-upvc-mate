@@ -259,6 +259,9 @@ export interface Order {
   /** Drawings confirmed (0062): after this only a partner changes them; production needs it. */
   drawingsConfirmedAt?: string | null;
   drawingsConfirmedBy?: string | null;
+  /** Who confirmed them (0067): staff by hand, or the customer through the approval link. */
+  drawingsConfirmedVia?: "staff" | "customer" | null;
+  drawingsCustomerName?: string | null;
   /** The materials file read (0065): what the job needs, priced at warehouse prices for the expected cost. */
   materialList?: MaterialList | null;
   /** Closed by a partner (0066): its cost is frozen, only labor follows its month's payroll. */
@@ -289,6 +292,24 @@ export interface JobCloseSnapshot {
   area: number;
   laborAtClose: number | null;
   laborFinalAtClose: boolean;
+}
+
+/** A link sent to the customer to approve the drawings (0067). The token itself is not kept in the app's state. */
+export interface DrawingShare {
+  id: string;
+  orderId: string;
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+  status: "open" | "approved" | "changes" | "revoked" | "locked";
+  attempts: number;
+  respondedAt: string | null;
+  customerName: string | null;
+  changeNote: string | null;
+  userAgent: string | null;
+  ip: string | null;
+  /** Answered from a browser signed in to the app: that staff member. */
+  staffUser: string | null;
 }
 
 /** One line of a job's materials file (Bill Of Materials from the cutting program). */
@@ -768,6 +789,8 @@ export interface AppState {
   fixedObligations: FixedObligation[];
   referrers: Referrer[];
   materialReservations: MaterialReservation[];
+  /** Approval links sent to customers (0067), newest first. */
+  drawingShares: DrawingShare[];
   attendanceDays: AttendanceDay[];
   expenseCategories: string[];
   inventoryCategories: string[];

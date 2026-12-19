@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
+import { DrawingsApprovalStatus, SendApprovalButton } from "@/components/DrawingsApproval";
 import { confirmDrawings, setLineShapes } from "@/lib/db";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
@@ -133,6 +134,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
               {confirmed ? <BadgeCheck className="h-4 w-4" /> : <Lock className="h-4 w-4 opacity-60" />}
               {confirmed ? `${tq("drawingsConfirmedOn")} · ${fmtDate(order.drawingsConfirmedAt as string)}` : tq("drawingsNotConfirmedYet")}
             </div>
+            <DrawingsApprovalStatus order={order} />
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 sm:px-6">
           {canEdit && (
@@ -242,6 +244,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
             <Button variant="outline" onClick={onClose}>
               {t("close")}
             </Button>
+            {canConfirm && <SendApprovalButton order={order} />}
             {canConfirm && (
               <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => void confirm()}>
                 <BadgeCheck className="h-4 w-4 me-1" /> {tq("drawingsConfirm")}

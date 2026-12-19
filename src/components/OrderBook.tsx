@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
 import { JobCloseBox } from "@/components/JobCloseCard";
+import { DrawingsApprovalStatus } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
 import {
@@ -1691,6 +1692,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
           <div className="flex flex-wrap gap-2">
             {/* Jobs keep the print buttons here too; quotations have them on the list. */}
             {(!quote || inline) && <QuoteDocButtons order={order} onDrawings={() => setDrawingsOpen(true)} />}
+            {(!quote || inline) && <DrawingsApprovalStatus order={order} />}
             {/* On its page an app quotation is edited in the page itself. */}
             {order.status !== "rejected" && (!isSales || order.status === "quotation") && !(inline && order.quote && order.status === "quotation") && (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>{t("edit")}</Button>

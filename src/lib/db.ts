@@ -7,6 +7,8 @@ import { todayISO } from "./format";
 import type {
   MaterialList,
   JobCloseSnapshot,
+  QuoteLine,
+  DrawingShare,
   Referrer,
   Account,
   AccountTransfer,
@@ -305,6 +307,22 @@ const mapReservation = (r: any): MaterialReservation => ({
   updatedAt: r.updated_at,
 });
 
+const mapDrawingShare = (r: any): DrawingShare => ({
+  id: r.id,
+  orderId: r.order_id,
+  createdBy: r.created_by ?? null,
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
+  status: r.status,
+  attempts: Number(r.attempts ?? 0),
+  respondedAt: r.responded_at ?? null,
+  customerName: r.customer_name ?? null,
+  changeNote: r.change_note ?? null,
+  userAgent: r.user_agent ?? null,
+  ip: r.ip ?? null,
+  staffUser: r.staff_user ?? null,
+});
+
 const mapEmployee = (r: any): Employee => ({
   id: r.id,
   name: r.name,
@@ -498,6 +516,7 @@ async function refreshForTechnician(): Promise<void> {
     fixedObligations: [],
     referrers: [],
     materialReservations: [],
+    drawingShares: [],
     attendanceDays: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
       id: r.id,
@@ -530,7 +549,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -567,6 +586,7 @@ export async function refreshAll(): Promise<void> {
     selectAll("closed_months", "month"),
     selectAll("fixed_assets", "purchase_date"),
     selectAll("other_income", "date"),
+    selectAll("drawing_shares", "created_at"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -625,6 +645,8 @@ export async function refreshAll(): Promise<void> {
     installedAt: r.installed_at ?? null,
     drawingsConfirmedAt: r.drawings_confirmed_at ?? null,
     drawingsConfirmedBy: r.drawings_confirmed_by ?? null,
+    drawingsConfirmedVia: r.drawings_confirmed_via ?? null,
+    drawingsCustomerName: r.drawings_customer_name ?? null,
     materialList: (r.material_list as MaterialList | null) ?? null,
     closedAt: r.closed_at ?? null,
     closedBy: r.closed_by ?? null,
@@ -742,6 +764,8 @@ export async function refreshAll(): Promise<void> {
     fixedObligations: (obls.data ?? []).map(mapObligation),
     referrers: (refs.data ?? []).map(mapReferrer),
     materialReservations: (ress.data ?? []).map(mapReservation),
+    // Optional (0067): an app published before its migration still loads.
+    drawingShares: (shares.error ? [] : shares.data ?? []).map(mapDrawingShare).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
     attendanceDays: (attDays.data ?? []).map(mapAttendanceDay),
     expenseCategories:
       expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
@@ -2096,6 +2120,55 @@ export async function clearMaterialList(orderId: string) {
   const { error } = await supabase.from("orders").update({ material_list: null }).eq("id", orderId);
   fail(error);
   await refreshAll();
+}
+
+// ---------- the customer approves the drawings (0067) ----------
+
+/** A new approval link for the job (older open links stop). Returns the token. */
+export async function createDrawingShare(orderId: string): Promise<string> {
+  const { data, error } = await supabase.rpc("create_drawing_share", { p_order: orderId });
+  fail(error);
+  await refreshAll();
+  return data as string;
+}
+
+/** What the customer's page shows (no sign-in needed). */
+export async function getDrawingShare(token: string): Promise<PublicDrawingShare> {
+  const { data, error } = await supabase.rpc("get_drawing_share", { p_token: token });
+  if (error) throw new Error(error.message);
+  return data as PublicDrawingShare;
+}
+
+/** The customer's answer: approve, or ask for a change. Never throws for a wrong answer: read `ok`/`error`. */
+export async function respondDrawingShare(
+  token: string,
+  last4: string,
+  action: "approve" | "changes",
+  name: string,
+  note: string,
+): Promise<{ ok: boolean; status?: string; error?: string; attemptsLeft?: number }> {
+  const { data, error } = await supabase.rpc("respond_drawing_share", {
+    p_token: token,
+    p_last4: last4,
+    p_action: action,
+    p_name: name,
+    p_note: note,
+    p_user_agent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+  });
+  if (error) throw new Error(error.message);
+  return data as { ok: boolean; status?: string; error?: string; attemptsLeft?: number };
+}
+
+export interface PublicDrawingShare {
+  status: "open" | "approved" | "changes" | "revoked" | "locked" | "expired" | "stale" | "not_found";
+  company: string;
+  number: string;
+  customer: string;
+  expiresAt: string;
+  respondedAt: string | null;
+  customerName: string | null;
+  attemptsLeft: number;
+  lines: QuoteLine[];
 }
 
 /** A partner closes an installed job (0066): its cost figures are frozen in the snapshot. */

@@ -7,6 +7,7 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
@@ -137,6 +138,16 @@ function LangSync() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // The customer's drawings approval page (0067) opens with no sign-in and none of the app around it.
+  const isPublic = useRouterState({ select: (st) => st.location.pathname.startsWith("/approve/") });
+  if (isPublic) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <Outlet />
+        <Toaster position="top-center" richColors />
+      </QueryClientProvider>
+    );
+  }
   return (
     <QueryClientProvider client={queryClient}>
       <LangSync />

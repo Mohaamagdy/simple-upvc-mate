@@ -34,6 +34,7 @@ import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as TreasuryRouteImport } from './routes/treasury'
+import { Route as ApproveTokenRouteImport } from './routes/approve.$token'
 import { Route as BillsIdRouteImport } from './routes/bills_.$id'
 import { Route as BillsNewRouteImport } from './routes/bills_.new'
 import { Route as QuotationsIdRouteImport } from './routes/quotations_.$id'
@@ -166,6 +167,11 @@ const TreasuryRoute = TreasuryRouteImport.update({
   path: '/treasury',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApproveTokenRoute = ApproveTokenRouteImport.update({
+  id: '/approve/$token',
+  path: '/approve/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BillsIdRoute = BillsIdRouteImport.update({
   id: '/bills_/$id',
   path: '/bills/$id',
@@ -223,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/approve/$token': typeof ApproveTokenRoute
   '/bills/$id': typeof BillsIdRoute
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
@@ -256,6 +263,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/approve/$token': typeof ApproveTokenRoute
   '/bills/$id': typeof BillsIdRoute
   '/bills/new': typeof BillsNewRoute
   '/quotations/$id': typeof QuotationsIdRoute
@@ -290,6 +298,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/suppliers': typeof SuppliersRoute
   '/treasury': typeof TreasuryRoute
+  '/approve/$token': typeof ApproveTokenRoute
   '/bills_/$id': typeof BillsIdRoute
   '/bills_/new': typeof BillsNewRoute
   '/quotations_/$id': typeof QuotationsIdRoute
@@ -325,6 +334,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/approve/$token'
     | '/bills/$id'
     | '/bills/new'
     | '/quotations/$id'
@@ -358,6 +368,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/approve/$token'
     | '/bills/$id'
     | '/bills/new'
     | '/quotations/$id'
@@ -391,6 +402,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/suppliers'
     | '/treasury'
+    | '/approve/$token'
     | '/bills_/$id'
     | '/bills_/new'
     | '/quotations_/$id'
@@ -425,6 +437,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   SuppliersRoute: typeof SuppliersRoute
   TreasuryRoute: typeof TreasuryRoute
+  ApproveTokenRoute: typeof ApproveTokenRoute
   BillsIdRoute: typeof BillsIdRoute
   BillsNewRoute: typeof BillsNewRoute
   QuotationsIdRoute: typeof QuotationsIdRoute
@@ -610,6 +623,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TreasuryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/approve/$token': {
+      id: '/approve/$token'
+      path: '/approve/$token'
+      fullPath: '/approve/$token'
+      preLoaderRoute: typeof ApproveTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/bills_/$id': {
       id: '/bills_/$id'
       path: '/bills/$id'
@@ -681,6 +701,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   SuppliersRoute: SuppliersRoute,
   TreasuryRoute: TreasuryRoute,
+  ApproveTokenRoute: ApproveTokenRoute,
   BillsIdRoute: BillsIdRoute,
   BillsNewRoute: BillsNewRoute,
   QuotationsIdRoute: QuotationsIdRoute,

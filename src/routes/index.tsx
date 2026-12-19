@@ -57,9 +57,35 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "-";
 
+  // Drawings approved from a browser signed in to the app, last 60 days (0067): the partner should look.
+  const staffApprovals = useMemo(() => {
+    const since = Date.now() - 60 * 24 * 3600 * 1000;
+    return s.drawingShares
+      .filter((x) => x.status === "approved" && x.staffUser && x.respondedAt && new Date(x.respondedAt).getTime() >= since)
+      .map((x) => ({ share: x, order: s.orders.find((o) => o.id === x.orderId) }))
+      .filter((x) => !!x.order);
+  }, [s.drawingShares, s.orders]);
+
   return (
     <div>
       <PageHeader title={t("dashboard")} />
+
+      {isPartner && staffApprovals.length > 0 && (
+        <div className="card-surface mb-3 border-destructive/50 p-3 text-sm" data-staff-approvals>
+          <div className="font-semibold text-destructive">{t("staffApprovalsTitle")}</div>
+          <ul className="mt-1 space-y-0.5">
+            {staffApprovals.map(({ share, order }) => (
+              <li key={share.id}>
+                <Link to={order!.status === "quotation" ? "/quotations" : "/orders"} className="text-primary hover:underline">
+                  {order!.number} · {custName(order!.customerId)}
+                </Link>
+                {" · "}
+                {s.users.find((u) => u.id === share.staffUser)?.name ?? "—"} · {fmtDate(share.respondedAt!.slice(0, 10))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
         <StatCard

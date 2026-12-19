@@ -37,6 +37,7 @@ const defaultState: AppState = {
   fixedObligations: [],
   referrers: [],
   materialReservations: [],
+  drawingShares: [],
   attendanceDays: [],
   expenseCategories: [
     "الإيجار",
