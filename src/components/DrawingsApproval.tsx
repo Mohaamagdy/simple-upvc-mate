@@ -13,11 +13,11 @@ import type { AppState, DrawingShare, Order } from "@/lib/types";
 /** The newest approval link of a job (0067). */
 export const latestShare = (shares: DrawingShare[], orderId: string) => shares.find((x) => x.orderId === orderId) ?? null;
 
-export type ApprovalState = "changes" | "waiting" | "customer";
+export type ApprovalState = "changes" | "waiting" | "customer" | "staff";
 
 /** Where a quotation's customer approval stands, for the lists (0067). */
 export function approvalState(order: Order, shares: DrawingShare[]): ApprovalState | null {
-  if (order.drawingsConfirmedAt) return order.drawingsConfirmedVia === "customer" ? "customer" : null;
+  if (order.drawingsConfirmedAt) return order.drawingsConfirmedVia === "customer" ? "customer" : "staff";
   if (order.status !== "quotation" && order.status !== "approved") return null;
   const sh = latestShare(shares, order.id);
   if (!sh) return null;
@@ -62,10 +62,11 @@ export function ApprovalBadge({ order }: { order: Order }) {
   const look =
     st === "changes"
       ? "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200"
-      : st === "customer"
+      : st === "customer" || st === "staff"
         ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
         : "bg-muted text-muted-foreground";
-  const label = st === "changes" ? tq("badgeChanges") : st === "customer" ? tq("badgeApproved") : tq("badgeWaiting");
+  const label =
+    st === "changes" ? tq("badgeChanges") : st === "customer" ? tq("badgeApproved") : st === "staff" ? tq("badgeConfirmed") : tq("badgeWaiting");
   return (
     <span data-approval-badge={st} className={`ms-2 inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ${look}`}>
       {label}
