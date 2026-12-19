@@ -6,6 +6,7 @@ import { useLang, useT } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import type { QuoteLine } from "@/lib/types";
 import {
+  casementHinges,
   SASH_RANGE,
   cleanShape,
   defaultInner,
@@ -358,7 +359,7 @@ export function WindowShapeDialog({
                       name="sashes"
                       value={n}
                       options={Array.from({ length: hi - lo + 1 }, (_, k) => ({ v: lo + k, label: String(lo + k) }))}
-                      onChange={(v) => set({ sashes: v, widths: undefined, heights: undefined })}
+                      onChange={(v) => set({ sashes: v, widths: undefined, heights: undefined, hinges: undefined })}
                     />
                   </div>
                 )}
@@ -449,6 +450,42 @@ export function WindowShapeDialog({
                       onChange={(v) => set({ hinge: v })}
                     />
                   </div>
+                )}
+                {fam === "casement" && n > 1 && (
+                  <div className="flex flex-wrap items-center gap-2" data-casement-hinges>
+                    <span className="text-sm w-28">{tq("shapeHinge")}</span>
+                    {casementHinges(n, sh).map((h, k, all) => (
+                      <span key={k} className="inline-flex items-center gap-1">
+                        <span className="text-xs font-semibold text-muted-foreground">{String.fromCharCode(65 + k)}</span>
+                        <Seg
+                          name={`hinge-${k}`}
+                          value={h}
+                          options={[
+                            { v: "left" as const, label: tq("hingeLeft") },
+                            { v: "right" as const, label: tq("hingeRight") },
+                          ]}
+                          onChange={(v) => set({ hinges: all.map((x, j) => (j === k ? v : x)) })}
+                        />
+                      </span>
+                    ))}
+                    <p className="basis-full text-xs text-muted-foreground">{tq("shapeHingesHint")}</p>
+                  </div>
+                )}
+                {fam === "sliding" && (
+                  <label className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="w-28">{tq("shapeBar")}</span>
+                    <input
+                      data-shape-bar
+                      className={numIn}
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      placeholder={tq("shapeBarPh")}
+                      value={sh.bar || ""}
+                      onChange={(e) => set({ bar: Number(e.target.value) || undefined })}
+                    />
+                    <span className="text-xs text-muted-foreground">{tq("shapeBarHint")}</span>
+                  </label>
                 )}
                 {fam === "sashInSash" && (
                   <label className="flex flex-wrap items-center gap-2 text-sm">

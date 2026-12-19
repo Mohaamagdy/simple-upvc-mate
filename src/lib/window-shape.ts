@@ -24,6 +24,14 @@ export interface WindowShape {
   inner?: number;
   /** Casement / tilt-turn / sash-in-sash, one sash: the hinge side. Two sashes hinge on the outer sides. */
   hinge?: "left" | "right";
+  /**
+   * Casement, 2–4 sashes: each sash's hinge side, left to right. Two neighbours
+   * hinged away from each other close on each other (a pair); a mullion stands
+   * between the groups. Not set: pairs from the left, a last odd sash alone.
+   */
+  hinges?: ("left" | "right")[];
+  /** Sliding: a glazing bar inside every sash, this many mm from the sash row's top (it splits the glass only). */
+  bar?: number;
   /** Casement opening out (the usual is in). */
   opensOut?: boolean;
   /** A fixed pane above / below the opening part. */
@@ -93,7 +101,7 @@ export function familyOf(type: string): ShapeFamily {
 
 export const SASH_RANGE: Record<ShapeFamily, [number, number]> = {
   sliding: [2, 4],
-  casement: [1, 2],
+  casement: [1, 4],
   tilt: [1, 3],
   tiltTurn: [1, 2],
   sashInSash: [1, 2],
@@ -116,6 +124,8 @@ export interface Pane {
 export interface DrawRow {
   h: number;
   sliding?: boolean;
+  /** Sliding: a glazing bar in every sash, mm from the row's top. */
+  bar?: number;
   /** `stack`: the column is split top to bottom (a side column with a fan cell). */
   cols: { w: number; pane: Pane; stack?: { h: number; pane: Pane }[] }[];
 }
@@ -144,7 +154,8 @@ export type ShapeProblem =
   | "shapeNoSize"
   | "shapeNotesUnread"
   | "shapeSideTooWide"
-  | "shapePanelWidthsSum";
+  | "shapePanelWidthsSum"
+  | "shapeBarOff";
 
 type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
 
@@ -184,6 +195,7 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   if (fam === "tilt" && n > 1 && !sh.sideBySide && sh.heights?.length && (sh.heights.length !== n || Math.abs(sh.heights.reduce((a, b) => a + (Number(b) || 0), 0) - mainH) > 1))
     out.push("shapeHeightsSum");
   if (fam === "sashInSash" && Number(sh.inner) > 0 && (Number(sh.inner) < 200 || Number(sh.inner) > mainH - 150)) out.push("shapeInnerTooBig");
+  if (fam === "sliding" && Number(sh.bar) > 0 && (Number(sh.bar) < 200 || Number(sh.bar) > mainH - 200)) out.push("shapeBarOff");
   for (const p of [sh.above, sh.below]) {
     if (!p || p.fan || p.match || !p.widths?.length) continue;
     const pn = clampInt(p.split, 1, 3, 1);
@@ -195,6 +207,13 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
 }
 
 const defaultSashes = (fam: ShapeFamily) => (fam === "sliding" ? 2 : 1);
+
+/** Casement hinge sides, left to right: the saved ones, else pairs from the left and a last odd sash alone, hinged on the frame. */
+export function casementHinges(n: number, sh: WindowShape): ("left" | "right")[] {
+  if (sh.hinges?.length === n && sh.hinges.every((h) => h === "left" || h === "right")) return sh.hinges;
+  if (n === 1) return [sh.hinge ?? "right"];
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? "right" : i % 2 === 0 ? "left" : "right"));
+}
 
 /** Families whose sashes hinge on a side. */
 const HINGED: ShapeFamily[] = ["casement", "tiltTurn", "sashInSash"];
@@ -277,12 +296,18 @@ export function layoutOf(l: LineLike): WindowLayout {
   const inner = fam === "sashInSash" ? (innerOk ? Number(sh.inner) : Math.min(defaultInner(mainH), mainH - 150)) : undefined;
   const main: DrawRow =
     fam === "sliding"
-      ? { h: mainH, sliding: true, cols: widths.map((w) => ({ w, pane: { kind: "slide" } })) }
+      ? {
+          h: mainH,
+          sliding: true,
+          bar: Number(sh.bar) >= 100 && Number(sh.bar) <= mainH - 100 ? Number(sh.bar) : undefined,
+          cols: widths.map((w) => ({ w, pane: { kind: "slide" } })),
+        }
       : {
           h: mainH,
           cols: widths.map((w, i) => {
             if (HINGED.includes(fam)) {
-              const hinge = n === 1 ? (sh.hinge ?? "right") : i === 0 ? "left" : i === n - 1 ? "right" : sh.hinge ?? "right";
+              const hinge =
+                fam === "casement" ? casementHinges(n, sh)[i] : n === 1 ? (sh.hinge ?? "right") : i === 0 ? "left" : i === n - 1 ? "right" : sh.hinge ?? "right";
               const kind = fam === "casement" ? "casement" : fam === "tiltTurn" ? "tiltTurn" : "sashInSash";
               // A pair of tilt-turn sashes locks with one handle, on the first (left) sash.
               return { w, pane: { kind, hinge, inner, noHandle: fam === "tiltTurn" && n > 1 && i > 0 ? true : undefined } };
@@ -324,6 +349,8 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.heights?.length) out.heights = sh.heights.map(Number);
   if (Number(sh.inner) > 0) out.inner = Number(sh.inner);
   if (sh.hinge) out.hinge = sh.hinge;
+  if (sh.hinges?.length) out.hinges = sh.hinges;
+  if (Number(sh.bar) > 0) out.bar = Number(sh.bar);
   if (sh.opensOut) out.opensOut = true;
   if (sh.above && Number(sh.above.h) > 0) out.above = sh.above;
   if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;

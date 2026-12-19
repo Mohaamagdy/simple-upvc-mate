@@ -189,6 +189,11 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
       order.forEach((i) => {
         const { x1, x2 } = sashes[i];
         const g = ring(x1, top, x2 - x1, bot - top, S);
+        if (row.bar) {
+          // The glazing bar: across the glass only, inside the sash.
+          const by = Y(yAt + row.bar);
+          rect(g.gx, by - (M * 0.6) / 2, g.gw, M * 0.6, fill);
+        }
         hole(g.gx, g.gy, g.gw, g.gh, row.cols[i].pane.hole);
         const mid = g.gx + g.gw / 2;
         if (dirs[i] === "r") arrow(mid - a, mid + a, cy0);
@@ -344,7 +349,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
     const vparts = [
       ...(rise ? [rise] : []),
       ...win.rows.flatMap((r) => {
-        const inner = r.cols.find((c) => c.pane.kind === "sashInSash")?.pane.inner;
+        const inner = r.cols.find((c) => c.pane.kind === "sashInSash")?.pane.inner ?? r.bar;
         return inner && inner < r.h ? [inner, Math.round((r.h - inner) * 10) / 10] : [r.h];
       }),
     ];
