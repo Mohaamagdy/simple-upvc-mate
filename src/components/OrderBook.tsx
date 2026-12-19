@@ -7,6 +7,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
+import { JobCloseBox } from "@/components/JobCloseCard";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
 import {
@@ -947,11 +948,13 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
     [s, id],
   );
   // Its share of the workshop's running cost (wages, rent, depreciation) by m².
-  const opRate = useMemo(() => operatingRate(s).rate, [s]);
+  const opInfo = useMemo(() => operatingRate(s), [s]);
   // Which kind the next picked file is (materials / cutting / glass button).
   const uploadKind = useRef<OrderAttachment["kind"]>("materials");
   // Production started: files, drawings and order details are frozen (partners may still correct).
   const locked = !!order && jobLockedFor(order, profile?.role);
+  // Closed (0066): its cost is frozen for everyone but a partner.
+  const costClosed = !!order?.closedAt && profile?.role !== "partner";
   const [showPayForm, setShowPayForm] = useState(false);
   const [showMatForm, setShowMatForm] = useState(false);
   const [showCostDetails, setShowCostDetails] = useState(false);
@@ -1397,7 +1400,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
             <section data-card-materials>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2 className="font-semibold">{t("materialsUsed")}</h2>
-                {!showMatForm && inventory.length > 0 && (
+                {!showMatForm && inventory.length > 0 && !costClosed && (
                   <Button size="sm" variant="outline" data-mat-open onClick={() => setShowMatForm(true)}>
                     <Plus className="h-4 w-4 me-1" /> {t("issueMaterialOpen")}
                   </Button>
@@ -1439,16 +1442,30 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                 </div>
               ) : null}
               {(() => {
-                const op = jobOperatingCost(order, opRate, cost.grossProfit);
+                const op = jobOperatingCost(s, order, opInfo, cost.grossProfit);
                 if (!op) return null;
+                const lab = op.labor;
                 return (
-                  <div className="mt-2 grid grid-cols-2 gap-2 text-sm" data-order-op>
-                    <div className="rounded-lg border p-2.5">
-                      <div className="text-xs text-muted-foreground">
-                        {t("jobOperating")} · {op.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(opRate ?? 0)}
+                  <div className={`mt-2 grid gap-2 text-sm ${lab ? "grid-cols-3" : "grid-cols-2"}`} data-order-op>
+                    {lab && (
+                      <div className="rounded-lg border p-2.5" data-order-labor>
+                        <div className="text-xs text-muted-foreground">
+                          {t("jobLabor")} · {lab.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(lab.rate)}
+                        </div>
+                        <div className="font-semibold">
+                          {fmtMoney(lab.amount)}
+                          {!lab.final && <span className="ms-1 text-[11px] font-normal text-muted-foreground">({t("jobLaborEstShort")})</span>}
+                        </div>
                       </div>
-                      <div className="font-semibold">{fmtMoney(op.operating)}</div>
-                    </div>
+                    )}
+                    {op.overheadRate != null && (
+                      <div className="rounded-lg border p-2.5">
+                        <div className="text-xs text-muted-foreground">
+                          {op.overheadHasWages ? t("jobOperating") : t("jobOverhead")} · {op.area.toFixed(1)} {t("m2Unit")} × {fmtMoney(op.overheadRate)}
+                        </div>
+                        <div className="font-semibold">{fmtMoney(op.overhead)}</div>
+                      </div>
+                    )}
                     <div className="rounded-lg border p-2.5">
                       <div className="text-xs text-muted-foreground">{t("jobNetProfit")}</div>
                       <div className={`font-semibold ${op.netProfit < 0 ? "text-destructive" : "text-success"}`}>
@@ -1458,6 +1475,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                   </div>
                 );
               })()}
+              <JobCloseBox order={order} />
               {cost.overBudget && (
                 <div className="card-surface mt-2 border-warning/40 p-3 text-sm">
                   {t("overBudgetMsg")} ({fmtMoney(cost.materialsCost + cost.directPurchasesCost - cost.serviceCost)} {t("vs")} {fmtMoney(cost.budget)}).
@@ -1588,9 +1606,9 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                             {m.note ? ` · ${m.note}` : ""}
                           </div>
                         </div>
-                        <Button size="icon" variant="ghost" onClick={() => void removeMaterial(m.id)} aria-label={t("returnToStock")}>
+                        {!costClosed && <Button size="icon" variant="ghost" onClick={() => void removeMaterial(m.id)} aria-label={t("returnToStock")}>
                           <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        </Button>}
                       </li>
                     );
                   })}

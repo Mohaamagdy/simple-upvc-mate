@@ -261,6 +261,34 @@ export interface Order {
   drawingsConfirmedBy?: string | null;
   /** The materials file read (0065): what the job needs, priced at warehouse prices for the expected cost. */
   materialList?: MaterialList | null;
+  /** Closed by a partner (0066): its cost is frozen, only labor follows its month's payroll. */
+  closedAt?: string | null;
+  closedBy?: string | null;
+  closeSnapshot?: JobCloseSnapshot | null;
+}
+
+/** The figures frozen when a job is closed (0066). Labor is not here: it stays live until its month's payroll is in. */
+export interface JobCloseSnapshot {
+  revenue: number;
+  paid: number;
+  spent: number;
+  materialsCost: number;
+  directPurchasesCost: number;
+  serviceCost: number;
+  expensesCost: number;
+  openingCost: number;
+  expectedTotal: number;
+  expectedMaterials: number;
+  expectedGlass: number;
+  expectedFromFile: boolean;
+  /** Running cost per m² without the technicians' wages, at closing (null: unknown). */
+  overheadRate: number | null;
+  overhead: number;
+  /** True when overhead included the wages (no technicians marked, or a typed rate). */
+  overheadHasWages: boolean;
+  area: number;
+  laborAtClose: number | null;
+  laborFinalAtClose: boolean;
 }
 
 /** One line of a job's materials file (Bill Of Materials from the cutting program). */
@@ -567,6 +595,8 @@ export interface Employee {
   attendanceId?: string | null;
   /** People leave rather than get erased — their salary history must survive. */
   active: boolean;
+  /** Makes or installs the windows (0066): their payroll is spread over jobs by m² produced. */
+  worksInProduction?: boolean;
 }
 
 export interface PayrollEntry {

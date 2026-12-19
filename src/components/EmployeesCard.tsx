@@ -42,7 +42,7 @@ export function EmployeesCard() {
   const [attId, setAttId] = useState("");
   const advances = useStore((s) => s.advances);
   const [editing, setEditing] = useState<Employee | null>(null);
-  const [ef, setEf] = useState({ name: "", role: "", baseSalary: 0, attendanceId: "" });
+  const [ef, setEf] = useState({ name: "", role: "", baseSalary: 0, attendanceId: "", worksInProduction: false });
 
   // Salary or advance history: the row must stay (deactivate instead).
   const hasPayroll = (id: string) =>
@@ -57,7 +57,7 @@ export function EmployeesCard() {
 
   const openEdit = (e: Employee) => {
     setEditing(e);
-    setEf({ name: e.name, role: e.role ?? "", baseSalary: e.baseSalary, attendanceId: e.attendanceId ?? "" });
+    setEf({ name: e.name, role: e.role ?? "", baseSalary: e.baseSalary, attendanceId: e.attendanceId ?? "", worksInProduction: !!e.worksInProduction });
   };
 
   const saveEdit = async () => {
@@ -71,6 +71,7 @@ export function EmployeesCard() {
         role: ef.role.trim(),
         baseSalary: ef.baseSalary,
         attendanceId: ef.attendanceId.trim() || null,
+        worksInProduction: ef.worksInProduction,
       });
       setEditing(null);
       toast.success(t("save"));
@@ -92,6 +93,15 @@ export function EmployeesCard() {
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Production technicians carry their wages onto jobs by m² (0066).
+  const toggleTech = async (e: Employee) => {
+    try {
+      await updateEmployee(e.id, { worksInProduction: !e.worksInProduction });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -160,6 +170,10 @@ export function EmployeesCard() {
                 {e.role} • {fmtMoney(e.baseSalary)}{e.attendanceId ? ` • #${e.attendanceId}` : ""}
                 {!e.active && ` • ${t("leftTheCompany")}`}
               </div>
+              <label className="mt-0.5 inline-flex cursor-pointer items-center gap-1.5 text-xs" data-emp-tech={e.id}>
+                <input type="checkbox" className="h-3.5 w-3.5 accent-primary" checked={!!e.worksInProduction} onChange={() => void toggleTech(e)} />
+                <span className={e.worksInProduction ? "font-medium text-primary" : "text-muted-foreground"}>{t("worksInProduction")}</span>
+              </label>
             </div>
             <div className="flex shrink-0 gap-1">
               <Button variant="ghost" size="icon" onClick={() => openEdit(e)} aria-label={t("edit")}>
@@ -217,6 +231,18 @@ export function EmployeesCard() {
                 <Input value={ef.attendanceId} onChange={(e) => setEf({ ...ef, attendanceId: e.target.value })} />
               </div>
             </div>
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-primary"
+                checked={ef.worksInProduction}
+                onChange={(e) => setEf({ ...ef, worksInProduction: e.target.checked })}
+              />
+              <span>
+                {t("worksInProduction")}
+                <span className="block text-xs text-muted-foreground">{t("worksInProductionHint")}</span>
+              </span>
+            </label>
             <p className="text-xs text-muted-foreground">{t("baseSalaryEditHint")}</p>
           </div>
           <DialogFooter>

@@ -16,6 +16,7 @@ import { monthClose } from "@/lib/month-close";
 import { exportReportXlsx, printReport } from "@/lib/report-export";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { isSold, orderCost } from "@/lib/finance";
+import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { Button } from "@/components/ui/button";
 import { MonthSelect } from "@/components/MonthSelect";
 
@@ -241,6 +242,7 @@ export function JobCostCard({ s, tm, customerId, ambiguous }: { s: AppState; tm:
         : [],
     [s.orders, customerId],
   );
+  const op = useMemo(() => operatingRate(s), [s]);
   if (!customer)
     return (
       <p className="text-muted-foreground" data-job-cost="who">
@@ -252,6 +254,7 @@ export function JobCostCard({ s, tm, customerId, ambiguous }: { s: AppState; tm:
     <div className="space-y-3" data-job-cost>
       {jobs.map((o) => {
         const c = orderCost(s, o.id);
+        const share = jobOperatingCost(s, o, op, c.grossProfit);
         const rows: [string, number][] = [
           [tm("jc_materials"), c.materialsCost],
           [tm("jc_purchases"), c.directPurchasesCost - c.serviceCost],
@@ -320,7 +323,30 @@ export function JobCostCard({ s, tm, customerId, ambiguous }: { s: AppState; tm:
             {c.expected?.fromFile && c.expected.unpriced + c.expected.missing > 0 && (
               <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{fill(tm("jc_partial"), { n: String(c.expected.unpriced + c.expected.missing) })}</p>
             )}
-            <p className="mt-1 text-[11px] text-muted-foreground">{tm("jc_beforeLabor")}</p>
+            {share && (
+              <table className="mt-1 w-full border-t border-border text-sm" data-job-cost-net>
+                <tbody>
+                  {share.labor && (
+                    <tr>
+                      <td className="pt-1 text-muted-foreground">{tm(share.labor.final ? "jc_labor" : "jc_laborEst")}</td>
+                      <td className="pt-1 text-end">{fmtMoney(share.labor.amount)}</td>
+                    </tr>
+                  )}
+                  {share.overheadRate != null && (
+                    <tr>
+                      <td className="py-0.5 text-muted-foreground">{tm(share.overheadHasWages ? "jc_operating" : "jc_overhead")}</td>
+                      <td className="py-0.5 text-end">{fmtMoney(share.overhead)}</td>
+                    </tr>
+                  )}
+                  <tr className={share.netProfit < 0 ? "text-destructive" : "text-success"}>
+                    <td className="py-0.5 font-semibold">{tm("jc_net")}</td>
+                    <td className="py-0.5 text-end font-semibold">{fmtMoney(share.netProfit)} ({Math.round(share.netMargin * 100)}%)</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+            {o.closedAt && <p className="mt-1 text-[11px] text-success">{tm("jc_closed")}</p>}
+            {!share?.labor && <p className="mt-1 text-[11px] text-muted-foreground">{tm("jc_beforeLabor")}</p>}
           </div>
         );
       })}

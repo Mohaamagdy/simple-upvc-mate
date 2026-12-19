@@ -6,6 +6,7 @@ import { quoteInMm } from "./quote";
 import { todayISO } from "./format";
 import type {
   MaterialList,
+  JobCloseSnapshot,
   Referrer,
   Account,
   AccountTransfer,
@@ -311,6 +312,7 @@ const mapEmployee = (r: any): Employee => ({
   baseSalary: Number(r.base_salary),
   attendanceId: r.attendance_id ?? null,
   active: r.active ?? true,
+  worksInProduction: !!r.works_in_production,
 });
 
 const mapPayroll = (r: any): PayrollEntry => ({
@@ -624,6 +626,9 @@ export async function refreshAll(): Promise<void> {
     drawingsConfirmedAt: r.drawings_confirmed_at ?? null,
     drawingsConfirmedBy: r.drawings_confirmed_by ?? null,
     materialList: (r.material_list as MaterialList | null) ?? null,
+    closedAt: r.closed_at ?? null,
+    closedBy: r.closed_by ?? null,
+    closeSnapshot: (r.close_snapshot as JobCloseSnapshot | null) ?? null,
   }));
 
   const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
@@ -1632,6 +1637,7 @@ export async function addEmployee(e: Omit<Employee, "id">) {
   const { error } = await supabase.from("employees").insert({
     name: e.name, role: e.role, base_salary: e.baseSalary,
     attendance_id: e.attendanceId ?? null, active: e.active,
+    works_in_production: !!e.worksInProduction,
   });
   fail(error);
   await refreshAll();
@@ -1644,6 +1650,7 @@ export async function updateEmployee(id: string, e: Partial<Employee>) {
   if (e.baseSalary !== undefined) patch.base_salary = e.baseSalary;
   if ("attendanceId" in e) patch.attendance_id = e.attendanceId ?? null;
   if (e.active !== undefined) patch.active = e.active;
+  if (e.worksInProduction !== undefined) patch.works_in_production = e.worksInProduction;
   const { error } = await supabase.from("employees").update(patch).eq("id", id);
   fail(error);
   await refreshAll();
@@ -2087,6 +2094,23 @@ export async function saveMaterialList(orderId: string, list: MaterialList, prev
 /** Takes the materials file's list off a job (its reservations stay until released). */
 export async function clearMaterialList(orderId: string) {
   const { error } = await supabase.from("orders").update({ material_list: null }).eq("id", orderId);
+  fail(error);
+  await refreshAll();
+}
+
+/** A partner closes an installed job (0066): its cost figures are frozen in the snapshot. */
+export async function closeJob(orderId: string, snapshot: JobCloseSnapshot, userId: string | null) {
+  const { error } = await supabase
+    .from("orders")
+    .update({ closed_at: new Date().toISOString(), closed_by: userId, close_snapshot: snapshot })
+    .eq("id", orderId);
+  fail(error);
+  await refreshAll();
+}
+
+/** A partner reopens a closed job (0066): cost can be added again until it is closed anew. */
+export async function reopenJob(orderId: string) {
+  const { error } = await supabase.from("orders").update({ closed_at: null, closed_by: null, close_snapshot: null }).eq("id", orderId);
   fail(error);
   await refreshAll();
 }

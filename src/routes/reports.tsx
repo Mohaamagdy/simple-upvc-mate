@@ -130,8 +130,8 @@ function Reports() {
   const BUCKET_LABEL: Record<AgingBucket, TKey> = { b0: "agingB0", b30: "agingB30", b60: "agingB60", b90: "agingB90" };
   // Each job with its share of the workshop's running cost (m² × rate per m²).
   const jobs = useMemo(
-    () => orderProfitability(s, period).map((j) => ({ ...j, op: jobOperatingCost(j.order, op.rate, j.grossProfit) })),
-    [s, period, op.rate],
+    () => orderProfitability(s, period).map((j) => ({ ...j, op: jobOperatingCost(s, j.order, op, j.grossProfit) })),
+    [s, period, op],
   );
   const [manualRate, setManualRate] = useState(() => String(manualOperatingRate(s) || ""));
   const saveManualRate = async () => {
