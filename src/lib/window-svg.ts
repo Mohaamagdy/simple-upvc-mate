@@ -210,9 +210,12 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
     } else {
       let xAt = 0;
       row.cols.forEach((c, ci) => {
-        const x1 = ci === 0 ? left : X(xAt) + M / 2;
-        const x2 = ci === row.cols.length - 1 ? right : X(xAt + c.w) - M / 2;
-        if (ci > 0) rect(X(xAt) - M / 2, top, M, bot - top, fill); // mullion
+        // A casement pair closes on itself: no mullion between its two sashes.
+        const meetsPrev = ci > 0 && !!c.pane.meets;
+        const meetsNext = ci < row.cols.length - 1 && !!row.cols[ci + 1].pane.meets;
+        const x1 = ci === 0 ? left : meetsPrev ? X(xAt) : X(xAt) + M / 2;
+        const x2 = ci === row.cols.length - 1 ? right : meetsNext ? X(xAt + c.w) : X(xAt + c.w) - M / 2;
+        if (ci > 0 && !meetsPrev) rect(X(xAt) - M / 2, top, M, bot - top, fill); // mullion
         xAt += c.w;
         const p = c.pane, w = x2 - x1, h = bot - top, cx = x1 + w / 2;
         /** A fixed pane (glass, cross, round hole) or a square fan cell. */
@@ -282,7 +285,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             const outDash = win.opensOut ? (compact ? `stroke-dasharray="0.8 1.6"` : `stroke-dasharray="1.5 3"`) : dash;
             ln(hingeX, g.gy, handleX, g.gy + g.gh / 2, blue, outDash);
             ln(hingeX, g.gy + g.gh, handleX, g.gy + g.gh / 2, blue, outDash);
-            handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
+            if (!p.noHandle) handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
             if (!compact) {
               const hx = hr ? x2 - 2 : x1 - 2;
               out.push(`<rect x="${f1(hx)}" y="${f1(top + 8)}" width="4" height="10" fill="#9CA3AF"/><rect x="${f1(hx)}" y="${f1(bot - 18)}" width="4" height="10" fill="#9CA3AF"/>`);

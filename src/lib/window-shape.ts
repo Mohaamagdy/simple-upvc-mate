@@ -115,6 +115,8 @@ export interface Pane {
   hinge?: "left" | "right";
   /** A sash with no handle of its own (the second sash of a pair that locks on the first). */
   noHandle?: boolean;
+  /** Casement: this sash closes on the one before it (a pair), so no mullion between them. */
+  meets?: boolean;
   /** Sash in a sash: the small sash's height, from the row's top to the middle of its bar (mm). */
   inner?: number;
   fan?: number;
@@ -309,6 +311,13 @@ export function layoutOf(l: LineLike): WindowLayout {
               const hinge =
                 fam === "casement" ? casementHinges(n, sh)[i] : n === 1 ? (sh.hinge ?? "right") : i === 0 ? "left" : i === n - 1 ? "right" : sh.hinge ?? "right";
               const kind = fam === "casement" ? "casement" : fam === "tiltTurn" ? "tiltTurn" : "sashInSash";
+              if (fam === "casement") {
+                // Hinged away from its left neighbour (left then right): the two close on each other,
+                // with no mullion between them and one handle, on the first.
+                const hs = casementHinges(n, sh);
+                const meets = i > 0 && hs[i - 1] === "left" && hinge === "right";
+                return { w, pane: { kind, hinge, meets: meets || undefined, noHandle: meets || undefined } };
+              }
               // A pair of tilt-turn sashes locks with one handle, on the first (left) sash.
               return { w, pane: { kind, hinge, inner, noHandle: fam === "tiltTurn" && n > 1 && i > 0 ? true : undefined } };
             }
