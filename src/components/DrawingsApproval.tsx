@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BadgeCheck, Link2, MessageSquareWarning, ShieldAlert, Send } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
-import { createDrawingShare } from "@/lib/db";
+import { createDrawingShare, refreshDrawingShares } from "@/lib/db";
 import { waLink } from "@/lib/money-extras";
 import { fmtDate } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -17,8 +17,8 @@ const hasMobile = (mobile: string | undefined | null) => (mobile ?? "").replace(
 
 const day = (iso: string) => fmtDate(iso.slice(0, 10));
 
-/** The published app (HANDOFF.md). Links for customers always point here, never at an editor preview. */
-const PUBLISHED_ORIGIN = "https://simple-upvc-mate.lovable.app";
+/** The live app (its own domain). Links for customers always point here, never at an editor preview. */
+const PUBLISHED_ORIGIN = "https://artwindows.company";
 
 /** Inside the Lovable editor (a sandboxed frame or a preview address): popups there inherit the sandbox. */
 const inEditorPreview = () => {
@@ -45,6 +45,26 @@ export function DrawingsApprovalStatus({ order }: { order: Order }) {
   const shares = useStore((x) => x.drawingShares);
   const users = useStore((x) => x.users);
   const sh = latestShare(shares, order.id);
+  const waiting = !!sh && sh.status === "open" && !order.drawingsConfirmedAt;
+
+  // The customer answers on their own phone: while a link waits, look again on
+  // opening, every 30 seconds and whenever this window comes back into view.
+  useEffect(() => {
+    if (!waiting) return;
+    const look = () => {
+      if (document.visibilityState === "visible") void refreshDrawingShares(order.id);
+    };
+    look();
+    const timer = window.setInterval(look, 30_000);
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [waiting, order.id]);
+
   const staffName = sh?.staffUser ? (users.find((u) => u.id === sh.staffUser)?.name ?? "—") : null;
 
   const rows: React.ReactNode[] = [];

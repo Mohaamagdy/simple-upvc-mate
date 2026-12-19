@@ -2132,6 +2132,23 @@ export async function createDrawingShare(orderId: string): Promise<string> {
   return data as string;
 }
 
+/**
+ * Re-read one job's approval links (0067): the customer answers on their own
+ * phone, so this screen would not know until the next full load. Returns true
+ * when an answer arrived (the caller then reloads, as the drawings may now be confirmed).
+ */
+export async function refreshDrawingShares(orderId: string): Promise<boolean> {
+  const { data, error } = await supabase.from("drawing_shares").select("*").eq("order_id", orderId);
+  if (error) return false;
+  const fresh = (data ?? []).map(mapDrawingShare);
+  const prev = getState().drawingShares;
+  const answered = fresh.some((f) => f.status !== "open" && prev.find((p) => p.id === f.id)?.status === "open");
+  const merged = [...prev.filter((x) => x.orderId !== orderId), ...fresh].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  replaceState({ drawingShares: merged });
+  if (answered) await refreshAll();
+  return answered;
+}
+
 /** What the customer's page shows (no sign-in needed). */
 export async function getDrawingShare(token: string): Promise<PublicDrawingShare> {
   const { data, error } = await supabase.rpc("get_drawing_share", { p_token: token });
