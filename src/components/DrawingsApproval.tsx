@@ -17,6 +17,23 @@ const hasMobile = (mobile: string | undefined | null) => (mobile ?? "").replace(
 
 const day = (iso: string) => fmtDate(iso.slice(0, 10));
 
+/** The published app (HANDOFF.md). Links for customers always point here, never at an editor preview. */
+const PUBLISHED_ORIGIN = "https://simple-upvc-mate.lovable.app";
+
+/** Inside the Lovable editor (a sandboxed frame or a preview address): popups there inherit the sandbox. */
+const inEditorPreview = () => {
+  try {
+    if (window.self !== window.top) return true;
+  } catch {
+    return true;
+  }
+  const h = window.location.hostname;
+  return h.includes("preview--") || h.endsWith("lovableproject.com") || h.endsWith("lovableproject-dev.com") || h === "localhost";
+};
+
+/** Where the customer's page lives: this app's own address, or the published one when this is a preview. */
+const approvalOrigin = () => (inEditorPreview() ? PUBLISHED_ORIGIN : window.location.origin);
+
 /**
  * Where the customer's approval stands (0067): who confirmed the drawings, a
  * change they asked for, a link waiting for them, and a red mark when the
@@ -100,20 +117,36 @@ export function SendApprovalButton({ order }: { order: Order }) {
       toast.error(tq("approvalNoMobile"));
       return;
     }
-    // Opened inside the tap, or the browser blocks it; the address comes after the link exists.
-    const win = window.open("", "_blank");
+    // In the editor's preview a new tab inherits its sandbox and WhatsApp refuses to load there:
+    // copy the message instead. Elsewhere the tab opens inside the tap, or the browser blocks it.
+    const preview = inEditorPreview();
+    const win = preview ? null : window.open("", "_blank");
     setBusy(true);
     try {
       const token = await createDrawingShare(order.id);
-      const url = `${window.location.origin}/approve/${token}`;
+      const url = `${approvalOrigin()}/approve/${token}`;
       const text = tq("approvalMessage")
         .replace("{name}", customer?.name ?? "")
         .replace("{number}", order.number)
         .replace("{url}", url)
         .replace("{company}", company ?? "");
+      if (preview) {
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+        toast(copied ? tq("approvalPreviewCopied") : tq("approvalPreviewNoCopy"), {
+          description: copied ? undefined : url,
+          duration: 20_000,
+        });
+        return;
+      }
       const wa = waLink(customer?.mobile ?? null, text);
-      if (win) win.location.href = wa;
-      else window.location.href = wa;
+      if (win && !win.closed) win.location.href = wa;
+      else window.open(wa, "_blank", "noopener");
       toast.success(tq("approvalSent"));
     } catch (e) {
       win?.close();
