@@ -262,7 +262,7 @@ declare
   sh record;
   o record;
   m text;
-  ip text;
+  v_ip text;
 begin
   select * into sh from public.drawing_shares where token = p_token for update;
   if not found or p_token is null or length(p_token) < 32 then
@@ -304,9 +304,9 @@ begin
   end if;
 
   begin
-    ip := split_part(coalesce(current_setting('request.headers', true)::jsonb ->> 'x-forwarded-for', ''), ',', 1);
+    v_ip := split_part(coalesce(current_setting('request.headers', true)::jsonb ->> 'x-forwarded-for', ''), ',', 1);
   exception when others then
-    ip := null;
+    v_ip := null;
   end;
 
   update public.drawing_shares
@@ -315,7 +315,7 @@ begin
          customer_name = nullif(left(btrim(coalesce(p_name, '')), 80), ''),
          change_note = case when p_action = 'changes' then left(btrim(p_note), 1000) end,
          user_agent = left(coalesce(p_user_agent, ''), 300),
-         ip = nullif(btrim(ip), ''),
+         ip = nullif(btrim(v_ip), ''),
          staff_user = auth.uid()
    where id = sh.id;
 
