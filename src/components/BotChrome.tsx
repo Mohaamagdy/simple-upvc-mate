@@ -26,15 +26,39 @@ export function BotHelp({
   intro,
   pickHint,
   examples,
+  live = [],
+  liveTitle,
+  formatsTitle,
   onPick,
 }: {
   label: string;
   title: string;
   intro?: string;
   pickHint: string;
+  /** The ways to say things, with «name» where a real one goes. */
   examples: string[];
+  /** Suggestions from the user's own work right now, shown first. */
+  live?: string[];
+  liveTitle?: string;
+  formatsTitle?: string;
   onPick: (text: string) => void;
 }) {
+  const chips = (list: string[]) => (
+    <div className="flex flex-wrap gap-1.5">
+      {list.map((x) => (
+        <button
+          key={x}
+          type="button"
+          dir="auto"
+          className="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-start text-xs hover:border-primary hover:bg-primary/5"
+          onClick={() => onPick(x)}
+          data-bot-example
+        >
+          {x}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -46,20 +70,14 @@ export function BotHelp({
         <div className="mb-2 text-sm font-semibold">{title}</div>
         {intro && <p className="mb-3 whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{intro}</p>}
         <p className="mb-2 text-[11px] text-muted-foreground">{pickHint}</p>
-        <div className="flex flex-wrap gap-1.5">
-          {examples.map((x) => (
-            <button
-              key={x}
-              type="button"
-              dir="auto"
-              className="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-start text-xs hover:border-primary hover:bg-primary/5"
-              onClick={() => onPick(x)}
-              data-bot-example
-            >
-              {x}
-            </button>
-          ))}
-        </div>
+        {live.length > 0 && (
+          <div className="mb-3" data-bot-help-live>
+            {liveTitle && <div className="mb-1.5 text-xs font-medium">{liveTitle}</div>}
+            {chips(live)}
+          </div>
+        )}
+        {formatsTitle && live.length > 0 && <div className="mb-1.5 text-xs font-medium">{formatsTitle}</div>}
+        {chips(examples)}
       </PopoverContent>
     </Popover>
   );

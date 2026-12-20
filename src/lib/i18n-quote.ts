@@ -113,7 +113,9 @@ export const QUOTE_T = rebrandStrings({
     botWelcome: "الصق رسالة العميل، صوّر المقاسات، أو سجّل متابعة.",
     botHelpText:
       "الصق رسالة العميل زي ما هي من الواتس، أو صوّر ورقة المقاسات، وأنا أجهّز مسودة عرض تراجعها. لو العميل بعت على أكتر من رسالة، ابعتهم ورا بعض وهزوّد على نفس المسودة.\nسجّل متابعاتك بكلامك العادي، كتابة أو فويس، وهفكّرك كل يوم الصبح باللي عليك.",
-    botExamples: "عندي إيه النهارده؟\nكلمت أحمد محمود، عايز يفكر، أكلمه الخميس\nبعت العرض لعميل ١٠١\nأم كريم وافقت",
+    botExamples: "عندي إيه النهارده؟\nكلمت «اسم العميل»، عايز يفكر، أكلمه الخميس\nبعت العرض لعميل «رقم العميل»\n«اسم العميل» وافق",
+    botHelpNow: "من شغلك دلوقتي",
+    botHelpFormats: "صيغ تقدر تكتبها",
     botHelpTitle: "إزاي تستخدمه",
     botHelpPick: "دوس على مثال يتكتب في البوكس وعدّل عليه.",
     botCustomerHint: "اختار عميل متسجل، أو اكتب في الرسالة مسلسله (#101). لعميل جديد اكتب اسمه، وموبايله لو معاك: لو الموبايل طلع متسجل هيتختار العميل ده.",
@@ -437,7 +439,9 @@ export const QUOTE_T = rebrandStrings({
     botWelcome: "Paste the customer's message, photograph the sizes, or log a follow-up.",
     botHelpText:
       "Paste the customer's WhatsApp message as it is, or photograph the measurements sheet, and I'll prepare a quotation draft for you to review. If the customer sent several messages, send them one after another and I'll add to the same draft.\nLog follow-ups in plain words, typed or spoken, and every morning I'll remind you what's due.",
-    botExamples: "What do I have today?\nCalled Ahmed Mahmoud, he wants to think, call him Thursday\nSent the quotation to customer 101\nUm Karim agreed",
+    botExamples: "What do I have today?\nCalled «customer name», wants to think, call Thursday\nSent the quotation to customer «customer number»\n«customer name» agreed",
+    botHelpNow: "From your work now",
+    botHelpFormats: "Ways to say it",
     botHelpTitle: "How to use it",
     botHelpPick: "Tap an example to put it in the box and edit it.",
     botCustomerHint: "Pick an existing customer, or write their number in the message (#101). For a new one type the name, and the mobile if you have it: a known mobile picks that customer.",

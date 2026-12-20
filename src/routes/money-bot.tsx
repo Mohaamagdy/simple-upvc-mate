@@ -103,6 +103,7 @@ import {
 } from "@/lib/money-extras";
 import { Button } from "@/components/ui/button";
 import { BOT_COLUMN, BOT_FRAME, BotEmpty, BotHelp, parseExamples } from "@/components/BotChrome";
+import { moneySuggestions } from "@/lib/bot-suggestions";
 import { PriceEditCard, type PriceCardState } from "@/components/PriceEditCard";
 import { applyPriceEdit, parsePriceEdit, priceChanges, type PriceEdit } from "@/lib/price-bot";
 import { quoteConfig } from "@/lib/quote";
@@ -980,6 +981,8 @@ function MoneyBotPage() {
   };
 
   const examples = parseExamples(tm("examples"));
+  // The quick ones come from the real work: money due, a job waiting, an unpaid bill.
+  const live = moneySuggestions(s);
   // An example goes into the box to be edited, never straight out.
   const pickExample = (x: string) => {
     setText(x);
@@ -1013,7 +1016,7 @@ function MoneyBotPage() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <BotHelp label={tm("helpTitle")} title={tm("helpTitle")} pickHint={tm("helpPick")} examples={examples} onPick={pickExample} />
+          <BotHelp label={tm("helpTitle")} title={tm("helpTitle")} pickHint={tm("helpPick")} live={live} liveTitle={tm("helpNow")} formatsTitle={tm("helpFormats")} examples={examples} onPick={pickExample} />
           <Button variant="outline" size="sm" onClick={() => reset()} disabled={busy}>
             <RotateCcw className="h-4 w-4 me-1" /> {tm("newChat")}
           </Button>
@@ -1023,7 +1026,7 @@ function MoneyBotPage() {
       <div data-bot-scroll className="min-h-0 flex-1 overflow-y-auto bg-muted/50 px-3 py-4">
         <div className={`${BOT_COLUMN} min-h-full space-y-3`}>
         {msgs.length === 0 && !busy ? (
-          <BotEmpty icon={<Wallet className="h-7 w-7" />} text={tm("welcome")} examples={examples.slice(0, 4)} onPick={pickExample} />
+          <BotEmpty icon={<Wallet className="h-7 w-7" />} text={tm("welcome")} examples={live} onPick={pickExample} />
         ) : null}
         {msgs.map(bubble)}
         {(busy || gather.waiting) &&

@@ -37,6 +37,7 @@ import {
 } from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
 import { BOT_COLUMN, BOT_FRAME, BotEmpty, BotHelp, parseExamples } from "@/components/BotChrome";
+import { salesSuggestions } from "@/lib/bot-suggestions";
 import { fmtSeconds, type Voice } from "@/lib/voice";
 import { ActionCard, AgendaCard, type ActionStatus } from "@/components/ArtBotSales";
 import { agendaOf, parseSales, type ActionDraft, type SalesParsed } from "@/lib/sales-bot";
@@ -567,6 +568,8 @@ function ArtBotPage() {
     );
 
   const examples = parseExamples(tq("botExamples"));
+  // The quick ones come from my customers whose step is due (the same list as «due today»).
+  const live = salesSuggestions(customers, activities, profile?.id, localDay());
   // An example goes into the box to be edited, never straight out.
   const pickExample = (x: string) => {
     setText(x);
@@ -598,6 +601,9 @@ function ArtBotPage() {
           title={tq("botHelpTitle")}
           intro={`${tq("botHelpText")}\n${tq("aiPrivacy")} ${tq("voiceHint")}`}
           pickHint={tq("botHelpPick")}
+          live={live}
+          liveTitle={tq("botHelpNow")}
+          formatsTitle={tq("botHelpFormats")}
           examples={examples}
           onPick={pickExample}
         />
@@ -613,7 +619,7 @@ function ArtBotPage() {
       <div data-bot-scroll className="min-h-0 flex-1 overflow-y-auto bg-muted/50 px-3 py-4">
         <div className={`${BOT_COLUMN} min-h-full space-y-3`}>
         {msgs.length === 0 && !busy && !drafts.length && !cust.name && !cust.mobile && !cust.existingId ? (
-          <BotEmpty icon={<Bot className="h-7 w-7" />} text={tq("botWelcome")} examples={examples} onPick={pickExample} />
+          <BotEmpty icon={<Bot className="h-7 w-7" />} text={tq("botWelcome")} examples={live} onPick={pickExample} />
         ) : null}
         {msgs.map(bubble)}
         {(busy || gather.waiting) &&
