@@ -112,11 +112,11 @@ Rules:
 - notes: shape details written for that item, rewritten in THESE standard phrases (the app draws the window from them), joined with "، ":
   • fan (شفاط): "شفاط مربع <size> <فوق|تحت> <يمين|شمال>" or "شفاط مدور <فوق|تحت> <يمين|شمال>" — مدور/دائري/متخرم في الزجاج → مدور; size in cm (20, 25, 30) only for مربع.
   • hinge side (مفصلي): "مفصلات يمين" or "مفصلات شمال".
-  • a fixed pane: "ثابت فوق <cm>" or "ثابت تحت <cm>".
+  • a fixed pane: "ثابت فوق <cm>" or "ثابت تحت <cm>" (also when written ثابت من فوق / من تحت / فوقه ثابت / تحته ثابت / ثابت تحت ارتفاع 60).
   • sashes: "ضلفتين", "3 ضلف", "4 ضلف".
   • tilt (قلاب) with 2+ sashes: one above the other is the usual, so write nothing for it; side by side (جمب بعض/جنب بعض) → add "جمب بعض" (e.g. "ضلفتين جمب بعض").
   • sash in a sash (ضلفة داخل ضلفة): the small sash's height → "الضلفة الصغيرة <cm>".
-  • straight height with a دوران: "ارتفاع العدل <cm>".
+  • straight height with a دوران: "ارتفاع العدل <cm>" (also when written الطول العدل / العدل / العدل للدوران / العدل تحت الدوران).
   • opening out: "بيفتح لبره".
   Write only what was said; never add a side, position or size that was not said. If a fan, hinge or fixed pane is mentioned but its side, position or size is missing, still write the phrase without it and set unsure=true with a short Arabic note naming what is missing (e.g. "الشفاط فوق ولا تحت؟ يمين ولا شمال؟", "المفصلات يمين ولا شمال؟", "الثابت ارتفاعه كام؟"). Other details that fit no field (تقسيمة...) go after them, short, in Arabic. Nothing → "".
 - georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".

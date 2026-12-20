@@ -157,7 +157,8 @@ export type ShapeProblem =
   | "shapeNotesUnread"
   | "shapeSideTooWide"
   | "shapePanelWidthsSum"
-  | "shapeBarOff";
+  | "shapeBarOff"
+  | "shapeFixedNoSize";
 
 type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
 
@@ -205,6 +206,7 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
       if (!out.includes("shapePanelWidthsSum")) out.push("shapePanelWidthsSum");
   }
   if (!l.shape && l.notes && SHAPE_WORDS.test(l.notes) && !notesFound(l)) out.push("shapeNotesUnread");
+  if (!l.shape && fixedWithoutSize(l.notes, sh)) out.push("shapeFixedNoSize");
   return out;
 }
 
@@ -374,7 +376,18 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
 // ---------------------------------------------------------------------------
 
 /** Words in notes that talk about the shape. */
-const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح|(?:جمب|جنب)\s*بعض/;
+const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:من\s*|في\s*)?(?:ال)?(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح|(?:جمب|جنب)\s*بعض/;
+
+/** Words people put between the thing and its size: «العدل للدوران 180», «ثابت تحت ارتفاع 60». */
+const FILLER = String.raw`(?:\s+(?:لل?دوران|للقوس|(?:تحت|بتاع)\s*(?:ال)?دوران|ارتفاع\S*|بارتفاع\S*|طول\S*|بطول\S*|مقاس\S*|بمقاس\S*))*`;
+const STRAIGHT_RE = new RegExp(String.raw`عدل\S*${FILLER}\s*[:=]?\s*(\d+(?:\.\d+)?)`);
+/** «ثابت تحت 60», «ثابت من فوق 50», «ثابت تحت ارتفاع 60»; «تحته ثابت 60», «من تحت ثابت 60». */
+const FIXED_RE = new RegExp(
+  String.raw`ثابت\s*(?:من\s*|في\s*)?(?:ال)?(فوق|تحت)\S*${FILLER}\s*[:=]?\s*(\d+)|(فوق|تحت)\S*\s*(?:فيه\s*|في\s*)?ثابت${FILLER}\s*[:=]?\s*(\d+)`,
+  "g",
+);
+/** A fixed pane named with no size («ثابت من تحت»): its side. */
+const FIXED_NAMED_RE = /ثابت\s*(?:من\s*|في\s*)?(?:ال)?(فوق|تحت)|(فوق|تحت)\S*\s*(?:فيه\s*|في\s*)?ثابت/g;
 
 const toLatin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
 /** A size from notes: small numbers are cm (60 → 600 mm). */
@@ -414,13 +427,13 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
   }
   const hinge = t.match(/مفصل\S*\s*(?:على\s*|ع\s*)?(?:ال)?(يمين|شمال|يسار)/);
   if (hinge) out.hinge = SIDE(hinge[1]) as "left" | "right";
-  const straight = t.match(/عدل\S*\s*(\d+(?:\.\d+)?)/);
+  const straight = t.match(STRAIGHT_RE);
   if (straight) {
     const v = mmOf(Number(straight[1]));
     if (v > 0 && (!height || v < height)) out.straight = v;
   }
-  // «ثابت تحت 60», «ثابت فوقه 50», «وتحته ثابت 60».
-  for (const m of t.matchAll(/ثابت\s*(فوق|تحت)\S*\s*(\d+)|(فوق|تحت)\S*\s*ثابت\s*(\d+)/g)) {
+  // «ثابت تحت 60», «ثابت من فوق 50», «وتحته ثابت 60».
+  for (const m of t.matchAll(FIXED_RE)) {
     const where = m[1] ?? m[3];
     const p: FixedPanel = { h: mmOf(Number(m[2] ?? m[4])) };
     if (where === "فوق" && !out.above) out.above = p;
@@ -440,6 +453,17 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
     }
   }
   return out;
+}
+
+/** The notes name a fixed pane above/below but give no size for it. */
+export function fixedWithoutSize(notes: string | undefined, sh: WindowShape): boolean {
+  if (!notes) return false;
+  const t = toLatin(notes).replace(/[أإآ]/g, "ا");
+  for (const m of t.matchAll(FIXED_NAMED_RE)) {
+    const where = m[1] ?? m[2];
+    if (where === "فوق" ? !sh.above : !sh.below) return true;
+  }
+  return false;
 }
 
 const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height, l.type)).length > 0;
