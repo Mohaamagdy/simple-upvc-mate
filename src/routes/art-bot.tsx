@@ -36,6 +36,7 @@ import {
   type CustomerInput,
 } from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
+import { BOT_COLUMN, BOT_FRAME, BotEmpty, BotHelp, parseExamples } from "@/components/BotChrome";
 import { fmtSeconds, type Voice } from "@/lib/voice";
 import { ActionCard, AgendaCard, type ActionStatus } from "@/components/ArtBotSales";
 import { agendaOf, parseSales, type ActionDraft, type SalesParsed } from "@/lib/sales-bot";
@@ -178,7 +179,7 @@ function ArtBotPage() {
 
   if (!canUseAi(profile)) {
     return (
-      <div className="card-surface mx-auto mt-10 max-w-md p-6 text-center text-muted-foreground">
+      <div className="card-surface mx-4 mt-10 max-w-md sm:mx-auto p-6 text-center text-muted-foreground">
         <Bot className="mx-auto mb-2 h-8 w-8" />
         {tq("botOff")}
       </div>
@@ -565,21 +566,41 @@ function ArtBotPage() {
       </div>
     );
 
+  const examples = parseExamples(tq("botExamples"));
+  // An example goes into the box to be edited, never straight out.
+  const pickExample = (x: string) => {
+    setText(x);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    });
+  };
+
   return (
-    // One framed chat filling the screen under the top bar: header, scrolling
+    // One chat filling the page under the top bar: header, scrolling
     // messages (and the draft), and the composer always at the bottom.
-    <div className="mx-auto flex h-[calc(100dvh-104px)] max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm lg:h-[calc(100dvh-128px)]">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+    <div className={BOT_FRAME} data-bot-page="art">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 lg:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
             <Bot className="h-5 w-5" />
           </span>
           <div className="min-w-0">
             <h1 className="text-lg font-bold leading-tight">{QUOTE_T[lang].botOpen}</h1>
-            <p className="truncate text-xs text-muted-foreground">{tq("botSubtitle")}</p>
           </div>
         </div>
-        <div className="flex shrink-0 gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+        <BotHelp
+          label={tq("botHelpTitle")}
+          title={tq("botHelpTitle")}
+          intro={`${tq("botHelpText")}\n${tq("aiPrivacy")} ${tq("voiceHint")}`}
+          pickHint={tq("botHelpPick")}
+          examples={examples}
+          onPick={pickExample}
+        />
         <Button variant="outline" size="sm" data-agenda-btn onClick={askAgenda} disabled={busy}>
           <ClipboardList className="h-4 w-4 sm:me-1" /> <span className="hidden sm:inline">{SALES_T[lang].agendaBtn}</span>
         </Button>
@@ -589,8 +610,11 @@ function ArtBotPage() {
         </div>
       </div>
 
-      <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
-        {botRow("welcome", "welcome", tq("botWelcome"))}
+      <div data-bot-scroll className="min-h-0 flex-1 overflow-y-auto bg-muted/50 px-3 py-4">
+        <div className={`${BOT_COLUMN} min-h-full space-y-3`}>
+        {msgs.length === 0 && !busy && !drafts.length && !cust.name && !cust.mobile && !cust.existingId ? (
+          <BotEmpty icon={<Bot className="h-7 w-7" />} text={tq("botWelcome")} examples={examples} onPick={pickExample} />
+        ) : null}
         {msgs.map(bubble)}
         {(busy || gather.waiting) &&
           botRow(
@@ -621,10 +645,12 @@ function ArtBotPage() {
           </div>
         )}
         <div ref={endRef} />
+        </div>
       </div>
 
       {/* Composer: always at the bottom of the frame. */}
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
+        <div className={BOT_COLUMN}>
         {image && (
           <div className="relative mb-2 inline-block" data-photo-mode={image.mode}>
             <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
@@ -668,7 +694,7 @@ function ArtBotPage() {
               <div className="absolute bottom-12 start-0 z-20 w-72 space-y-1 rounded-xl border border-border bg-card p-1.5 shadow-lg" data-photo-picker>
                 {(
                   [
-                    ["sheet", FileText, MEASURE_T[lang].pickSheet, MEASURE_T[lang].pickSheetHint],
+                    ["sheet", FileText, MEASURE_T[lang].pickSheet, ""],
                     ["opening", Ruler, MEASURE_T[lang].pickOpening, MEASURE_T[lang].pickOpeningHint],
                   ] as const
                 ).map(([mode, Icon, title, hint]) => (
@@ -686,7 +712,7 @@ function ArtBotPage() {
                     <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                     <span>
                       <span className="block text-sm font-medium">{title}</span>
-                      <span className="block text-[11px] leading-snug text-muted-foreground">{hint}</span>
+                      {hint && <span className="block text-[11px] leading-snug text-muted-foreground">{hint}</span>}
                     </span>
                   </button>
                 ))}
@@ -734,9 +760,7 @@ function ArtBotPage() {
             <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />
           </Button>
         </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">
-          {tq("aiPrivacy")} {tq("voiceHint")}
-        </p>
+        </div>
       </div>
     </div>
   );

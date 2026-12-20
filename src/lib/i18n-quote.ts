@@ -110,8 +110,12 @@ export const QUOTE_T = rebrandStrings({
     aiNeedName: "اكتب اسم العميل",
     aiBadMobile: "رقم الموبايل مش صحيح (11 رقم يبدأ بـ 01)",
     botSubtitle: "عروض الأسعار ومتابعة عملائك في مكان واحد",
-    botWelcome:
-      "أهلاً 👋 أنا آرت بوت. الصق رسالة العميل زي ما هي من الواتس، أو صوّر ورقة المقاسات. هقرا المقاسات والمواصفات واسم العميل وأجهّز مسودة، وإنت تراجعها وتعمل العرض. لو العميل بعت على أكتر من رسالة، ابعتهم ورا بعض وأنا هزوّد على نفس المسودة.\n\nوكمان سجّل متابعاتك مع عملائك بكلامك العادي، كتابة أو فويس: «كلمت أحمد محمود، عايز يفكر، أكلمه الخميس» أو «بعت العرض لعميل ١٠١» أو «أم كريم وافقت». واسألني «عندي إيه النهارده؟» وهفكّرك كل يوم الصبح باللي عليك.",
+    botWelcome: "الصق رسالة العميل، صوّر المقاسات، أو سجّل متابعة.",
+    botHelpText:
+      "الصق رسالة العميل زي ما هي من الواتس، أو صوّر ورقة المقاسات، وأنا أجهّز مسودة عرض تراجعها. لو العميل بعت على أكتر من رسالة، ابعتهم ورا بعض وهزوّد على نفس المسودة.\nسجّل متابعاتك بكلامك العادي، كتابة أو فويس، وهفكّرك كل يوم الصبح باللي عليك.",
+    botExamples: "عندي إيه النهارده؟\nكلمت أحمد محمود، عايز يفكر، أكلمه الخميس\nبعت العرض لعميل ١٠١\nأم كريم وافقت",
+    botHelpTitle: "إزاي تستخدمه",
+    botHelpPick: "دوس على مثال يتكتب في البوكس وعدّل عليه.",
     botCustomerHint: "اختار عميل متسجل، أو اكتب في الرسالة مسلسله (#101). لعميل جديد اكتب اسمه، وموبايله لو معاك: لو الموبايل طلع متسجل هيتختار العميل ده.",
     botPlaceholder: "اكتب أو الصق…",
     botSend: "إرسال",
@@ -430,8 +434,12 @@ export const QUOTE_T = rebrandStrings({
     aiNeedName: "Type the customer's name",
     aiBadMobile: "Invalid mobile (11 digits starting with 01)",
     botSubtitle: "Quotations and your customer follow-ups in one place",
-    botWelcome:
-      "Hi 👋 I'm Art Bot. Paste the customer's WhatsApp message as it is, or photograph the measurements sheet. I'll read the sizes, specs and the customer's name into a draft; you review it and make the quotation. If the customer sent several messages, send them one after another and I'll add to the same draft.\n\nYou can also log follow-ups in plain words, typed or spoken: \"called Ahmed, call him Thursday\". Ask \"what do I have today?\" and every morning I'll remind you what's due.",
+    botWelcome: "Paste the customer's message, photograph the sizes, or log a follow-up.",
+    botHelpText:
+      "Paste the customer's WhatsApp message as it is, or photograph the measurements sheet, and I'll prepare a quotation draft for you to review. If the customer sent several messages, send them one after another and I'll add to the same draft.\nLog follow-ups in plain words, typed or spoken, and every morning I'll remind you what's due.",
+    botExamples: "What do I have today?\nCalled Ahmed Mahmoud, he wants to think, call him Thursday\nSent the quotation to customer 101\nUm Karim agreed",
+    botHelpTitle: "How to use it",
+    botHelpPick: "Tap an example to put it in the box and edit it.",
     botCustomerHint: "Pick an existing customer, or write their number in the message (#101). For a new one type the name, and the mobile if you have it: a known mobile picks that customer.",
     botPlaceholder: "Type or paste…",
     botSend: "Send",

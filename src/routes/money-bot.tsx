@@ -102,6 +102,7 @@ import {
   type UndoRef,
 } from "@/lib/money-extras";
 import { Button } from "@/components/ui/button";
+import { BOT_COLUMN, BOT_FRAME, BotEmpty, BotHelp, parseExamples } from "@/components/BotChrome";
 import { PriceEditCard, type PriceCardState } from "@/components/PriceEditCard";
 import { applyPriceEdit, parsePriceEdit, priceChanges, type PriceEdit } from "@/lib/price-bot";
 import { quoteConfig } from "@/lib/quote";
@@ -252,7 +253,7 @@ function MoneyBotPage() {
 
   if (!allowed) {
     return (
-      <div className="card-surface mx-auto mt-10 max-w-md p-6 text-center text-muted-foreground">
+      <div className="card-surface mx-4 mt-10 max-w-md sm:mx-auto p-6 text-center text-muted-foreground">
         <Wallet className="mx-auto mb-2 h-8 w-8" />
         {tm("notAllowed")}
       </div>
@@ -978,6 +979,19 @@ function MoneyBotPage() {
     return botRow(m.id, "bot", m.text, m.error);
   };
 
+  const examples = parseExamples(tm("examples"));
+  // An example goes into the box to be edited, never straight out.
+  const pickExample = (x: string) => {
+    setText(x);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    });
+  };
+
   const quick: { k: string; label: MoneyTKey; icon: ReactNode; text: MoneyTKey }[] = [
     { k: "brief", label: "q_brief", icon: <Sun className="h-4 w-4 me-1" />, text: "q_briefText" },
     { k: "position", label: "position", icon: <Landmark className="h-4 w-4 me-1" />, text: "position" },
@@ -988,24 +1002,29 @@ function MoneyBotPage() {
   ];
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-104px)] max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm lg:h-[calc(100dvh-128px)]">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+    <div className={BOT_FRAME} data-bot-page="money">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 lg:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
             <Wallet className="h-5 w-5" />
           </span>
           <div className="min-w-0">
             <h1 className="text-lg font-bold leading-tight">{tm("title")}</h1>
-            <p className="truncate text-xs text-muted-foreground">{tm("subtitle")}</p>
           </div>
         </div>
-        <Button variant="outline" size="sm" onClick={() => reset()} disabled={busy}>
-          <RotateCcw className="h-4 w-4 me-1" /> {tm("newChat")}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <BotHelp label={tm("helpTitle")} title={tm("helpTitle")} pickHint={tm("helpPick")} examples={examples} onPick={pickExample} />
+          <Button variant="outline" size="sm" onClick={() => reset()} disabled={busy}>
+            <RotateCcw className="h-4 w-4 me-1" /> {tm("newChat")}
+          </Button>
+        </div>
       </div>
 
-      <div data-bot-scroll className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-muted/50 px-3 py-4">
-        {botRow("welcome", "welcome", tm("welcome"))}
+      <div data-bot-scroll className="min-h-0 flex-1 overflow-y-auto bg-muted/50 px-3 py-4">
+        <div className={`${BOT_COLUMN} min-h-full space-y-3`}>
+        {msgs.length === 0 && !busy ? (
+          <BotEmpty icon={<Wallet className="h-7 w-7" />} text={tm("welcome")} examples={examples.slice(0, 4)} onPick={pickExample} />
+        ) : null}
         {msgs.map(bubble)}
         {(busy || gather.waiting) &&
           botRow(
@@ -1016,9 +1035,11 @@ function MoneyBotPage() {
             </span>,
           )}
         <div ref={endRef} />
+        </div>
       </div>
 
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
+        <div className={BOT_COLUMN}>
         <div className="mb-2 flex gap-2 overflow-x-auto [scrollbar-width:none]">
           {quick.map((q) => (
             <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} onClick={() => send(undefined, tm(q.text))}>
@@ -1103,6 +1124,7 @@ function MoneyBotPage() {
           <Button type="button" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label={tm("send")} onClick={() => send()} disabled={!text.trim() && !image}>
             <SendHorizontal className={`h-5 w-5 ${lang === "ar" ? "rotate-180" : ""}`} />
           </Button>
+        </div>
         </div>
       </div>
     </div>

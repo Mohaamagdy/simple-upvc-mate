@@ -4,8 +4,11 @@ export const MONEY_T = rebrandStrings({
   ar: {
     title: "المساعد المالي",
     subtitle: "سجّل المصروفات والتحصيل والسلف بكلامك العادي",
-    welcome:
-      "أهلاً! اكتبلي اللي حصل وأنا أجهّزه وتأكده قبل ما يتسجل. أمثلة:\n• صرفنا 300 نقل\n• دفعنا 20 ألف للمورد الأهرام\n• حصلنا 5000 من أحمد محمود\n• سلفة 2000 لمحمد على 2 شهور\n• بدأنا تصنيع عميل 3005 / خلصنا تصنيع أحمد\n• طلعنا عهدة 5000 لمحمود من الخزنة / محمود صرف 300 نقل من عهدته\n• دفعنا قسط العربية / عندنا إيجار 6000 كل شهر يوم 1\n• صرفنا مرتبات الشهر\n• اشترينا من الأهرام 10 لوح زجاج بـ 450 (أو صوّر الفاتورة)\n• خامات أحمد: 6 بار حلق، 20 كاوتش\n• وضعنا المالي إيه؟ / إنتاجنا الشهر ده كام؟\n• امسح آخر حركة / إيصال مصروف 15 / آخر حركات محمود / قفلة الشهر\n• في ليستة الجملة سعر الأبيض بقى 450 / زوّد ليستة الجملة 5%",
+    welcome: "اكتب أو قول اللي حصل، وأنا أجهّزه وتأكده قبل ما يتسجل.",
+    examples:
+      "• صرفنا 300 نقل\n• دفعنا 20 ألف للمورد الأهرام\n• حصلنا 5000 من أحمد محمود\n• سلفة 2000 لمحمد على 2 شهور\n• بدأنا تصنيع عميل 3005 / خلصنا تصنيع أحمد\n• طلعنا عهدة 5000 لمحمود من الخزنة / محمود صرف 300 نقل من عهدته\n• دفعنا قسط العربية / عندنا إيجار 6000 كل شهر يوم 1\n• صرفنا مرتبات الشهر\n• اشترينا من الأهرام 10 لوح زجاج بـ 450 (أو صوّر الفاتورة)\n• خامات أحمد: 6 بار حلق، 20 كاوتش\n• وضعنا المالي إيه؟ / إنتاجنا الشهر ده كام؟\n• امسح آخر حركة / إيصال مصروف 15 / آخر حركات محمود / قفلة الشهر\n• في ليستة الجملة سعر الأبيض بقى 450 / زوّد ليستة الجملة 5%",
+    helpTitle: "أمثلة",
+    helpPick: "دوس على مثال يتكتب في البوكس وعدّل عليه.",
     position: "الوضع المالي",
     placeholder: "اكتب اللي حصل…",
     send: "إرسال",
@@ -370,8 +373,11 @@ export const MONEY_T = rebrandStrings({
   en: {
     title: "Money assistant",
     subtitle: "Record expenses, collections and advances in plain words",
-    welcome:
-      "Hi! Tell me what happened; I prepare it and you confirm before anything is saved. For example:\n• Paid 300 for transport\n• Paid 20,000 to supplier Al-Ahram\n• Collected 5000 from Ahmed\n• Advance 2000 to Mohamed over 2 months\n• Started manufacturing customer 3005\n• Gave Mahmoud 5000 custody from the safe / Mahmoud spent 300 transport from his custody\n• Paid the car installment / Rent 6000 every month on day 1\n• Paid this month's salaries\n• Bought 10 glass sheets at 450 from Al-Ahram (or snap the invoice)\n• Materials for Ahmed: 6 frame bars, 20 gaskets\n• What is our financial position? / Production this month?\n• امسح آخر حركة (undo) / إيصال مصروف 15 / قفلة الشهر\n• في ليستة الجملة سعر الأبيض بقى 450 / زوّد ليستة الجملة 5% (price lists)",
+    welcome: "Type or say what happened; I prepare it and you confirm before it's saved.",
+    examples:
+      "• Paid 300 for transport\n• Paid 20,000 to supplier Al-Ahram\n• Collected 5000 from Ahmed\n• Advance 2000 to Mohamed over 2 months\n• Started manufacturing customer 3005\n• Gave Mahmoud 5000 custody from the safe / Mahmoud spent 300 transport from his custody\n• Paid the car installment / Rent 6000 every month on day 1\n• Paid this month's salaries\n• Bought 10 glass sheets at 450 from Al-Ahram (or snap the invoice)\n• Materials for Ahmed: 6 frame bars, 20 gaskets\n• What is our financial position? / Production this month?\n• امسح آخر حركة (undo) / إيصال مصروف 15 / قفلة الشهر\n• في ليستة الجملة سعر الأبيض بقى 450 / زوّد ليستة الجملة 5% (price lists)",
+    helpTitle: "Examples",
+    helpPick: "Tap an example to put it in the box and edit it.",
     position: "Financial position",
     placeholder: "Write what happened…",
     send: "Send",

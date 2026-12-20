@@ -286,6 +286,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const canSee = (to: string) => (!limitedPaths || limitedPaths.includes(to)) && !hiddenPaths.includes(to);
 
   const currentItem = allItems.find((n) => onItem(path, n));
+  const fullPage = under(path, "/art-bot") || under(path, "/money-bot");
 
   // Tabs on the pages joined under one side-nav entry (list pages only, not /bills/new …).
   let tabs: SectionTab[] = [];
@@ -486,7 +487,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
-        <main className="flex-1 p-5 lg:p-8 min-w-0">
+        {/* The two assistants take the whole page (like WhatsApp on a desktop). */}
+        <main className={cn("flex-1 min-w-0", fullPage ? "" : "p-5 lg:p-8")}>
           {allowed ? (
             <>
               <SectionTabs tabs={tabs} />
