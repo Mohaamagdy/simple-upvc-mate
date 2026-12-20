@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { groqJson, type AiPart } from "../_shared/groq.ts";
+import { backupJson, type AiPart } from "../_shared/backup-ai.ts";
 
 /**
  * Reads a customer's WhatsApp message, a photo of a hand-written
@@ -12,8 +12,8 @@ import { groqJson, type AiPart } from "../_shared/groq.ts";
  * app before the text is sent; the sales person types the customer's mobile.
  *
  * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
- * - When Gemini is busy or out of quota, Groq reads it instead if the
- *   GROQ_API_KEY secret is set (_shared/groq.ts).
+ * - When Gemini is busy or out of quota, Groq and then Cloudflare read it
+ *   instead, each if its secrets are set (_shared/backup-ai.ts).
  * - Only signed-in, active users who make quotations and have Art Bot on
  *   (profiles.ai_enabled, 0036) may call it (verify_jwt is off at the
  *   gateway, as for admin-users; checked below).
@@ -223,22 +223,22 @@ Deno.serve(async (req: Request) => {
       if (!res || !RETRY.includes(res.status)) break;
       console.warn("gemini busy", attempt.model, res.status, (await res.text()).slice(0, 200));
     }
-    // Gemini busy, too slow or out of quota (main and lighter model): Groq
-    // reads it instead when its key is set (_shared/groq.ts). Otherwise the
-    // same errors as before.
+    // Gemini busy, too slow or out of quota (main and lighter model): Groq,
+    // then Cloudflare, read it instead when their secrets are set
+    // (_shared/backup-ai.ts). Otherwise the same errors as before.
     let out: any = null;
     let raw = "";
     if (!res || res.status === 429 || RETRY.includes(res.status) || (usedModel !== model && res.status === 404)) {
       if (res?.status === 404) console.error("gemini: fallback model not found", usedModel);
-      const g = await groqJson(parts as AiPart[], LINE_SCHEMA, { maxTokens: 8192 });
+      const g = await backupJson(parts as AiPart[], LINE_SCHEMA, { maxTokens: 8192 });
       if ("error" in g) {
-        if (g.error !== "no_key") console.warn("groq fallback", g.error);
+        if (g.error !== "no_key") console.warn("backup ai", g.error);
         if (!res) return json({ error: timedOut ? "busy" : "ai_error" }, timedOut ? 503 : 502);
         if (res.status === 429) return json({ error: "rate_limit" }, 429);
         return json({ error: "busy" }, 503);
       }
       raw = g.raw;
-      usedModel = `groq:${g.model}`;
+      usedModel = g.model;
     } else {
       if (!res.ok) {
         console.error("gemini", usedModel, res.status, (await res.text()).slice(0, 500));
