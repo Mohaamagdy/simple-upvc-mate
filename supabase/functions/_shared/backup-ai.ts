@@ -210,8 +210,13 @@ async function readWith(p: Provider, parts: AiPart[], schema: unknown, maxTokens
  * return JSON that follows `schema`. The error is the last backup's, or
  * no_key / unsupported when none could be tried.
  */
-export async function backupJson(parts: AiPart[], schema: unknown, opts: { maxTokens?: number; limitMs?: number } = {}): Promise<BackupResult> {
-  const ready = PROVIDERS.filter((p) => p.ready());
+export async function backupJson(
+  parts: AiPart[],
+  schema: unknown,
+  opts: { maxTokens?: number; limitMs?: number; only?: string[] } = {},
+): Promise<BackupResult> {
+  // `only` names the backups to try (a check of one backup); default all, in order.
+  const ready = PROVIDERS.filter((p) => p.ready() && (!opts.only || opts.only.includes(p.name)));
   if (!ready.length) return { error: "no_key" };
   const media = parts.filter((p) => p.inline_data?.data);
   const images = media.filter((p) => IMAGE.test(String(p.inline_data?.mime_type)));
