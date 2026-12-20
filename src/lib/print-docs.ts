@@ -13,7 +13,7 @@ import { layoutOf, straightOf } from "./window-shape";
 import { windowSvg } from "./window-svg";
 import { monthsFor } from "./advances";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
-import { customerLines, customerOrders, partyStatement, supplierLines, type PartyStatement } from "./statements";
+import { customerLines, customerOrders, linesFor, partyStatement, supplierLines, type PartyStatement } from "./statements";
 import { PRINT_MARK, brandName } from "./brand";
 
 type T = (k: string) => string;
@@ -111,14 +111,15 @@ export function printReceipt(s: AppState, p: Payment, t: T, lang: "ar" | "en"): 
 
 export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): string | null {
   if (p.status !== "confirmed" || !p.receiptNo) return null;
-  const order = s.orders.find((o) => o.id === p.orderId);
-  const customer = s.customers.find((c) => c.id === order?.customerId);
+  const order = p.orderId ? s.orders.find((o) => o.id === p.orderId) : undefined;
+  // An advance (0072) has its customer and no job.
+  const customer = s.customers.find((c) => c.id === (p.customerId ?? order?.customerId));
   const account = s.accounts.find((a) => a.id === p.accountId);
   const receivedBy = s.users.find((u) => u.id === (p.reviewedBy ?? p.createdBy))?.name ?? "";
   // Remaining AS OF this payment, so a reprint months later shows the same
   // figure the customer was given that day.
   const paidUpTo = s.payments
-    .filter((x) => x.orderId === p.orderId && x.receiptNo != null && x.receiptNo <= p.receiptNo!)
+    .filter((x) => !!p.orderId && x.orderId === p.orderId && x.receiptNo != null && x.receiptNo <= p.receiptNo!)
     .reduce((a, x) => a + x.amount, 0);
   const remaining = order ? Math.max(0, order.total - paidUpTo - (order.openingPaid ?? 0)) : 0;
   const words = lang === "ar" ? arabicAmountWords(p.amount) : englishAmountWords(p.amount);
@@ -130,7 +131,7 @@ export function receiptHtml(s: AppState, p: Payment, t: T, lang: "ar" | "en"): s
   <div class="row"><span class="k">${esc(t("receivedFrom"))}</span><span class="v">${esc(customer?.name ?? "—")}${customer?.customerNo ? ` — ${esc(t("customerNo"))} ${customer.customerNo}` : ""}${customer?.mobile ? ` — ${esc(customer.mobile)}` : ""}</span></div>
   <div class="amount">${esc(money(p.amount, lang))}</div>
   <div class="words">${esc(words)}</div>
-  <div class="row"><span class="k">${esc(t("forOrder"))}</span><span class="v">${esc(order?.number ?? "—")}${order ? ` — ${esc(t("orderTotal"))}: ${esc(money(order.total, lang))} · ${esc(t("remaining"))}: ${esc(money(remaining, lang))}` : ""}</span></div>
+  <div class="row"><span class="k">${esc(t("forOrder"))}</span><span class="v">${esc(order?.number ?? (p.orderId ? "—" : t("advancePayment")))}${order ? ` — ${esc(t("orderTotal"))}: ${esc(money(order.total, lang))} · ${esc(t("remaining"))}: ${esc(money(remaining, lang))}` : ""}</span></div>
   <div class="row"><span class="k">${esc(t("paymentMethod"))}</span><span class="v">${esc(account ? `${account.name}` : "—")}</span></div>
   ${p.note ? `<div class="row"><span class="k">${esc(t("notes"))}</span><span class="v">${esc(p.note)}</span></div>` : ""}
   <div class="sign"><div>${esc(t("receiver"))}${receivedBy ? `: ${esc(receivedBy)}` : ""}</div><div>${esc(t("customerSignature"))}</div></div>
@@ -201,7 +202,7 @@ export function printCustomerStatement(s: AppState, customerId: string, t: T, la
 export function customerStatementHtml(s: AppState, customerId: string, t: T, lang: "ar" | "en", opts: StatementOpts = {}): string | null {
   const c = s.customers.find((x) => x.id === customerId);
   if (!c) return null;
-  const lines = customerLines(s, customerId, t).filter((l) => !opts.orderId || l.orderId === opts.orderId);
+  const lines = linesFor(customerLines(s, customerId, t), opts.orderId);
   const st = partyStatement(lines, opts.from ?? "", opts.to ?? "");
   // Per-job summary: which job still owes what (all jobs, or the one chosen).
   const jobs = customerOrders(s, customerId).filter((o) => !opts.orderId || o.id === opts.orderId);

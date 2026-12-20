@@ -13,6 +13,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { addDaysISO, fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import type { ActivityType, CustomerStage, NextActionType } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
+import { AdvancesCard } from "@/components/AdvancePayments";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -384,6 +385,13 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
             </ul>
           )}
         </div>
+
+        {/* ---- advances (0072): money paid before there is a job ---- */}
+        {isMoneyUser && (
+          <div className="mt-4">
+            <AdvancesCard party="customer" partyId={customer.id} />
+          </div>
+        )}
 
         {/* ---- this customer's orders ---- */}
         {orders.length > 0 && (

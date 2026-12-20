@@ -23,6 +23,7 @@ import {
   addPayment as savePayment,
   requestPayment,
   deletePayment,
+  removeCustomerAllocation,
   deleteOrder,
   getAttachmentUrl,
   rejectQuotation,
@@ -41,6 +42,8 @@ import { downloadPdf, quotePdfJob, sharePdfWhatsApp } from "@/lib/pdf-docs";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
+import { customerAdvanceLeft } from "@/lib/prepayments";
+import { ApplyAdvanceDialog } from "@/components/AdvancePayments";
 import { fmtDuration, productionTime, isDelayed, orderUrgency } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
@@ -975,6 +978,13 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
     () => allPayments.filter((p) => p.orderId === id),
     [allPayments, id],
   );
+  // Parts of the customer's advances applied to this job (0072), and what is left of them.
+  const orderAllocs = useMemo(() => (s.paymentAllocations ?? []).filter((a) => a.orderId === id), [s.paymentAllocations, id]);
+  const advanceLeft = useMemo(
+    () => (isSales || !order ? 0 : customerAdvanceLeft(s, order.customerId)),
+    [s, isSales, order],
+  );
+  const [applyAdvance, setApplyAdvance] = useState(false);
   const orderRequests = useMemo(
     () =>
       allRequests
@@ -1033,7 +1043,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   // A quotation (open or rejected) has no costs, materials or production yet.
   const quote = isQuote(order);
   const showPayments =
-    !quote || (order.openingPaid ?? 0) > 0 || orderPayments.length > 0 || orderRequests.length > 0 || (order.status === "quotation" && showDeposit);
+    !quote || (order.openingPaid ?? 0) > 0 || orderPayments.length > 0 || orderAllocs.length > 0 || orderRequests.length > 0 || (order.status === "quotation" && showDeposit);
 
   const confirmReject = async () => {
     if (!rejectReason) {
@@ -1063,7 +1073,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const attachments = order.attachments ?? [];
   const kindLabel = (k: OrderAttachment["kind"]) => t(KIND_LABEL[k]);
   const openingPaid = order.openingPaid ?? 0;
-  const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0) + openingPaid;
+  const paidTotal = orderPayments.reduce((sum, p) => sum + p.amount, 0) + orderAllocs.reduce((sum, a) => sum + a.amount, 0) + openingPaid;
   const remaining = order.total - paidTotal;
 
   const addPayment = async () => {
@@ -1107,6 +1117,16 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       setPayDate(todayISO());
       lastPaymentAccount = payAccount;
       toast.success(t("paymentRecorded"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const undoAllocation = async (allocationId: string) => {
+    if (!(await confirmDialog(t("removeAllocationConfirm")))) return;
+    try {
+      await removeCustomerAllocation(allocationId);
+      toast.success(t("allocationRemoved"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -1266,6 +1286,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       />
     )}
     {bom !== undefined && <BomReader order={order} source={bom} onClose={() => setBom(undefined)} />}
+    <ApplyAdvanceDialog party="customer" partyId={order.customerId} targetId={order.id} open={applyAdvance} onClose={() => setApplyAdvance(false)} />
     <IssueListDialog order={order} open={issueFile} onClose={() => setIssueFile(false)} />
     <CardShell inline={inline} onClose={onClose}>
         {/* ---- header: who, when, where it stands; always visible ---- */}
@@ -1364,18 +1385,32 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
 
           {/* ---- payments ---- */}
           {!showPayments && order.status === "quotation" ? (
-            <Button size="sm" variant="outline" onClick={() => { setShowDeposit(true); setShowPayForm(true); }}>
-              <Plus className="h-4 w-4 me-1" /> {t("recordDeposit")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => { setShowDeposit(true); setShowPayForm(true); }}>
+                <Plus className="h-4 w-4 me-1" /> {t("recordDeposit")}
+              </Button>
+              {advanceLeft > 0.005 && (
+                <Button size="sm" variant="outline" data-apply-advance onClick={() => setApplyAdvance(true)}>
+                  {t("applyAdvance")} · {fmtMoney(advanceLeft)}
+                </Button>
+              )}
+            </div>
           ) : showPayments && (
             <section data-card-payments>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2 className="font-semibold">{t("payments")}</h2>
-                {!showPayForm && (
-                  <Button size="sm" variant="outline" data-pay-open onClick={() => setShowPayForm(true)}>
-                    <Plus className="h-4 w-4 me-1" /> {t("showForm")}
-                  </Button>
-                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {advanceLeft > 0.005 && remaining > 0.005 && (
+                    <Button size="sm" variant="outline" data-apply-advance onClick={() => setApplyAdvance(true)}>
+                      {t("applyAdvance")} · {fmtMoney(advanceLeft)}
+                    </Button>
+                  )}
+                  {!showPayForm && (
+                    <Button size="sm" variant="outline" data-pay-open onClick={() => setShowPayForm(true)}>
+                      <Plus className="h-4 w-4 me-1" /> {t("showForm")}
+                    </Button>
+                  )}
+                </div>
               </div>
               {openingPaid > 0 && (
                 <div className="mb-2 flex items-center justify-between rounded-lg border border-dashed p-2.5 text-sm">
@@ -1420,8 +1455,31 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                   {orderRequests.map((p) => <PaymentRequestRow key={p.id} payment={p} />)}
                 </ul>
               )}
+              {orderAllocs.length > 0 && (
+                <ul className="mb-2 space-y-2" data-order-allocations>
+                  {orderAllocs.map((a) => {
+                    const adv = allPayments.find((p) => p.id === a.paymentId);
+                    return (
+                      <li key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-2.5 text-sm">
+                        <div className="min-w-0">
+                          <div className="font-medium">{fmtMoney(a.amount)}</div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {fmtDate(a.date)} · {t("fromAdvance")}
+                            {adv?.receiptNo ? ` · ${t("receiptNo")} ${adv.receiptNo}` : ""}
+                          </div>
+                        </div>
+                        {!isSales && (
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => undoAllocation(a.id)}>
+                            {t("cancel")}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
               {orderPayments.length === 0 ? (
-                orderRequests.length === 0 && <div className="rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
+                orderRequests.length === 0 && orderAllocs.length === 0 && <div className="rounded-lg border border-dashed p-3 text-center text-sm text-muted-foreground">{t("noPaymentsYet")}</div>
               ) : (
                 <ul className="space-y-2">
                   {orderPayments.map((p) => (

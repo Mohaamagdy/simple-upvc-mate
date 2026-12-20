@@ -8,12 +8,15 @@ import {
   deletePurchase,
   deleteSupplierPayment,
   getAttachmentUrl,
+  removeSupplierAllocation,
 } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PurchaseLines } from "@/components/PurchaseLines";
+import { ApplyAdvanceDialog } from "@/components/AdvancePayments";
+import { supplierAdvanceLeft } from "@/lib/prepayments";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,6 +51,11 @@ export function BillView({ id }: { id: string }) {
     () => allPayments.filter((p) => p.purchaseId === id),
     [allPayments, id],
   );
+  // Parts of advances to this supplier applied to this bill (0072), and what is left of them.
+  const st = useStore((s) => s);
+  const allocs = useMemo(() => (st.supplierPaymentAllocations ?? []).filter((a) => a.purchaseId === id), [st.supplierPaymentAllocations, id]);
+  const advanceLeft = useMemo(() => (purchase ? supplierAdvanceLeft(st, purchase.supplierId) : 0), [st, purchase]);
+  const [applying, setApplying] = useState(false);
 
   const [amount, setAmount] = useState(0);
   const [date, setDate] = useState(todayISO());
@@ -72,6 +80,16 @@ export function BillView({ id }: { id: string }) {
     try {
       await deletePurchase(purchase.id);
       void navigate({ to: "/bills" });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const undoAllocation = async (allocationId: string) => {
+    if (!(await confirmDialog(t("removeAllocationConfirm")))) return;
+    try {
+      await removeSupplierAllocation(allocationId);
+      toast.success(t("allocationRemoved"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -182,8 +200,25 @@ export function BillView({ id }: { id: string }) {
         <PurchaseLines purchase={purchase} />
 
         <Section title={t("payments")} flush data-sec="payments">
+          {allocs.length > 0 && (
+            <ul className="divide-y border-b text-sm" data-bill-allocations>
+              {allocs.map((a) => (
+                <li key={a.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-muted-foreground">
+                    {fmtDate(a.date)} · {t("fromAdvance")}
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-semibold tabular-nums text-success">{fmtMoney(a.amount)}</span>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => undoAllocation(a.id)}>
+                      {t("cancel")}
+                    </Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {payments.length === 0 ? (
-            <div className="p-4 text-center text-sm text-muted-foreground">{t("empty")}</div>
+            allocs.length === 0 && <div className="p-4 text-center text-sm text-muted-foreground">{t("empty")}</div>
           ) : (
             <ul className="divide-y text-sm">
               <li className="hidden grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_9rem_6rem] bg-muted text-xs font-semibold text-muted-foreground md:grid">
@@ -232,6 +267,14 @@ export function BillView({ id }: { id: string }) {
           )}
           {/* A new payment. */}
           <div className="rounded-b-lg border-t bg-muted/20 p-4" data-add-payment>
+            {advanceLeft > 0.005 && remaining > 0.005 && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-card p-2.5 text-sm">
+                <span className="text-muted-foreground">{t("advanceAvailable")}: {fmtMoney(advanceLeft)}</span>
+                <Button size="sm" variant="outline" data-apply-advance onClick={() => setApplying(true)}>
+                  {t("applyAdvance")}
+                </Button>
+              </div>
+            )}
             <div className="grid gap-2 sm:grid-cols-3">
               <div>
                 <Label>{t("amount")}</Label>
@@ -263,6 +306,7 @@ export function BillView({ id }: { id: string }) {
               </Button>
             </div>
           </div>
+          <ApplyAdvanceDialog party="supplier" partyId={purchase.supplierId} targetId={purchase.id} open={applying} onClose={() => setApplying(false)} />
         </Section>
 
         <Section

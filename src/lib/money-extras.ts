@@ -372,8 +372,9 @@ function supplierRow(s: AppState, voucherNo: number | null | undefined, firstId:
 function receiptRow(s: AppState, id: string, lang: Lang): DocRow | null {
   const p = s.payments.find((x) => x.id === id);
   if (!p) return null;
-  const o = s.orders.find((x) => x.id === p.orderId);
-  return { date: p.date, label: `${D[lang].receipt} ${p.receiptNo ?? ""} · ${o ? orderLabel(s, o) : "—"}`, amount: p.amount, dir: "in", ref: { doc: "receipt", id: p.id } };
+  const o = p.orderId ? s.orders.find((x) => x.id === p.orderId) : undefined;
+  const advanceOf = !p.orderId ? s.customers.find((c) => c.id === p.customerId)?.name : undefined;
+  return { date: p.date, label: `${D[lang].receipt} ${p.receiptNo ?? ""} · ${o ? orderLabel(s, o) : advanceOf ? `${advanceOf} · ${lang === "ar" ? "دفعة مقدمة" : "advance"}` : "—"}`, amount: p.amount, dir: "in", ref: { doc: "receipt", id: p.id } };
 }
 
 function salaryRow(s: AppState, id: string, lang: Lang): DocRow | null {
@@ -418,12 +419,13 @@ export function partyMoves(s: AppState, party: Party, lang: Lang, limit = 10): D
   const rows: (DocRow | null)[] = [];
   if (party.type === "customer") {
     const orders = new Set(s.orders.filter((o) => o.customerId === party.id).map((o) => o.id));
-    for (const p of s.payments) if (orders.has(p.orderId) && p.status === "confirmed") rows.push(receiptRow(s, p.id, lang));
+    for (const p of s.payments)
+      if ((p.orderId ? orders.has(p.orderId) : p.customerId === party.id) && p.status === "confirmed") rows.push(receiptRow(s, p.id, lang));
   } else if (party.type === "supplier") {
     const purchases = new Set(s.purchases.filter((p) => p.supplierId === party.id).map((p) => p.id));
     const seen = new Set<string>();
     for (const p of s.supplierPayments) {
-      if (!purchases.has(p.purchaseId)) continue;
+      if (!(p.purchaseId ? purchases.has(p.purchaseId) : p.supplierId === party.id)) continue;
       const k = p.voucherNo ? `v${p.voucherNo}` : p.id;
       if (seen.has(k)) continue;
       seen.add(k);

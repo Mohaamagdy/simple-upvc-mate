@@ -397,7 +397,10 @@ export interface Stocktake {
 
 export interface Payment {
   id: string;
-  orderId: string;
+  /** Null for an advance (0072): money a customer paid before there was a job. */
+  orderId: string | null;
+  /** Set only on an advance: whose money it is. */
+  customerId?: string | null;
   amount: number;
   date: string;
   note: string;
@@ -535,7 +538,10 @@ export interface Purchase {
 
 export interface SupplierPayment {
   id: string;
-  purchaseId: string;
+  /** Null for an advance (0072): money we paid a supplier before his invoice. */
+  purchaseId: string | null;
+  /** Set only on an advance: which supplier has it. */
+  supplierId?: string | null;
   amount: number;
   date: string;
   note: string;
@@ -544,6 +550,26 @@ export interface SupplierPayment {
   voucherNo?: number | null;
   /** Groups the parts of one payment spread over several invoices. */
   batchId?: string | null;
+}
+
+/** Part of a customer's advance applied to one of his jobs (0072). Moves no money. */
+export interface PaymentAllocation {
+  id: string;
+  paymentId: string;
+  orderId: string;
+  amount: number;
+  date: string;
+  note: string;
+}
+
+/** Part of an advance to a supplier applied to one of his invoices (0072). */
+export interface SupplierPaymentAllocation {
+  id: string;
+  paymentId: string;
+  purchaseId: string;
+  amount: number;
+  date: string;
+  note: string;
 }
 
 /**
@@ -796,6 +822,9 @@ export interface AppState {
   jobItems: InventoryItem[];
   purchases: Purchase[];
   supplierPayments: SupplierPayment[];
+  /** Advances applied to jobs and invoices (0072). */
+  paymentAllocations: PaymentAllocation[];
+  supplierPaymentAllocations: SupplierPaymentAllocation[];
   expenses: Expense[];
   /** Partners and the accountant only (0056). */
   otherIncome: OtherIncome[];

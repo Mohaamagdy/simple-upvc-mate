@@ -186,7 +186,7 @@ export function SalesDashboard() {
           <h2 className="mb-2 font-semibold">{t("myPayments")}</h2>
           <ul className="space-y-1.5 text-sm">
             {myPayments.map((p) => {
-              const o = orderOf(p.orderId);
+              const o = orderOf(p.orderId ?? "");
               const pending = p.status === "pending";
               return (
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">

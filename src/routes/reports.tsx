@@ -262,6 +262,7 @@ function Reports() {
         [t("workInProgress"), eq.workInProgress],
         [t("receivablesDelivered"), eq.receivables],
         [t("employeeAdvances"), eq.employeeAdvances],
+        [t("supplierAdvancesAsset"), eq.supplierAdvances],
         [t("fixedAssetsBook"), eq.fixedAssets],
         [t("assets"), eq.assets],
         [t("payables"), eq.payables],
@@ -859,6 +860,7 @@ function Reports() {
           <Line label={t("workInProgress")} value={eq.workInProgress} />
           <Line label={t("receivablesDelivered")} value={eq.receivables} />
           {eq.employeeAdvances > 0 && <Line label={t("employeeAdvances")} value={eq.employeeAdvances} />}
+          {eq.supplierAdvances > 0 && <Line label={t("supplierAdvancesAsset")} value={eq.supplierAdvances} />}
           {eq.fixedAssets > 0 && <Line label={t("fixedAssetsBook")} value={eq.fixedAssets} />}
           <Total label={t("assets")} value={eq.assets} />
         </div>

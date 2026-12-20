@@ -19,6 +19,8 @@ import {
   addInventoryItemReturning,
   addObligation,
   addPayment,
+  addCustomerAdvance,
+  addSupplierAdvance,
   addPayrollEntry,
   addPurchase,
   addPurchaseAttachment,
@@ -181,6 +183,8 @@ const nextMonth = () => {
   const d = new Date();
   return monthISO(new Date(d.getFullYear(), d.getMonth() + 1, 1));
 };
+/** The order picker's "advance, no job yet" choice (0072). */
+const PREPAY = "__prepay__";
 const NO_ACCOUNT_KINDS: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "obligationAdd", "custodySpend"];
 
 function MoneyBotPage() {
@@ -502,6 +506,14 @@ function MoneyBotPage() {
         result = fill(tm("r_expense"), { amount: fmtMoney(d.amount), category: d.category });
         break;
       case "supplier": {
+        if (d.prepay) {
+          // Paid before his invoice (0072): it waits on the supplier, applied later.
+          const id = await addSupplierAdvance({ supplierId: d.supplierId!, amount: d.amount, date: d.date, note: d.note, accountId: d.accountId });
+          print = { doc: "supplier", id };
+          undo = { t: "supplierPayments", ids: [id] };
+          result = fill(tm("r_prepayOut"), { amount: fmtMoney(d.amount), name: name(st.suppliers, d.supplierId) });
+          break;
+        }
         // One payment spread over several invoices is still one voucher.
         const batchId = crypto.randomUUID();
         let first = "";
@@ -517,6 +529,12 @@ function MoneyBotPage() {
         break;
       }
       case "collect": {
+        if (d.prepay) {
+          // Before there is a job (0072): it waits on the customer, applied later.
+          print = { doc: "receipt", id: await addCustomerAdvance({ customerId: d.customerId!, amount: d.amount, date: d.date, note: d.note, accountId: d.accountId }) };
+          result = fill(tm("r_prepayIn"), { amount: fmtMoney(d.amount), name: name(st.customers, d.customerId) });
+          break;
+        }
         print = { doc: "receipt", id: await addPayment({ orderId: d.orderId!, amount: d.amount, date: d.date, note: d.note, accountId: d.accountId }) };
         const o = getState().orders.find((x) => x.id === d.orderId);
         result = fill(tm("r_collect"), { amount: fmtMoney(d.amount), name: name(st.customers, d.customerId), left: fmtMoney(o ? o.total - o.paid : 0) });
@@ -1196,7 +1214,7 @@ function DraftCard({
   const amb = d.ambiguous ?? [];
   const ambList = <T extends { id: string; name: string }>(list: T[]) => (amb.length ? list.filter((x) => amb.includes(x.id)) : list);
   const accounts = s.accounts.filter((a) => a.active && a.kind !== "custody");
-  const alloc = d.kind === "supplier" && d.supplierId ? allocate(s, d.supplierId, d.amount) : null;
+  const alloc = d.kind === "supplier" && d.supplierId && !d.prepay ? allocate(s, d.supplierId, d.amount) : null;
   const owed = d.kind === "supplier" && d.supplierId ? openPurchases(s, d.supplierId).reduce((a, p) => a + p.total - p.paid, 0) : 0;
   const order = s.orders.find((o) => o.id === d.orderId);
   const needsCustomer = d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue";
@@ -1267,10 +1285,20 @@ function DraftCard({
 
       {needsCustomer &&
         d.customerId &&
-        (ordersFor(d.customerId).length ? (
+        (ordersFor(d.customerId).length || d.kind === "collect" ? (
           <Field label={tm("order")}>
-            <select data-f="order" className={fieldCls} value={d.orderId ?? ""} disabled={locked} onChange={(e) => set({ orderId: e.target.value || null })}>
-              {!d.orderId && <option value="">{tm("choose")}</option>}
+            <select
+              data-f="order"
+              className={fieldCls}
+              value={d.kind === "collect" && d.prepay ? PREPAY : (d.orderId ?? "")}
+              disabled={locked}
+              onChange={(e) =>
+                e.target.value === PREPAY ? set({ prepay: true, orderId: null }) : set({ orderId: e.target.value || null, prepay: false })
+              }
+            >
+              {!d.orderId && !(d.kind === "collect" && d.prepay) && <option value="">{tm("choose")}</option>}
+              {/* Money before there is a job (0072). */}
+              {d.kind === "collect" && <option value={PREPAY}>{tm("prepayOption")}</option>}
               {ordersFor(d.customerId).map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.number}
@@ -1283,7 +1311,7 @@ function DraftCard({
             </select>
           </Field>
         ) : (
-          <p className={warnCls}>{tm(d.kind === "collect" ? "noOwing" : d.kind === "stage" ? "noStageOrders" : "noMaterialOrders")}</p>
+          <p className={warnCls}>{tm(d.kind === "stage" ? "noStageOrders" : "noMaterialOrders")}</p>
         ))}
 
       {d.kind === "stage" && d.stage === "in_production" && d.orderId && s.materialReservations.some((r) => r.orderId === d.orderId && r.reserved > 0) && (
@@ -1411,6 +1439,12 @@ function DraftCard({
             ))}
           </select>
         </Field>
+      )}
+      {d.kind === "supplier" && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" data-f="prepay" checked={!!d.prepay} disabled={locked} onChange={(e) => set({ prepay: e.target.checked })} />
+          {tm("prepaySupplier")}
+        </label>
       )}
 
       {(d.kind === "advance" || d.kind === "payrollAdj" || d.kind === "salary") && (

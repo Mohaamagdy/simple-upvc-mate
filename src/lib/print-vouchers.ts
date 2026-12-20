@@ -153,8 +153,9 @@ export function supplierVoucherHtml(s: AppState, voucherNo: number, lang: Lang):
   const v = V[lang];
   const parts = s.supplierPayments.filter((p) => p.voucherNo === voucherNo);
   if (!parts.length) return null;
-  const purchase = (id: string) => s.purchases.find((p) => p.id === id);
-  const supplierId = purchase(parts[0].purchaseId)?.supplierId;
+  const purchase = (id: string | null) => (id ? s.purchases.find((p) => p.id === id) : undefined);
+  // An advance (0072) has its supplier and no invoice.
+  const supplierId = parts[0].supplierId ?? purchase(parts[0].purchaseId)?.supplierId;
   const supplier = s.suppliers.find((x) => x.id === supplierId);
   const total = parts.reduce((a, p) => a + p.amount, 0);
   const date = parts[0].date;
@@ -163,11 +164,14 @@ export function supplierVoucherHtml(s: AppState, voucherNo: number, lang: Lang):
   const ids = new Set(theirs.map((p) => p.id));
   const bought = theirs.filter((p) => p.date <= date).reduce((a, p) => a + p.total, 0);
   const paid = s.supplierPayments
-    .filter((p) => ids.has(p.purchaseId) && p.voucherNo != null && p.voucherNo <= voucherNo)
+    .filter((p) => (p.purchaseId ? ids.has(p.purchaseId) : p.supplierId === supplierId) && p.voucherNo != null && p.voucherNo <= voucherNo)
     .reduce((a, p) => a + p.amount, 0);
   const lines = parts
     .map((p) => {
       const pu = purchase(p.purchaseId);
+      if (!pu && !p.purchaseId) {
+        return `<tr><td class="n">${esc(lang === "ar" ? "دفعة مقدمة" : "Advance")}</td><td class="n">—</td><td class="n">${esc(money(p.amount, lang))}</td></tr>`;
+      }
       return `<tr><td class="n">${esc(pu ? day(pu.date, lang) : "—")}</td><td class="n">${esc(money(pu?.total ?? 0, lang))}</td><td class="n">${esc(money(p.amount, lang))}</td></tr>`;
     })
     .join("");

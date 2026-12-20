@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, FileText, Receipt } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins } from "lucide-react";
+import { AdvanceDialog } from "@/components/AdvancePayments";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useT } from "@/lib/i18n";
@@ -32,6 +33,8 @@ function Suppliers() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
+  // Paying a supplier before his invoice (0072).
+  const [advanceFor, setAdvanceFor] = useState<string | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -114,6 +117,16 @@ function Suppliers() {
                     <Button
                       variant="ghost"
                       size="icon"
+                      title={t("advanceToSupplier")}
+                      aria-label={t("advanceToSupplier")}
+                      data-add-advance={c.name}
+                      onClick={() => setAdvanceFor(c.id)}
+                    >
+                      <HandCoins className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       title={t("supplierStatement")}
                       aria-label={t("supplierStatement")}
                       data-open-statement={c.name}
@@ -172,6 +185,7 @@ function Suppliers() {
       )}
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
+      {advanceFor && <AdvanceDialog party="supplier" partyId={advanceFor} open onClose={() => setAdvanceFor(null)} />}
     </div>
   );
 }

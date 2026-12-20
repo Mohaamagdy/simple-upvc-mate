@@ -56,14 +56,23 @@ function Payments() {
   const [collectOpen, setCollectOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
 
-  const customerName = (orderId: string) => {
+  const customerName = (orderId: string | null, customerId?: string | null) => {
+    if (!orderId) {
+      // An advance (0072): on the customer, no job yet.
+      const c = s.customers.find((x) => x.id === customerId);
+      return `${c?.name ?? "—"} · ${t("advancePayment")}`;
+    }
     const order = s.orders.find((o) => o.id === orderId);
     if (!order) return "—";
     const c = s.customers.find((x) => x.id === order.customerId);
     return `${c?.name ?? "—"} · ${order.number}`;
   };
 
-  const supplierName = (purchaseId: string) => {
+  const supplierName = (purchaseId: string | null, supplierId?: string | null) => {
+    if (!purchaseId) {
+      const name = s.suppliers.find((x) => x.id === supplierId)?.name ?? "—";
+      return `${name} · ${t("advancePayment")}`;
+    }
     const p = s.purchases.find((x) => x.id === purchaseId);
     if (!p) return "—";
     return s.suppliers.find((x) => x.id === p.supplierId)?.name ?? "—";
@@ -171,7 +180,7 @@ function Payments() {
               {collections.map((p) => (
                 <tr key={p.id} className="border-t border-border">
                   <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
-                  <td className="p-3 font-medium">{customerName(p.orderId)}</td>
+                  <td className="p-3 font-medium">{customerName(p.orderId, p.customerId)}</td>
                   <td className="p-3 text-muted-foreground">
                     {accountName(p.accountId)}
                   </td>
@@ -235,7 +244,7 @@ function Payments() {
               {paidOut.map((p) => (
                 <tr key={p.id} className="border-t border-border">
                   <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
-                  <td className="p-3 font-medium">{supplierName(p.purchaseId)}</td>
+                  <td className="p-3 font-medium">{supplierName(p.purchaseId, p.supplierId)}</td>
                   <td className="p-3 text-muted-foreground">
                     {accountName(p.accountId)}
                   </td>

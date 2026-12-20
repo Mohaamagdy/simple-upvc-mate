@@ -60,8 +60,8 @@ export function buildLedger(s: AppState): LedgerEntry[] {
   const entries: LedgerEntry[] = [];
 
   for (const p of s.payments) {
-    const order = orders.get(p.orderId);
-    const customer = order ? customers.get(order.customerId) : undefined;
+    const order = p.orderId ? orders.get(p.orderId) : undefined;
+    const customer = customers.get(order?.customerId ?? p.customerId ?? "");
     entries.push({
       id: `pay-${p.id}`,
       date: p.date,
@@ -69,14 +69,14 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       direction: "in",
       amount: p.amount,
       accountId: p.accountId ?? null,
-      label: `${customer?.name ?? "—"}${order ? ` · ${order.number}` : ""}`,
+      label: `${customer?.name ?? "—"}${order ? ` · ${order.number}` : !p.orderId ? " · مقدم" : ""}`,
       note: p.note,
     });
   }
 
   for (const sp of s.supplierPayments) {
-    const purchase = purchases.get(sp.purchaseId);
-    const supplier = purchase ? suppliers.get(purchase.supplierId) : undefined;
+    const purchase = sp.purchaseId ? purchases.get(sp.purchaseId) : undefined;
+    const supplier = suppliers.get(purchase?.supplierId ?? sp.supplierId ?? "");
     entries.push({
       id: `spay-${sp.id}`,
       date: sp.date,
@@ -84,7 +84,7 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       direction: "out",
       amount: sp.amount,
       accountId: sp.accountId ?? null,
-      label: supplier?.name ?? "—",
+      label: `${supplier?.name ?? "—"}${!sp.purchaseId ? " · مقدم" : ""}`,
       note: sp.note,
     });
   }

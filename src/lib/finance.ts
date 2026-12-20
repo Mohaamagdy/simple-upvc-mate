@@ -372,6 +372,8 @@ export interface Equity {
   /** Contract value of jobs signed and not delivered yet (information, not on the balance). */
   backlog: number;
   employeeAdvances: number; // advances employees still owe (0033)
+  /** Paid to suppliers before their invoice and not applied yet (0072): owed to us in goods. */
+  supplierAdvances: number;
   /** Machines, vehicles, tools at book value (0050). */
   fixedAssets: number;
   assets: number;
@@ -398,9 +400,18 @@ export function equitySnapshot(s: AppState): Equity {
   const receivables = s.orders
     .filter(isEarned)
     .reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
+  // Plus money paid with no job yet (0072): still owed to them in work.
+  const unappliedIn = s.payments
+    .filter((p) => !p.orderId)
+    .reduce((a, p) => a + p.amount, 0) - (s.paymentAllocations ?? []).reduce((a, x) => a + x.amount, 0);
   const customerAdvances = s.orders.reduce(
     (a, o) => a + (isEarned(o) ? Math.max(0, o.paid - o.total) : Math.max(0, o.paid)),
     0,
+  ) + Math.max(0, unappliedIn);
+  const supplierAdvances = Math.max(
+    0,
+    s.supplierPayments.filter((p) => !p.purchaseId).reduce((a, p) => a + p.amount, 0) -
+      (s.supplierPaymentAllocations ?? []).reduce((a, x) => a + x.amount, 0),
   );
   const wip = workInProgress(s);
   const backlog = s.orders.filter(isOpen).reduce((a, o) => a + o.total, 0);
@@ -426,7 +437,7 @@ export function equitySnapshot(s: AppState): Equity {
     .reduce((a, c) => a + c.amount, 0);
 
   const fixed = assetsPosition(s);
-  const assets = cash + inventoryValue + wip + receivables + employeeAdvances + fixed.value;
+  const assets = cash + inventoryValue + wip + receivables + employeeAdvances + supplierAdvances + fixed.value;
   const liabilities = payables + unpaidSalaries + customerAdvances + fixed.loans;
 
   return {
@@ -437,6 +448,7 @@ export function equitySnapshot(s: AppState): Equity {
     customerAdvances,
     backlog,
     employeeAdvances,
+    supplierAdvances,
     fixedAssets: fixed.value,
     assets,
     payables,
@@ -761,7 +773,8 @@ export function salesBySalesperson(s: AppState, p: Period): SalespersonRow[] {
   }
   for (const pay of s.payments) {
     if (!inPeriod(pay.date, p)) continue;
-    row(orderOwner.get(pay.orderId) ?? null).collected += pay.amount;
+    // An advance (0072) counts for whoever owns the customer.
+    row((pay.orderId ? orderOwner.get(pay.orderId) : ownerOf.get(pay.customerId ?? "")) ?? null).collected += pay.amount;
   }
   for (const r of rows.values()) {
     const decided = r.won + r.lost;

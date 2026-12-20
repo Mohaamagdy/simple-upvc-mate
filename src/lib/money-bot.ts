@@ -93,6 +93,11 @@ export interface MoneyDraft {
   pricePerTon: number;
   /** Names that matched more than one record: the card asks which. */
   ambiguous?: string[];
+  /**
+   * collect / supplier: an advance (0072), money before there is a job / an
+   * invoice. Saved on the customer / supplier and applied later.
+   */
+  prepay?: boolean;
 }
 
 export type Section = "cash" | "recv" | "pay" | "adv" | "liq";
@@ -321,6 +326,8 @@ const RE_ON_CREDIT = /(اجل|بالاجل|علي الحساب|عالحساب|م
 const RE_INSTALLMENTS = /(تقسيط|بالقسط|(^|\s)[وب]?(ال)?(قسط|اقساط)(\s|$))/;
 
 const RE_ADVANCE = /(^|\s)[وفب]?(سلفه|سلف|سلفيه|السلفه)(\s|$)/;
+/** «دفعة مقدمة من أحمد 5000», «مقدم لمورد الصفوة 10000», «تحت الحساب» (0072). */
+const RE_PREPAY = /((^|\s)[وكب]?(مقدمه|مقدم|مقدما|المقدم|المقدمه)(\s|$)|تحت الحساب)/;
 const RE_COLLECT = /(حصلنا|حصلت|تحصيل|حصلنا|استلمنا|استلمت|قبضنا|قبضت|اتحصل|عربون|دفعلنا|دفع لنا|دفعولنا|ادانا|ادالنا|جالنا|وصلنا من|دفعه من|قسط من|حول لنا|حولنا من)/;
 const RE_THEY_PAID = /(^|\s)(دفع|دفعوا|حول|حولوا|سدد|سددوا)(\s|$)/;
 const RE_PAY = /(دفعنا|دفعت|سددنا|سددت|سداد|سدد|ادينا|اديت|صرفنا|صرفت|اصرف|حولنا|حولت|اتصرف|اتدفع|مصروف|مصاريف|دفع)/;
@@ -655,6 +662,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
 
   let kind: MoneyKind | null = null;
   let stage: Stage = "in_production";
+  let prepay = false;
   const supplier = pickOne(text, s.suppliers, (x) => x.name);
   const employee = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
   const activeObl = s.fixedObligations.filter((o) => o.active);
@@ -698,7 +706,11 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   // «زجاج شغلانة أحمد من مورد الزجاج بـ 4000»: a supplier's bill charged to a job, not into stock.
   else if ((supplier.id || supplier.ambiguous.length) && jobNamed && !has(t, /(دفعنا|سددنا|حولنا|سداد|سددت|دفعت)/) && pickCustomer(s, text).id) kind = "purchase";
   else if ((supplier.id || supplier.ambiguous.length || /المورد/.test(t)) && has(t, RE_PURCHASE) && !/(دفعنا|سددنا|حولنا)\s+\d/.test(t)) kind = "purchase";
-  else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
+  // An advance from a customer or to a supplier, before a job / an invoice (0072).
+  else if (amount > 0 && has(t, RE_PREPAY) && !has(t, RE_ADVANCE)) {
+    kind = supplier.id || supplier.ambiguous.length || /(للمورد|المورد)/.test(t) ? "supplier" : "collect";
+    prepay = true;
+  } else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
   else if (amount > 0 && has(t, RE_COLLECT)) kind = "collect";
   // "العميل أحمد دفع 3000": a customer named, paying us.
   else if (amount > 0 && has(t, RE_THEY_PAID) && !supplier.id && !supplier.ambiguous.length && pickCustomer(s, text).id) kind = "collect";
@@ -715,6 +727,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   if (kind === "payrollAdj") return { type: "payrollMoved" };
 
   const d = blankDraft(kind, s);
+  // The AI says only the kind: an advance still shows in the words.
+  if (prepay || ((kind === "collect" || kind === "supplier") && has(t, RE_PREPAY))) d.prepay = true;
   d.amount = kind === "stage" || kind === "materials" || kind === "issue" || kind === "salary" ? 0 : amount;
   d.accountId = pickAccount(s, text);
   if (/(^|\s)(امبارح|امس|البارح)(\s|$)/.test(t)) {
@@ -752,7 +766,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
               : kind === "expense"
                 ? openJobs(s, c.id)
                 : materialOrders(s, c.id);
-        if (list.length === 1 || (kind === "collect" && list.length)) d.orderId = list[0].id;
+        if (!(kind === "collect" && d.prepay) && (list.length === 1 || (kind === "collect" && list.length))) d.orderId = list[0].id;
       }
       if (kind === "expense") d.category = guessCategory(t, s.expenseCategories);
       if (kind === "materials") d.lines = parseLines(text, s, false);
@@ -1048,7 +1062,15 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
       out.ambiguous = undefined;
       const list =
         d.kind === "collect" ? owingOrders(s, c.id) : d.kind === "stage" ? stageOrders(s, c.id, d.stage) : d.kind === "materials" || d.kind === "issue" ? materialOrders(s, c.id) : [];
-      out.orderId = list.length === 1 || (d.kind === "collect" && list.length) ? list[0].id : null;
+      out.orderId = d.prepay ? null : list.length === 1 || (d.kind === "collect" && list.length) ? list[0].id : null;
+      changed = true;
+    }
+  }
+  // «مقدم» answering «which order?» or «no open invoices»: it's an advance (0072).
+  if ((missing.has("order") && d.kind === "collect") || (missing.has("noPurchase") && d.kind === "supplier")) {
+    if (has(t, RE_PREPAY)) {
+      out.prepay = true;
+      out.orderId = null;
       changed = true;
     }
   }
@@ -1080,8 +1102,8 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   if ((d.kind === "expense" || d.kind === "custodySpend") && !d.category) out.push("category");
   if (d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue") {
     if (!d.customerId) out.push("customer");
-    else if (!d.orderId) out.push("order");
-    if (d.kind === "collect" && d.orderId) {
+    else if (!d.orderId && !(d.kind === "collect" && d.prepay)) out.push("order");
+    if (d.kind === "collect" && d.orderId && !d.prepay) {
       const o = s.orders.find((x) => x.id === d.orderId);
       if (o && d.amount > o.total - o.paid + 0.005) out.push("over");
     }
@@ -1099,7 +1121,9 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   }
   if (d.kind === "supplier") {
     if (!d.supplierId) out.push("supplier");
-    else if (!openPurchases(s, d.supplierId).length) out.push("noPurchase");
+    else if (d.prepay) {
+      // An advance (0072): no invoice needed.
+    } else if (!openPurchases(s, d.supplierId).length) out.push("noPurchase");
     else if (allocate(s, d.supplierId, d.amount).over > 0) out.push("over");
   }
   if (d.kind === "purchase") {

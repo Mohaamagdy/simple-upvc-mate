@@ -5,7 +5,8 @@ import { useStore } from "@/lib/store";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { exportReportXlsx, type ReportModel } from "@/lib/report-export";
-import { customerLines, customerOrders, partyStatement, supplierLines } from "@/lib/statements";
+import { AdvancesCard } from "@/components/AdvancePayments";
+import { customerLines, customerOrders, linesFor, partyStatement, supplierLines } from "@/lib/statements";
 import { printCustomerStatement, printSupplierStatement } from "@/lib/print-docs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,7 +64,7 @@ export function PartyStatementPage({
     [s, kind, id, lang],
   );
   const jobs = useMemo(() => (isCustomer ? customerOrders(s, id) : []), [s, isCustomer, id]);
-  const lines = useMemo(() => (orderId ? all.filter((l) => l.orderId === orderId) : all), [all, orderId]);
+  const lines = useMemo(() => linesFor(all, orderId || undefined), [all, orderId]);
   const st = useMemo(() => partyStatement(lines, from, to), [lines, from, to]);
 
   const debitLabel = isCustomer ? t("invoiced") : t("purchasesLabel");
@@ -251,6 +252,9 @@ export function PartyStatementPage({
         <Box label={t("paid")} value={st.credit} tone="text-success" tint="bg-success/5" />
         <Box label={t("balanceDue")} value={st.closing} bold tone={st.closing > 0.005 ? "text-destructive" : ""} tint={st.closing > 0.005 ? "bg-destructive/5" : ""} />
       </div>
+
+      {/* advances (0072): paid before a job / invoice, and what is left of them */}
+      {!orderId && <AdvancesCard party={isCustomer ? "customer" : "supplier"} partyId={id} />}
 
       {/* a customer's jobs: how much of each is paid; tap one to see only it */}
       {isCustomer && jobs.length > 1 && (

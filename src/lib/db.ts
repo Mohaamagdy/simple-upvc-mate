@@ -28,6 +28,8 @@ import type {
   OrderStatus,
   OrderAttachment,
   Payment,
+  PaymentAllocation,
+  SupplierPaymentAllocation,
   PaymentStatus,
   InventoryItem,
   Stocktake,
@@ -115,7 +117,8 @@ const mapSupplier = (r: any): Supplier => ({
 
 const mapPayment = (r: any): Payment => ({
   id: r.id,
-  orderId: r.order_id,
+  orderId: r.order_id ?? null,
+  customerId: r.customer_id ?? null,
   amount: Number(r.amount),
   date: r.date,
   note: r.note,
@@ -219,13 +222,32 @@ const mapInventory = (r: any): InventoryItem => ({
 
 const mapSupplierPayment = (r: any): SupplierPayment => ({
   id: r.id,
-  purchaseId: r.purchase_id,
+  purchaseId: r.purchase_id ?? null,
+  supplierId: r.supplier_id ?? null,
   amount: Number(r.amount),
   date: r.date,
   note: r.note,
   accountId: r.account_id ?? null,
   voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
   batchId: r.batch_id ?? null,
+});
+
+const mapAllocation = (r: any): PaymentAllocation => ({
+  id: r.id,
+  paymentId: r.payment_id,
+  orderId: r.order_id,
+  amount: Number(r.amount),
+  date: r.date,
+  note: r.note ?? "",
+});
+
+const mapSupplierAllocation = (r: any): SupplierPaymentAllocation => ({
+  id: r.id,
+  paymentId: r.payment_id,
+  purchaseId: r.purchase_id,
+  amount: Number(r.amount),
+  date: r.date,
+  note: r.note ?? "",
 });
 
 const mapExpense = (r: any): Expense => ({
@@ -553,7 +575,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -591,6 +613,10 @@ export async function refreshAll(): Promise<void> {
     selectAll("fixed_assets", "purchase_date"),
     selectAll("other_income", "date"),
     selectAll("drawing_shares", "created_at"),
+    // Advances applied to jobs / invoices (0072). Read like drawing shares: an
+    // error (the table not there yet) means none, never a broken load.
+    selectAll("payment_allocations", "date"),
+    selectAll("supplier_payment_allocations", "date"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -602,9 +628,15 @@ export async function refreshAll(): Promise<void> {
   const allPayments = (pays.data ?? []).map(mapPayment);
   const payments = allPayments.filter((p) => p.status === "confirmed");
   const paymentRequests = allPayments.filter((p) => p.status !== "confirmed");
+  const paymentAllocations = (allocs.error ? [] : allocs.data ?? []).map(mapAllocation);
+  const supplierPaymentAllocations = (sAllocs.error ? [] : sAllocs.data ?? []).map(mapSupplierAllocation);
+  // Paid on a job = its own payments + what was applied to it from an advance.
   const paidByOrder = new Map<string, number>();
   for (const p of payments) {
-    paidByOrder.set(p.orderId, (paidByOrder.get(p.orderId) ?? 0) + p.amount);
+    if (p.orderId) paidByOrder.set(p.orderId, (paidByOrder.get(p.orderId) ?? 0) + p.amount);
+  }
+  for (const a of paymentAllocations) {
+    paidByOrder.set(a.orderId, (paidByOrder.get(a.orderId) ?? 0) + a.amount);
   }
 
   const histByOrder = new Map<string, { status: OrderStatus; at: string }[]>();
@@ -661,10 +693,14 @@ export async function refreshAll(): Promise<void> {
   const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
   const paidByPurchase = new Map<string, number>();
   for (const sp of supplierPayments) {
+    if (!sp.purchaseId) continue;
     paidByPurchase.set(
       sp.purchaseId,
       (paidByPurchase.get(sp.purchaseId) ?? 0) + sp.amount,
     );
+  }
+  for (const a of supplierPaymentAllocations) {
+    paidByPurchase.set(a.purchaseId, (paidByPurchase.get(a.purchaseId) ?? 0) + a.amount);
   }
 
   const itemsByPurchase = new Map<string, PurchaseItem[]>();
@@ -760,6 +796,8 @@ export async function refreshAll(): Promise<void> {
     jobItems: (inv.data ?? []).map(mapInventory).filter((i) => i.perJob),
     purchases,
     supplierPayments,
+    paymentAllocations,
+    supplierPaymentAllocations,
     expenses: (exps.data ?? []).map(mapExpense),
     otherIncome: (oinc.data ?? []).map(mapOtherIncome),
     employees: (emps.data ?? []).map(mapEmployee),
@@ -1478,6 +1516,62 @@ export async function addReferrerPayment(p: {
 
 export async function deletePayment(id: string) {
   const { error } = await supabase.from("payments").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- advances (0072) ----------
+
+/** Money a customer paid before there is a job. It sits on the customer until applied. */
+export async function addCustomerAdvance(p: { customerId: string; amount: number; date: string; note: string; accountId: string | null }): Promise<string> {
+  const { data, error } = await supabase.from("payments").insert({
+    customer_id: p.customerId, order_id: null, amount: p.amount, date: p.date, note: p.note,
+    account_id: p.accountId ?? null,
+  }).select("id").single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
+}
+
+/**
+ * Apply a customer's advances to one of his jobs. No money moves. One insert,
+ * so it's all or nothing; the parts come from spreadOverAdvances (oldest first).
+ */
+export async function applyCustomerAdvance(a: { orderId: string; date: string; note?: string; parts: { paymentId: string; amount: number }[] }) {
+  const { error } = await supabase.from("payment_allocations").insert(
+    a.parts.map((p) => ({ payment_id: p.paymentId, order_id: a.orderId, amount: p.amount, date: a.date, note: a.note ?? "" })),
+  );
+  fail(error);
+  await refreshAll();
+}
+
+export async function removeCustomerAllocation(id: string) {
+  const { error } = await supabase.from("payment_allocations").delete().eq("id", id);
+  fail(error);
+  await refreshAll();
+}
+
+/** Money we paid a supplier before his invoice. */
+export async function addSupplierAdvance(p: { supplierId: string; amount: number; date: string; note: string; accountId: string | null }): Promise<string> {
+  const { data, error } = await supabase.from("supplier_payments").insert({
+    supplier_id: p.supplierId, purchase_id: null, amount: p.amount, date: p.date, note: p.note,
+    account_id: p.accountId ?? null,
+  }).select("id").single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
+}
+
+export async function applySupplierAdvance(a: { purchaseId: string; date: string; note?: string; parts: { paymentId: string; amount: number }[] }) {
+  const { error } = await supabase.from("supplier_payment_allocations").insert(
+    a.parts.map((p) => ({ payment_id: p.paymentId, purchase_id: a.purchaseId, amount: p.amount, date: a.date, note: a.note ?? "" })),
+  );
+  fail(error);
+  await refreshAll();
+}
+
+export async function removeSupplierAllocation(id: string) {
+  const { error } = await supabase.from("supplier_payment_allocations").delete().eq("id", id);
   fail(error);
   await refreshAll();
 }

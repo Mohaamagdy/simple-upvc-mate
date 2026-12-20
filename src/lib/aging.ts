@@ -132,7 +132,7 @@ export function receivablesAging(s: AppState, today = new Date()): Aging {
   }
   const orderCustomer = new Map(s.orders.map((o) => [o.id, o.customerId]));
   for (const pay of s.payments) {
-    const row = byCustomer.get(orderCustomer.get(pay.orderId) ?? "");
+    const row = byCustomer.get((pay.orderId ? orderCustomer.get(pay.orderId) : pay.customerId) ?? "");
     if (row && (!row.lastPaymentDate || pay.date > row.lastPaymentDate)) row.lastPaymentDate = pay.date;
   }
   const rows = [...byCustomer.values()]

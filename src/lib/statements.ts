@@ -19,6 +19,12 @@ export interface PartyLine {
   ref: string;
   /** Customer lines: the job this line belongs to. */
   orderId?: string;
+  /**
+   * Part of an advance applied to this job (0072). Shown only when the
+   * statement is filtered to one job: on the full statement the advance
+   * itself is already the credit, so showing this too would count it twice.
+   */
+  jobOnly?: boolean;
   debit: number;
   credit: number;
 }
@@ -35,8 +41,13 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function customerLines(s: AppState, customerId: string, t: T): PartyLine[] {
   const orders = s.orders.filter((o) => o.customerId === customerId && isSold(o));
-  const ids = new Set(orders.map((o) => o.id));
-  const num = new Map(orders.map((o) => [o.id, o.number]));
+  // Money in shows from the day it came: a deposit on an open quotation too,
+  // not only once the quotation became a job.
+  const quotes = s.orders.filter((o) => o.customerId === customerId && o.status === "quotation");
+  const ids = new Set([...orders, ...quotes].map((o) => o.id));
+  const num = new Map([...orders, ...quotes].map((o) => [o.id, o.number]));
+  const isQuote = new Set(quotes.map((o) => o.id));
+  const receiptOf = new Map(s.payments.map((p) => [p.id, p.receiptNo]));
   const office = (id: string) => referrerLabel((s.referrers ?? []).find((r) => r.id === id));
   return [
     ...orders.map<PartyLine>((o) => ({
@@ -51,11 +62,12 @@ export function customerLines(s: AppState, customerId: string, t: T): PartyLine[
         ref: o.number, orderId: o.id, debit: 0, credit: o.openingPaid ?? 0,
       })),
     ...s.payments
-      .filter((p) => ids.has(p.orderId))
+      .filter((p): p is typeof p & { orderId: string } => !!p.orderId && ids.has(p.orderId))
       .map<PartyLine>((p) => ({
         id: `p-${p.id}`, date: p.date, kind: "payment",
         text: [
           `${t("receiptNo")} ${p.receiptNo ?? "—"}`,
+          isQuote.has(p.orderId) ? `${t("quoteDeposit")} ${num.get(p.orderId) ?? ""}` : "",
           // Paid by the engineer / office for this customer (0063), unless the note already says so.
           p.paidByReferrer && office(p.paidByReferrer) && !p.note.includes(office(p.paidByReferrer))
             ? `${t("paidByWho")} ${office(p.paidByReferrer)}`
@@ -64,7 +76,27 @@ export function customerLines(s: AppState, customerId: string, t: T): PartyLine[
         ].filter(Boolean).join(" · "),
         ref: num.get(p.orderId) ?? "", orderId: p.orderId, debit: 0, credit: p.amount,
       })),
+    // Advances (0072): the customer's money before there was a job.
+    ...s.payments
+      .filter((p) => !p.orderId && p.customerId === customerId)
+      .map<PartyLine>((p) => ({
+        id: `p-${p.id}`, date: p.date, kind: "payment",
+        text: [`${t("receiptNo")} ${p.receiptNo ?? "—"}`, t("advancePayment"), p.note].filter(Boolean).join(" · "),
+        ref: "", debit: 0, credit: p.amount,
+      })),
+    ...(s.paymentAllocations ?? [])
+      .filter((a) => ids.has(a.orderId))
+      .map<PartyLine>((a) => ({
+        id: `pa-${a.id}`, date: a.date, kind: "payment",
+        text: [`${t("fromAdvance")} ${t("receiptNo")} ${receiptOf.get(a.paymentId) ?? "—"}`, a.note].filter(Boolean).join(" · "),
+        ref: num.get(a.orderId) ?? "", orderId: a.orderId, debit: 0, credit: a.amount, jobOnly: true,
+      })),
   ];
+}
+
+/** One job's lines, or the full statement (where an applied advance counts once). */
+export function linesFor(lines: PartyLine[], orderId?: string): PartyLine[] {
+  return orderId ? lines.filter((l) => l.orderId === orderId) : lines.filter((l) => !l.jobOnly);
 }
 
 export function supplierLines(s: AppState, supplierId: string, t: T): PartyLine[] {
@@ -77,8 +109,16 @@ export function supplierLines(s: AppState, supplierId: string, t: T): PartyLine[
       ref: p.invoiceNo ?? "", debit: p.total, credit: 0,
     })),
     ...s.supplierPayments
-      .filter((sp) => byId.has(sp.purchaseId))
+      .filter((sp) => (sp.purchaseId ? byId.has(sp.purchaseId) : sp.supplierId === supplierId))
       .map<PartyLine>((sp) => {
+        if (!sp.purchaseId) {
+          // Advance (0072): paid before his invoice.
+          return {
+            id: `sp-${sp.id}`, date: sp.date, kind: "payment",
+            text: [sp.voucherNo ? `${t("payment")} ${sp.voucherNo}` : t("payment"), t("advancePayment"), sp.note].filter(Boolean).join(" · "),
+            ref: "", debit: 0, credit: sp.amount,
+          };
+        }
         const inv = byId.get(sp.purchaseId)?.invoiceNo;
         return {
           id: `sp-${sp.id}`, date: sp.date, kind: "payment",

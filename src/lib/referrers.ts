@@ -130,7 +130,7 @@ export function referrerStatement(
   const orderById = new Map(orders.map((o) => [o.id, o]));
   const officeByOrder = new Map<string, number>();
   for (const p of s.payments) {
-    if (p.paidByReferrer === referrerId && orderById.has(p.orderId))
+    if (p.paidByReferrer === referrerId && p.orderId && orderById.has(p.orderId))
       officeByOrder.set(p.orderId, (officeByOrder.get(p.orderId) ?? 0) + p.amount);
   }
   const statusOk = (o: (typeof orders)[number]) =>
@@ -168,8 +168,8 @@ export function referrerStatement(
   );
 
   const payments: RefPayment[] = s.payments
-    .filter((p) => {
-      const o = orderById.get(p.orderId);
+    .filter((p): p is typeof p & { orderId: string } => {
+      const o = p.orderId ? orderById.get(p.orderId) : undefined;
       if (!o || !inPeriod(p.date, f)) return false;
       if (f.status && f.status !== "quotes" && o.status !== f.status) return false;
       const byOffice = p.paidByReferrer === referrerId;
