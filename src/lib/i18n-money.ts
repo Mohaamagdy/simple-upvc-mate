@@ -1,5 +1,6 @@
+import { rebrandStrings } from "./brand";
 /** Strings of the money assistant page (kept apart from i18n.ts). */
-export const MONEY_T = {
+export const MONEY_T = rebrandStrings({
   ar: {
     title: "المساعد المالي",
     subtitle: "سجّل المصروفات والتحصيل والسلف بكلامك العادي",
@@ -726,6 +727,6 @@ export const MONEY_T = {
     l_monthly: "Fixed monthly cost {fixed}; cash covers {months} month(s).",
     l_next: "Next month ({month}): fixed {fixed}, expected to collect {collect} from open orders.",
   },
-} as const;
+} as const);
 
 export type MoneyTKey = keyof (typeof MONEY_T)["ar"];

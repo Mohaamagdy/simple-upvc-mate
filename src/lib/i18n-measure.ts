@@ -1,5 +1,6 @@
+import { rebrandStrings } from "./brand";
 /** Strings of measuring an opening from a photo and the accuracy trials (kept apart from i18n.ts). */
-export const MEASURE_T = {
+export const MEASURE_T = rebrandStrings({
   ar: {
     pickSheet: "ورقة مقاسات",
     pickSheetHint: "صورة ورقة مكتوب فيها المقاسات",
@@ -141,6 +142,6 @@ export const MEASURE_T = {
     photoGone: "Photo deleted",
     badSize: "Enter the width and height in centimetres.",
   },
-} as const;
+} as const);
 
 export type MeasureTKey = keyof (typeof MEASURE_T)["ar"];

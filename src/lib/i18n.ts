@@ -1,6 +1,7 @@
+import { rebrandStrings } from "./brand";
 import { useStore, getState } from "./store";
 
-const dict = {
+const dict = rebrandStrings({
   ar: {
     appName: "إدارة ورشة uPVC",
     dashboard: "لوحة التحكم",
@@ -2568,7 +2569,7 @@ const dict = {
     download: "Download",
     userFieldsRequired: "Name, email, and a password of 8+ characters are required.",
   },
-} as const;
+} as const);
 
 export type TKey = keyof typeof dict.ar;
 

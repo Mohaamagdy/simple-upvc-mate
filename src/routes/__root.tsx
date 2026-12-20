@@ -16,6 +16,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppShell } from "@/components/AppShell";
 import { AuthProvider, AuthGate } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { BRAND_COLOR, BRAND_FAVICON, BRAND_OG_IMAGE, BRAND_TITLE, hasOwnColor } from "@/lib/brand";
 import { Toaster } from "@/components/ui/sonner";
 import { ConfirmHost } from "@/lib/confirm";
 
@@ -71,28 +72,28 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Art Windows" },
+      { title: BRAND_TITLE },
       {
         name: "description",
         content:
           "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances.",
       },
-      { property: "og:title", content: "Art Windows" },
+      { property: "og:title", content: BRAND_TITLE },
       {
         property: "og:description",
         content: "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: "Art Windows" },
+      { name: "twitter:title", content: BRAND_TITLE },
       { name: "twitter:description", content: "uPVC Workshop Hub is a web application for managing uPVC workshop operations, tracking sales, inventory, and finances." },
-      { property: "og:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/uNLxOWH5saO1Ml0i6jNoHxhRoRo2/social-images/social-1783950566606-ChatGPT_Image_Jun_4,_2026,_03_59_48_M.webp" },
-      { name: "twitter:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/uNLxOWH5saO1Ml0i6jNoHxhRoRo2/social-images/social-1783950566606-ChatGPT_Image_Jun_4,_2026,_03_59_48_M.webp" },
+      { property: "og:image", content: BRAND_OG_IMAGE },
+      { name: "twitter:image", content: BRAND_OG_IMAGE },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", href: "/favicon.png", type: "image/png" },
-      { rel: "apple-touch-icon", href: "/favicon.png" },
+      { rel: "icon", href: BRAND_FAVICON, type: "image/png" },
+      { rel: "apple-touch-icon", href: BRAND_FAVICON },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       {
         rel: "preconnect",
@@ -133,6 +134,12 @@ function LangSync() {
       document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     }
   }, [lang]);
+  // Another company's copy: its own main colour in place of the gold.
+  useEffect(() => {
+    if (typeof document === "undefined" || !hasOwnColor()) return;
+    document.documentElement.style.setProperty("--brand-gold", BRAND_COLOR.main);
+    document.documentElement.style.setProperty("--brand-gold-2", BRAND_COLOR.deep);
+  }, []);
   return null;
 }
 

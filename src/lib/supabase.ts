@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { isOtherCompany } from "./brand";
 
 /**
  * Supabase connection.
@@ -14,13 +15,23 @@ const FALLBACK_URL = "https://olbqfadgnjpbywepzapc.supabase.co";
 const FALLBACK_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9sYnFmYWRnbmpwYnl3ZXB6YXBjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwMDk5ODAsImV4cCI6MjA5OTU4NTk4MH0.SBto4PkPVt2GqxMjG6XJR0vaDtm3QMBUVrfTwiSI3FA";
 
-const url = import.meta.env.VITE_SUPABASE_URL ?? FALLBACK_URL;
-const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? FALLBACK_ANON_KEY;
+const envUrl: string | undefined = import.meta.env.VITE_SUPABASE_URL;
+const onOriginalDb = (envUrl ?? FALLBACK_URL) === FALLBACK_URL;
+// Another company's copy must bring its own database: never fall back to ART
+// Windows' data. Unset, the app shows itself as not set up instead.
+const url = isOtherCompany && onOriginalDb ? "__needs_its_own_database__" : (envUrl ?? FALLBACK_URL);
+const anonKey: string =
+  import.meta.env.VITE_SUPABASE_ANON_KEY ??
+  (onOriginalDb ? FALLBACK_ANON_KEY : (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "__missing_key__"));
+
+/** Another company's copy that hasn't been given its own database yet. */
+export const needsOwnDatabase = isOtherCompany && onOriginalDb;
 
 export const isSupabaseConfigured =
   !url.startsWith("__") && !anonKey.startsWith("__");
 
-export const supabase = createClient(url, anonKey, {
+// A copy that isn't set up gets a client that reaches nowhere, never a crash.
+export const supabase = createClient(isSupabaseConfigured ? url : "https://not-configured.invalid", isSupabaseConfigured ? anonKey : "none", {
   auth: {
     persistSession: true,
     autoRefreshToken: true,

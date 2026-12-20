@@ -1,5 +1,6 @@
+import { rebrandStrings } from "./brand";
 /** Strings of the full-page quotation editor and the price lists page (kept apart from i18n.ts). */
-export const QUOTE_T = {
+export const QUOTE_T = rebrandStrings({
   ar: {
     loading: "جاري التحميل",
     quoteNotEditable: "العرض ده اتعمد أو اترفض، ومش بيتعدّل من هنا.",
@@ -641,7 +642,7 @@ export const QUOTE_T = {
     profileLogoRemove: "Remove logo",
     profileLogoHint: "A profile without a logo shows its name.",
   },
-} as const;
+} as const);
 
 export type QuoteTKey = keyof (typeof QUOTE_T)["ar"];
 

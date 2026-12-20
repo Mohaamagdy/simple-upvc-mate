@@ -7,11 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { supabase, isSupabaseConfigured, type Profile } from "./supabase";
+import { supabase, isSupabaseConfigured, needsOwnDatabase, type Profile } from "./supabase";
 import { refreshAll } from "./db";
-import { BRAND } from "./brand";
-import loginBg from "@/assets/login-bg.jpg";
-import logoFull from "@/assets/logo-full-dark.png";
+import { BRAND, BRAND_LOGIN_BG_URL, BRAND_LOGIN_DOMAIN, BRAND_LOGO_URL } from "./brand";
+import defaultLoginBg from "@/assets/login-bg.jpg";
+import defaultLogoFull from "@/assets/logo-full-dark.png";
+
+const loginBg = BRAND_LOGIN_BG_URL ?? defaultLoginBg;
+const logoFull = BRAND_LOGO_URL ?? defaultLogoFull;
 
 /**
  * Logins live in Supabase Auth as emails, but people sign in with a plain
@@ -19,7 +22,7 @@ import logoFull from "@/assets/logo-full-dark.png";
  * If the value already contains "@", it is treated as a real email — this keeps
  * older email-based logins working.
  */
-export const LOGIN_DOMAIN = "artwindows.company";
+export const LOGIN_DOMAIN = BRAND_LOGIN_DOMAIN;
 
 export function usernameToEmail(input: string): string {
   const v = input.trim();
@@ -243,6 +246,17 @@ function LoginPage() {
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { session, loading } = useAuth();
+  if (needsOwnDatabase) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-center" data-needs-database>
+        <p className="text-sm text-muted-foreground">
+          النسخة دي لسه مش متوصلة بقاعدة البيانات بتاعتها.
+          <br />
+          This copy isn't connected to its own database yet.
+        </p>
+      </div>
+    );
+  }
   if (!isSupabaseConfigured) return <>{children}</>;
   if (loading) {
     return (

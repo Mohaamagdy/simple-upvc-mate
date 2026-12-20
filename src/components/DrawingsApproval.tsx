@@ -7,6 +7,7 @@ import { waLink } from "@/lib/money-extras";
 import { fmtDate } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import { BRAND_SITE } from "@/lib/brand";
 import { Button } from "@/components/ui/button";
 import type { AppState, DrawingShare, Order } from "@/lib/types";
 
@@ -79,7 +80,7 @@ const hasMobile = (mobile: string | undefined | null) => (mobile ?? "").replace(
 const day = (iso: string) => fmtDate(iso.slice(0, 10));
 
 /** The live app (its own domain). Links for customers always point here, never at an editor preview. */
-const PUBLISHED_ORIGIN = "https://artwindows.company";
+const PUBLISHED_ORIGIN = BRAND_SITE;
 
 /** Inside the Lovable editor (a sandboxed frame or a preview address): popups there inherit the sandbox. */
 const inEditorPreview = () => {

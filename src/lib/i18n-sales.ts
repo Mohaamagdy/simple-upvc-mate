@@ -1,5 +1,6 @@
+import { rebrandStrings } from "./brand";
 /** Strings of Art Bot's sales follow-ups (kept apart from i18n.ts). */
-export const SALES_T = {
+export const SALES_T = rebrandStrings({
   ar: {
     briefTitle: "المطلوب منك النهارده",
     tomorrowTitle: "المطلوب منك بكرة",
@@ -94,6 +95,6 @@ export const SALES_T = {
     agendaBtn: "Due today",
     doneTitle: "Done with {name}: what happened?",
   },
-} as const;
+} as const);
 
 export type SalesTKey = keyof (typeof SALES_T)["ar"];
