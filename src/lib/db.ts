@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { shrinkPhoto, uploadProblem, safeStorageName } from "./upload-file";
 import { replaceState, getState } from "./store";
 import { translateDbError } from "./i18n";
 import { accountBalances } from "./treasury";
@@ -30,6 +31,7 @@ import type {
   Payment,
   PaymentAllocation,
   SupplierPaymentAllocation,
+  PaymentAttachment,
   PaymentStatus,
   InventoryItem,
   Stocktake,
@@ -239,6 +241,17 @@ const mapAllocation = (r: any): PaymentAllocation => ({
   amount: Number(r.amount),
   date: r.date,
   note: r.note ?? "",
+});
+
+const mapPaymentAttachment = (r: any): PaymentAttachment => ({
+  id: r.id,
+  paymentId: r.payment_id ?? null,
+  supplierPaymentId: r.supplier_payment_id ?? null,
+  name: r.name,
+  storagePath: r.storage_path,
+  size: Number(r.size ?? 0),
+  type: r.mime_type ?? "",
+  uploadedAt: r.uploaded_at,
 });
 
 const mapSupplierAllocation = (r: any): SupplierPaymentAllocation => ({
@@ -575,7 +588,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -617,6 +630,8 @@ export async function refreshAll(): Promise<void> {
     // error (the table not there yet) means none, never a broken load.
     selectAll("payment_allocations", "date"),
     selectAll("supplier_payment_allocations", "date"),
+    // Proof files on payments (0073): tolerant the same way.
+    selectAll("payment_attachments", "uploaded_at"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -630,6 +645,7 @@ export async function refreshAll(): Promise<void> {
   const paymentRequests = allPayments.filter((p) => p.status !== "confirmed");
   const paymentAllocations = (allocs.error ? [] : allocs.data ?? []).map(mapAllocation);
   const supplierPaymentAllocations = (sAllocs.error ? [] : sAllocs.data ?? []).map(mapSupplierAllocation);
+  const paymentAttachments = (payAtts.error ? [] : payAtts.data ?? []).map(mapPaymentAttachment);
   // Paid on a job = its own payments + what was applied to it from an advance.
   const paidByOrder = new Map<string, number>();
   for (const p of payments) {
@@ -798,6 +814,7 @@ export async function refreshAll(): Promise<void> {
     supplierPayments,
     paymentAllocations,
     supplierPaymentAllocations,
+    paymentAttachments,
     expenses: (exps.data ?? []).map(mapExpense),
     otherIncome: (oinc.data ?? []).map(mapOtherIncome),
     employees: (emps.data ?? []).map(mapEmployee),
@@ -1293,8 +1310,8 @@ export async function addOrderAttachment(
   file: File,
   kind: OrderAttachment["kind"],
 ) {
-  const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
-  const path = `orders/${orderId}/${Date.now()}-${safeName}`;
+  file = await shrinkPhoto(file);
+  const path = `orders/${orderId}/${Date.now()}-${safeStorageName(file.name)}`;
   const up = await supabase.storage.from("attachments").upload(path, file);
   fail(up.error);
   const { data: u } = await supabase.auth.getUser();
@@ -1391,8 +1408,9 @@ export async function deleteOrderMaterial(id: string) {
 
 // ---------- PHASE 2: purchase attachments (the breakdown file) ----------
 export async function addPurchaseAttachment(purchaseId: string, file: File) {
-  const safeName = file.name.replace(/[^\w.\-\u0600-\u06FF ]+/g, "_");
-  const path = `purchases/${purchaseId}/${Date.now()}-${safeName}`;
+  file = await shrinkPhoto(file);
+  if (uploadProblem(file, "doc")) throw new Error(DOC_TOO_BIG);
+  const path = `purchases/${purchaseId}/${Date.now()}-${safeStorageName(file.name)}`;
   const up = await supabase.storage.from("attachments").upload(path, file);
   fail(up.error);
   const { data: u } = await supabase.auth.getUser();
@@ -1466,13 +1484,14 @@ export async function addPayment(p: NewPayment): Promise<string> {
  * with no account, and counts nowhere until a partner/accountant confirms it.
  * The database refuses anything else from a sales user (0017).
  */
-export async function requestPayment(p: Omit<NewPayment, "accountId">) {
-  const { error } = await supabase.from("payments").insert({
+export async function requestPayment(p: Omit<NewPayment, "accountId">): Promise<string> {
+  const { data, error } = await supabase.from("payments").insert({
     order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
     status: "pending", account_id: null,
-  });
+  }).select("id").single();
   fail(error);
   await refreshAll();
+  return data!.id as string;
 }
 
 /** Confirm (with the account it landed in) or reject (with a reason). */
@@ -1515,6 +1534,7 @@ export async function addReferrerPayment(p: {
 }
 
 export async function deletePayment(id: string) {
+  await removePaymentFiles(getState().paymentAttachments.filter((a) => a.paymentId === id));
   const { error } = await supabase.from("payments").delete().eq("id", id);
   fail(error);
   await refreshAll();
@@ -1716,9 +1736,54 @@ export async function addSupplierPayment(p: Omit<SupplierPayment, "id">, opts: {
 }
 
 export async function deleteSupplierPayment(id: string) {
+  await removePaymentFiles(getState().paymentAttachments.filter((a) => a.supplierPaymentId === id));
   const { error } = await supabase.from("supplier_payments").delete().eq("id", id);
   fail(error);
   await refreshAll();
+}
+
+// ---------- proof files on payments (0073) ----------
+
+/** Thrown when a PDF/Excel is over 2 MB; the screens show their own message for it. */
+export const DOC_TOO_BIG = "DOC_TOO_BIG";
+
+export type PaymentFileTarget = { paymentId: string } | { supplierPaymentId: string };
+
+/** Attach an InstaPay screenshot or slip to a payment. Photos are shrunk first. */
+export async function addPaymentAttachment(target: PaymentFileTarget, file: File, opts: { refresh?: boolean } = {}) {
+  file = await shrinkPhoto(file);
+  if (uploadProblem(file, "doc")) throw new Error(DOC_TOO_BIG);
+  const folder = "paymentId" in target ? `payments/${target.paymentId}` : `supplier-payments/${target.supplierPaymentId}`;
+  const path = `${folder}/${Date.now()}-${safeStorageName(file.name)}`;
+  const up = await supabase.storage.from("attachments").upload(path, file);
+  fail(up.error);
+  const { error } = await supabase.from("payment_attachments").insert({
+    payment_id: "paymentId" in target ? target.paymentId : null,
+    supplier_payment_id: "supplierPaymentId" in target ? target.supplierPaymentId : null,
+    name: file.name,
+    storage_path: path,
+    size: file.size,
+    mime_type: file.type,
+  });
+  if (error) {
+    // Don't leave a file nobody can see.
+    await supabase.storage.from("attachments").remove([path]);
+    fail(error);
+  }
+  if (opts.refresh !== false) await refreshAll();
+}
+
+export async function deletePaymentAttachment(att: PaymentAttachment) {
+  const { error } = await supabase.from("payment_attachments").delete().eq("id", att.id);
+  fail(error);
+  await removePaymentFiles([att]);
+  await refreshAll();
+}
+
+/** The stored files go with their payment, so they stop taking space. */
+async function removePaymentFiles(atts: PaymentAttachment[]) {
+  const paths = atts.map((a) => a.storagePath).filter(Boolean);
+  if (paths.length) await supabase.storage.from("attachments").remove(paths);
 }
 
 // ---------- expenses ----------

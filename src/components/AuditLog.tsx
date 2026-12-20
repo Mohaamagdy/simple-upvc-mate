@@ -44,6 +44,7 @@ const TABLES: Record<string, { ar: string; en: string }> = {
   supplier_payments: { ar: "مدفوعات الموردين", en: "Supplier payments" },
   payment_allocations: { ar: "خصم من دفعة مقدمة لعميل", en: "Customer advance applied" },
   supplier_payment_allocations: { ar: "خصم من دفعة مقدمة لمورد", en: "Supplier advance applied" },
+  payment_attachments: { ar: "مرفق على دفعة", en: "Payment attachment" },
   payroll_entries: { ar: "المرتبات", en: "Payroll" },
   accounts: { ar: "الحسابات", en: "Accounts" },
   account_transfers: { ar: "التحويلات", en: "Transfers" },

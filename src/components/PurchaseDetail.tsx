@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { Download, Eye, FileText, Plus, Printer, Trash2, Upload } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Plus, Printer, Trash2 } from "lucide-react";
 import { getState, useStore } from "@/lib/store";
 import {
   addPurchaseAttachment,
@@ -7,7 +7,6 @@ import {
   deletePurchaseAttachment,
   deletePurchase,
   deleteSupplierPayment,
-  getAttachmentUrl,
   removeSupplierAllocation,
 } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
@@ -16,6 +15,8 @@ import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PurchaseLines } from "@/components/PurchaseLines";
 import { ApplyAdvanceDialog } from "@/components/AdvancePayments";
+import { AttachmentsPanel, PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
+import { useAuth } from "@/lib/auth";
 import { supplierAdvanceLeft } from "@/lib/prepayments";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,17 +26,6 @@ import { PageHeader, Section } from "@/components/ui-bits";
 import { confirmDialog } from "@/lib/confirm";
 import { toast } from "sonner";
 import type { PurchaseAttachment } from "@/lib/types";
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const ACCEPTED_EXTENSIONS = ["pdf", "xls", "xlsx", "jpg", "jpeg", "png", "webp"];
-
-const isSupported = (file: File) => {
-  const ext = file.name.split(".").pop()?.toLowerCase();
-  return ext !== undefined && ACCEPTED_EXTENSIONS.includes(ext);
-};
-
-const fileSize = (size: number) =>
-  `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
 
 /** One invoice: its lines, payments and attached breakdown files. */
 export function BillView({ id }: { id: string }) {
@@ -60,7 +50,9 @@ export function BillView({ id }: { id: string }) {
   const [amount, setAmount] = useState(0);
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [proof, setProof] = useState<File[]>([]);
+  const { profile } = useAuth();
+  const isPartner = profile?.role === "partner";
 
   const navigate = useNavigate();
   const supplier = suppliers.find((s) => s.id === purchase?.supplierId);
@@ -108,40 +100,17 @@ export function BillView({ id }: { id: string }) {
       return;
     }
     try {
-      await addSupplierPayment({
+      const payId = await addSupplierPayment({
         purchaseId: purchase.id,
         amount,
         date,
         note: "",
         accountId,
       });
+      await attachProof({ supplierPaymentId: payId }, proof, t);
+      setProof([]);
       setAmount(0);
       toast.success(t("save"));
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const addFiles = async (list: FileList | null) => {
-    if (!list) return;
-    const selected = Array.from(list);
-    if (selected.some((f) => !isSupported(f) || f.size > MAX_FILE_SIZE)) {
-      toast.error(t("onlyPhotoPdfXls"));
-      return;
-    }
-    try {
-      for (const f of selected) await addPurchaseAttachment(purchase.id, f);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (inputRef.current) inputRef.current.value = "";
-    }
-  };
-
-  const openFile = async (att: PurchaseAttachment, download = false) => {
-    try {
-      const url = await getAttachmentUrl(att, download);
-      window.open(url, "_blank", "noopener");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -231,7 +200,7 @@ export function BillView({ id }: { id: string }) {
               {payments.map((p) => (
                 <li
                   key={p.id}
-                  className="grid grid-cols-[1fr_auto] items-center gap-x-3 px-3 py-2 md:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_9rem_6rem] md:gap-0 md:px-0 md:py-0 md:even:bg-muted/25"
+                  className="grid grid-cols-[1fr_auto] items-center gap-x-3 px-3 py-2 md:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_9rem_8rem] md:gap-0 md:px-0 md:py-0 md:even:bg-muted/25"
                 >
                   <span className="tabular-nums md:border-s md:px-3 md:py-3 md:first:border-s-0">{fmtDate(p.date)}</span>
                   <span className="text-xs text-muted-foreground max-md:col-start-1 max-md:row-start-2 md:border-s md:px-3 md:py-3 md:text-sm">
@@ -253,6 +222,7 @@ export function BillView({ id }: { id: string }) {
                         <Printer className="h-4 w-4" />
                       </Button>
                     ) : null}
+                    <PaymentFilesButton target={{ supplierPaymentId: p.id }} />
                     <Button
                       size="icon"
                       variant="ghost"
@@ -300,7 +270,8 @@ export function BillView({ id }: { id: string }) {
                 onChange={setAccountId}
               />
             </div>
-            <div className="mt-3 flex justify-end">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <ProofPicker files={proof} onChange={setProof} />
               <Button size="sm" onClick={pay}>
                 <Plus className="h-4 w-4 me-1" /> {t("addPayment")}
               </Button>
@@ -309,71 +280,15 @@ export function BillView({ id }: { id: string }) {
           <ApplyAdvanceDialog party="supplier" partyId={purchase.supplierId} targetId={purchase.id} open={applying} onClose={() => setApplying(false)} />
         </Section>
 
-        <Section
-          title={t("breakdown")}
-          data-sec="files"
-          action={
-            <div>
-              <input
-                ref={inputRef}
-                className="hidden"
-                type="file"
-                accept=".pdf,.xls,.xlsx,image/*"
-                multiple
-                onChange={(e) => void addFiles(e.target.files)}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => inputRef.current?.click()}
-              >
-                <Upload className="h-4 w-4 me-1" /> {t("attach")}
-              </Button>
-            </div>
-          }
-        >
-          {attachments.length === 0 ? (
-            <div className="text-center text-sm text-muted-foreground">{t("noFilesYet")}</div>
-          ) : (
-            <ul className="space-y-2">
-              {attachments.map((a) => (
-                <li
-                  key={a.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-medium">
-                      <FileText className="me-2 inline h-4 w-4" />
-                      {a.name}
-                    </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      {fileSize(a.size)}
-                      {a.uploadedAt ? ` · ${fmtDate(a.uploadedAt)}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex gap-1">
-                    <Button size="icon" variant="outline" onClick={() => openFile(a)}>
-                      <Eye className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      onClick={() => openFile(a, true)}
-                    >
-                      <Download className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => deletePurchaseAttachment(a)}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <Section title={t("breakdown")} data-sec="files">
+          <AttachmentsPanel
+            files={attachments}
+            accept=".pdf,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
+            onAdd={async (picked) => {
+              for (const f of picked) await addPurchaseAttachment(purchase.id, f);
+            }}
+            onDelete={isPartner ? (f) => deletePurchaseAttachment(f as PurchaseAttachment) : undefined}
+          />
         </Section>
         </div>
     </div>

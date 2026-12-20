@@ -8,6 +8,7 @@ import { reviewPayment } from "@/lib/db";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import type { Payment } from "@/lib/types";
 import { AccountSelect } from "@/components/AccountSelect";
+import { PaymentFilesButton } from "@/components/AttachmentsPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -115,6 +116,8 @@ export function PaymentRequestRow({
             </div>
           )}
         </div>
+        <div className="flex items-center gap-1.5">
+        <PaymentFilesButton target={{ paymentId: payment.id }} />
         {pending && canReview && mode === "idle" && (
           <div className="flex gap-1.5">
             <Button size="sm" onClick={() => setMode("confirm")}>
@@ -125,6 +128,7 @@ export function PaymentRequestRow({
             </Button>
           </div>
         )}
+        </div>
       </div>
 
       {mode === "confirm" && (

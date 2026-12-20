@@ -47,6 +47,7 @@ import { ApplyAdvanceDialog } from "@/components/AdvancePayments";
 import { fmtDuration, productionTime, isDelayed, orderUrgency } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
+import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { LOST_REASONS } from "@/components/CustomerDetail";
 import { useAuth } from "@/lib/auth";
 import { canUseAi } from "@/lib/quote-ai";
@@ -1027,6 +1028,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(todayISO());
   const [payNote, setPayNote] = useState("");
+  const [payProof, setPayProof] = useState<File[]>([]);
   const [payAccount, setPayAccount] = useState<string | null>(lastPaymentAccount);
   const [matItem, setMatItem] = useState("");
   const [matQty, setMatQty] = useState(0);
@@ -1084,12 +1086,14 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
     if (isSales) {
       // No account: the accountant decides where it landed when confirming.
       try {
-        await requestPayment({
+        const reqId = await requestPayment({
           orderId: order.id,
           amount: payAmount,
           date: payDate,
           note: payNote,
         });
+        await attachProof({ paymentId: reqId }, payProof, t);
+        setPayProof([]);
         setPayAmount(0);
         setPayNote("");
         setPayDate(todayISO());
@@ -1105,13 +1109,15 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
       return;
     }
     try {
-      await savePayment({
+      const payId = await savePayment({
         orderId: order.id,
         amount: payAmount,
         date: payDate,
         note: payNote,
         accountId: payAccount,
       });
+      await attachProof({ paymentId: payId }, payProof, t);
+      setPayProof([]);
       setPayAmount(0);
       setPayNote("");
       setPayDate(todayISO());
@@ -1439,6 +1445,9 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                       <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder={t("notePlaceholder")} />
                     </div>
                   </div>
+                  <div className="mt-3">
+                    <ProofPicker files={payProof} onChange={setPayProof} />
+                  </div>
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">{isSales ? t("paymentPendingNote") : ""}</p>
                     <div className="flex gap-2">
@@ -1492,6 +1501,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        <PaymentFilesButton target={{ paymentId: p.id }} />
                         {p.receiptNo && (
                           <Button size="sm" variant="outline" onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}>
                             <Printer className="h-3.5 w-3.5 me-1" /> {t("receiptNo")} {p.receiptNo}

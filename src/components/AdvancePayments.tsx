@@ -21,6 +21,7 @@ import { customerAdvances, spreadOverAdvances, supplierAdvances } from "@/lib/pr
 import { printReceipt } from "@/lib/print-docs";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { AccountSelect } from "@/components/AccountSelect";
+import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -44,12 +45,14 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
   const [date, setDate] = useState(todayISO());
   const [account, setAccount] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [proof, setProof] = useState<File[]>([]);
 
   useEffect(() => {
     if (!open) return;
     setAmount(0);
     setDate(todayISO());
     setNote("");
+    setProof([]);
   }, [open]);
 
   const save = async () => {
@@ -63,8 +66,13 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
     }
     try {
       const p = { amount: r2(amount), date, note: note.trim(), accountId: account };
-      if (party === "customer") await addCustomerAdvance({ customerId: partyId, ...p });
-      else await addSupplierAdvance({ supplierId: partyId, ...p });
+      if (party === "customer") {
+        const id = await addCustomerAdvance({ customerId: partyId, ...p });
+        await attachProof({ paymentId: id }, proof, t);
+      } else {
+        const id = await addSupplierAdvance({ supplierId: partyId, ...p });
+        await attachProof({ supplierPaymentId: id }, proof, t);
+      }
       toast.success(t("prepaySaved"));
       onClose();
     } catch (e) {
@@ -94,6 +102,9 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
           <div className="sm:col-span-2">
             <Label>{t("notes")}</Label>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("notePlaceholder")} />
+          </div>
+          <div className="sm:col-span-2">
+            <ProofPicker files={proof} onChange={setProof} />
           </div>
         </div>
         <DialogFooter>
@@ -339,6 +350,7 @@ export function AdvancesCard({ party, partyId }: { party: AdvanceParty; partyId:
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  <PaymentFilesButton target={party === "customer" ? { paymentId: r.id } : { supplierPaymentId: r.id }} />
                   {r.doc && (
                     <Button size="sm" variant="outline" onClick={() => void r.print()}>
                       <Printer className="h-3.5 w-3.5 me-1" /> {r.doc}

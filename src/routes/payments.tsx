@@ -16,6 +16,7 @@ import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
+import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -206,6 +207,7 @@ function Payments() {
                           <MessageCircle className="h-4 w-4" />
                         </Button>
                       )}
+                      <PaymentFilesButton target={{ paymentId: p.id }} />
                       <Button
                         size="icon"
                         variant="ghost"
@@ -270,6 +272,7 @@ function Payments() {
                         <MessageCircle className="h-4 w-4" />
                       </Button>
                     ) : null}
+                    <PaymentFilesButton target={{ supplierPaymentId: p.id }} />
                     <Button
                       size="icon"
                       variant="ghost"
@@ -305,6 +308,7 @@ function CollectDialog({
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [proof, setProof] = useState<File[]>([]);
 
   // Only approved jobs can be collected against.
   const openOrders = useMemo(
@@ -331,7 +335,9 @@ function CollectDialog({
       return;
     }
     try {
-      await addPayment({ orderId, amount, date, note, accountId });
+      const id = await addPayment({ orderId, amount, date, note, accountId });
+      await attachProof({ paymentId: id }, proof, t);
+      setProof([]);
       setAmount(0);
       setNote("");
       setOpen(false);
@@ -402,6 +408,7 @@ function CollectDialog({
               <Label>{t("notes")}</Label>
               <Input value={note} onChange={(e) => setNote(e.target.value)} />
             </div>
+            <ProofPicker files={proof} onChange={setProof} />
           </div>
         )}
         <DialogFooter>
@@ -431,6 +438,7 @@ function PaySupplierDialog({
   const [date, setDate] = useState(todayISO());
   const [accountId, setAccountId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [proof, setProof] = useState<File[]>([]);
 
   const openPurchases = useMemo(
     () =>
@@ -456,7 +464,9 @@ function PaySupplierDialog({
       return;
     }
     try {
-      await addSupplierPayment({ purchaseId, amount, date, note, accountId });
+      const id = await addSupplierPayment({ purchaseId, amount, date, note, accountId });
+      await attachProof({ supplierPaymentId: id }, proof, t);
+      setProof([]);
       setAmount(0);
       setNote("");
       setOpen(false);
@@ -528,6 +538,7 @@ function PaySupplierDialog({
               <Label>{t("notes")}</Label>
               <Input value={note} onChange={(e) => setNote(e.target.value)} />
             </div>
+            <ProofPicker files={proof} onChange={setProof} />
           </div>
         )}
         <DialogFooter>

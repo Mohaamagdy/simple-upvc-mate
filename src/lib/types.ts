@@ -516,6 +516,18 @@ export interface PurchaseAttachment {
   uploadedAt: string;
 }
 
+/** Proof of a payment (an InstaPay screenshot, a slip), on a customer or supplier payment (0073). */
+export interface PaymentAttachment {
+  id: string;
+  paymentId: string | null;
+  supplierPaymentId: string | null;
+  name: string;
+  storagePath: string;
+  size: number;
+  type: string;
+  uploadedAt: string;
+}
+
 export interface Purchase {
   /** What we owed this supplier on go-live day (0032): a payable, never stock or cost. */
   isOpening?: boolean;
@@ -825,6 +837,8 @@ export interface AppState {
   /** Advances applied to jobs and invoices (0072). */
   paymentAllocations: PaymentAllocation[];
   supplierPaymentAllocations: SupplierPaymentAllocation[];
+  /** Proof files on payments (0073). */
+  paymentAttachments: PaymentAttachment[];
   expenses: Expense[];
   /** Partners and the accountant only (0056). */
   otherIncome: OtherIncome[];

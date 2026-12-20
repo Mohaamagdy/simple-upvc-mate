@@ -30,6 +30,7 @@ const defaultState: AppState = {
   supplierPayments: [],
   paymentAllocations: [],
   supplierPaymentAllocations: [],
+  paymentAttachments: [],
   expenses: [],
   otherIncome: [],
   employees: [],
