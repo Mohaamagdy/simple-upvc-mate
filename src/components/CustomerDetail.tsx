@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { lateParts } from "@/lib/aging";
+import { dueBadges, lateParts } from "@/lib/aging";
 import { quoteConfig } from "@/lib/quote";
 import { Trash2 } from "lucide-react";
 import { ReferrerTag } from "@/components/ReferrerPicker";
@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { assignCustomer, deleteActivity, logActivity, updateCustomerCrm } from "@/lib/db";
 import { ALL_STAGES, localDay } from "@/lib/crm";
 import { confirmDialog } from "@/lib/confirm";
-import { addDaysISO, fmtDate, fmtMoney, todayISO } from "@/lib/format";
+import { addDaysISO, fmtCount, fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import type { ActivityType, CustomerStage, NextActionType } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { AdvancesCard } from "@/components/AdvancePayments";
@@ -98,8 +98,7 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
   const late = useMemo(() => {
     if (!isMoneyUser) return null;
     const split = quoteConfig(company).defaultSplit;
-    const parts = orders.flatMap((o) => lateParts(o, split));
-    return parts.length ? { amount: parts.reduce((a, p) => a + p.amount, 0), days: Math.max(...parts.map((p) => p.days)) } : null;
+    return dueBadges(orders.flatMap((o) => lateParts(o, split)));
   }, [isMoneyUser, orders, company]);
   const assignable = useMemo(
     // Deactivated logins can't take new customers (0031).
@@ -198,13 +197,22 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
             <p className="text-xs text-muted-foreground">
               {[customer.mobile, customer.address].filter(Boolean).join(" • ")}
             </p>
-            {late && (
-              <span
-                className={`rounded-md px-2 py-0.5 text-xs ${late.days > 30 ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"}`}
-                data-customer-late
-              >
-                {t("customerLate")} {fmtMoney(late.amount)} · {t("oldestSince")} {late.days} {t("daysUnit")}
-              </span>
+            {(late?.late || late?.dueToday) && (
+              <div className="flex flex-wrap gap-1.5">
+                {late.dueToday && (
+                  <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-customer-due-today>
+                    {t("dueToday")}: {late.dueToday.milestones.map((m) => t(`milestone_${m}` as TKey)).join(" + ")} {fmtMoney(late.dueToday.amount)}
+                  </span>
+                )}
+                {late.late && (
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-xs ${late.late.days > 30 ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400"}`}
+                    data-customer-late
+                  >
+                    {t("customerLate")} {fmtMoney(late.late.amount)} · {t("oldestSince")} {fmtCount(late.late.days, lang)} {t("daysUnit")}
+                  </span>
+                )}
+              </div>
             )}
 
           </div>

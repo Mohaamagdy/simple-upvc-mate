@@ -57,3 +57,8 @@ export function startOfWeek(d = new Date()): Date {
 export function startOfMonth(d = new Date()): Date {
   return new Date(d.getFullYear(), d.getMonth(), 1);
 }
+
+/** A count in the reader's digits: «٠ يوم», never a Latin 0 that reads as ٥. */
+export function fmtCount(n: number, lang: string): string {
+  return new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-US").format(n);
+}

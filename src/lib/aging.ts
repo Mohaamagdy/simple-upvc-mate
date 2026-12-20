@@ -93,6 +93,23 @@ export function lateParts(o: Order, defaultSplit: [number, number, number], toda
   return out;
 }
 
+/**
+ * What the customer card shows. A part that fell due TODAY (the advance on a
+ * job approved this morning) is due, not late: «متأخر» starts the next day.
+ */
+export function dueBadges(parts: LatePart[]): {
+  late: { amount: number; days: number } | null;
+  dueToday: { amount: number; milestones: Milestone[] } | null;
+} {
+  const late = parts.filter((p) => p.days >= 1);
+  const today = parts.filter((p) => p.days < 1);
+  const sum = (xs: LatePart[]) => Math.round(xs.reduce((a, p) => a + p.amount, 0) * 100) / 100;
+  return {
+    late: late.length ? { amount: sum(late), days: Math.max(...late.map((p) => p.days)) } : null,
+    dueToday: today.length ? { amount: sum(today), milestones: [...new Set(today.map((p) => p.milestone))] } : null,
+  };
+}
+
 export interface AgingRow {
   customerId: string;
   total: number;
