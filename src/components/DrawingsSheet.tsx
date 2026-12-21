@@ -3,7 +3,7 @@ import { BadgeCheck, CheckCircle2, Eye, FileDown, Lock, LockOpen, PenLine, Print
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
 import { DrawingsApprovalStatus, SendApprovalButton } from "@/components/DrawingsApproval";
 import { confirmDrawings, reopenDrawings, setLineShapes } from "@/lib/db";
@@ -259,36 +259,56 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
             ))}
           </div>
           </div>
-          <DialogFooter className="gap-2 border-t px-4 py-3 sm:px-6">
-            <Button variant="outline" onClick={onClose}>
+          {/* Phone: two rows (print + confirm, then three small ones); the X closes. Wider screens: one row as before. */}
+          <div className="flex flex-col gap-2 border-t px-3 py-2.5 sm:flex-row sm:flex-wrap sm:justify-end sm:px-6 sm:py-3" data-drawings-actions>
+            <Button variant="outline" className="hidden sm:order-1 sm:inline-flex" onClick={onClose}>
               {t("close")}
             </Button>
-            {canReopen && (
-              <Button variant="outline" data-drawings-reopen disabled={saving} onClick={() => reopen()}>
-                <LockOpen className="h-4 w-4 me-1" /> {tq("drawingsReopen")}
+            <div className="grid grid-cols-2 gap-2 sm:contents">
+              <Button
+                data-drawings-print
+                className={`sm:order-5 ${canReopen || canConfirm ? "" : "col-span-2"}`}
+                onClick={() => {
+                  if (!printDrawings(s, order, (k) => t(k as TKey), lang)) toast.error(t("popupBlocked"));
+                }}
+              >
+                <Printer className="h-4 w-4 me-1" /> {tq("drawingsPrint")}
               </Button>
-            )}
-            {canConfirm && <SendApprovalButton order={order} />}
-            {canConfirm && (
-              <Button variant="secondary" data-drawings-confirm disabled={saving} onClick={() => confirm()}>
-                <BadgeCheck className="h-4 w-4 me-1" /> {tq("drawingsConfirm")}
+              {canReopen && (
+                <Button variant="outline" className="sm:order-2" data-drawings-reopen disabled={saving} onClick={() => reopen()}>
+                  <LockOpen className="h-4 w-4 me-1" /> {tq("drawingsReopen")}
+                </Button>
+              )}
+              {canConfirm && (
+                <Button variant="secondary" className="sm:order-4" data-drawings-confirm disabled={saving} onClick={() => confirm()}>
+                  <BadgeCheck className="h-4 w-4 me-1" /> {tq("drawingsConfirm")}
+                </Button>
+              )}
+            </div>
+            <div className={`grid gap-2 sm:contents ${canConfirm ? "grid-cols-3" : "grid-cols-2"}`}>
+              <Button
+                variant="outline"
+                className="px-1.5 text-[13px] sm:order-7 sm:px-4 sm:text-sm"
+                data-drawings-whatsapp
+                onClick={() => sharePdfWhatsApp(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}
+              >
+                <Share2 className="h-4 w-4 me-1" />
+                <span className="sm:hidden">{tq("pdfWhatsAppShort")}</span>
+                <span className="hidden sm:inline">{tq("pdfWhatsApp")}</span>
               </Button>
-            )}
-            <Button
-              data-drawings-print
-              onClick={() => {
-                if (!printDrawings(s, order, (k) => t(k as TKey), lang)) toast.error(t("popupBlocked"));
-              }}
-            >
-              <Printer className="h-4 w-4 me-1" /> {tq("drawingsPrint")}
-            </Button>
-            <Button variant="outline" data-drawings-pdf onClick={() => downloadPdf(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
-              <FileDown className="h-4 w-4 me-1" /> {tq("pdfDownload")}
-            </Button>
-            <Button variant="outline" data-drawings-whatsapp onClick={() => sharePdfWhatsApp(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}>
-              <Share2 className="h-4 w-4 me-1" /> {tq("pdfWhatsApp")}
-            </Button>
-          </DialogFooter>
+              <Button
+                variant="outline"
+                className="px-1.5 text-[13px] sm:order-6 sm:px-4 sm:text-sm"
+                data-drawings-pdf
+                onClick={() => downloadPdf(drawingsPdfJob(s, order, (k) => t(k as TKey), lang))}
+              >
+                <FileDown className="h-4 w-4 me-1" />
+                <span className="sm:hidden">{tq("pdfShort")}</span>
+                <span className="hidden sm:inline">{tq("pdfDownload")}</span>
+              </Button>
+              {canConfirm && <SendApprovalButton order={order} short className="min-w-0 space-y-1 sm:order-3" />}
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
       <WindowShapeDialog

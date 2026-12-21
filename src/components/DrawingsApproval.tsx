@@ -201,7 +201,7 @@ export function DrawingsApprovalStatus({ order }: { order: Order }) {
 }
 
 /** Send the customer a link to approve the drawings, through WhatsApp. */
-export function SendApprovalButton({ order }: { order: Order }) {
+export function SendApprovalButton({ order, className, short }: { order: Order; className?: string; short?: boolean }) {
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const customer = useStore((x) => x.customers.find((c) => c.id === order.customerId));
@@ -259,9 +259,17 @@ export function SendApprovalButton({ order }: { order: Order }) {
   };
 
   return (
-    <div className="space-y-1">
-      <Button variant="outline" disabled={busy} data-drawings-send-approval onClick={() => send()}>
-        <Send className="me-1 h-4 w-4" /> {tq("approvalSend")}
+    <div className={className ?? "space-y-1"}>
+      <Button variant="outline" disabled={busy} data-drawings-send-approval className={short ? "w-full px-1.5 text-[13px] sm:w-auto sm:px-4 sm:text-sm" : undefined} onClick={() => send()}>
+        <Send className="me-1 h-4 w-4" />
+        {short ? (
+          <>
+            <span className="sm:hidden">{tq("approvalSendShort")}</span>
+            <span className="hidden sm:inline">{tq("approvalSend")}</span>
+          </>
+        ) : (
+          tq("approvalSend")
+        )}
       </Button>
       {toReferrer && referrerPhone && referrer && (
         <p className="text-xs text-muted-foreground" data-approval-to-referrer>
