@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { HandCoins, Plus, Printer, Trash2, Undo2 } from "lucide-react";
+import { HandCoins, Plus, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useT, type TKey } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import {
   addCustomerAdvance,
+  addPayment,
   addSupplierAdvance,
   applyCustomerAdvance,
   applySupplierAdvance,
@@ -17,9 +18,11 @@ import {
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { confirmDialog } from "@/lib/confirm";
 import { isSold } from "@/lib/finance";
+import { owingOrders } from "@/lib/money-bot";
 import { customerAdvances, spreadOverAdvances, supplierAdvances } from "@/lib/prepayments";
-import { printReceipt } from "@/lib/print-docs";
-import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
+import { receiptHtml } from "@/lib/print-docs";
+import { supplierVoucherHtml } from "@/lib/print-vouchers";
+import { ViewDocButton } from "@/components/DocViewer";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { Button } from "@/components/ui/button";
@@ -46,6 +49,11 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
   const [account, setAccount] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [proof, setProof] = useState<File[]>([]);
+  // A customer with a job or quotation that still has a balance: the money
+  // goes straight on it (oldest, jobs first), not as an advance (0074).
+  const s = useStore((x) => x);
+  const job = party === "customer" ? owingOrders(s, partyId)[0] : undefined;
+  const jobLeft = job ? r2(job.total - job.paid) : 0;
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +74,11 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
     }
     try {
       const p = { amount: r2(amount), date, note: note.trim(), accountId: account };
-      if (party === "customer") {
+      if (party === "customer" && job && p.amount <= jobLeft + 0.005) {
+        const id = await addPayment({ orderId: job.id, ...p });
+        await attachProof({ paymentId: id }, proof, t);
+      } else if (party === "customer") {
+        // More than the job's balance: the database applies what fits and keeps the rest.
         const id = await addCustomerAdvance({ customerId: partyId, ...p });
         await attachProof({ paymentId: id }, proof, t);
       } else {
@@ -85,7 +97,11 @@ export function AdvanceDialog({ party, partyId, open, onClose }: { party: Advanc
       <DialogContent className="max-w-md" data-advance-dialog>
         <DialogHeader>
           <DialogTitle>{t(party === "customer" ? "advanceFromCustomer" : "advanceToSupplier")}</DialogTitle>
-          <DialogDescription>{t(party === "customer" ? "advanceHint" : "supplierAdvanceHint")}</DialogDescription>
+          <DialogDescription>
+            {job
+              ? t("advanceGoesOnJob").replace("{n}", job.number).replace("{left}", fmtMoney(jobLeft))
+              : t(party === "customer" ? "advanceHint" : "supplierAdvanceHint")}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -275,13 +291,13 @@ export function AdvancesCard({ party, partyId }: { party: AdvanceParty; partyId:
         ? customerAdvances(s, partyId).map((a) => ({
             id: a.payment.id, date: a.payment.date, amount: a.payment.amount, note: a.payment.note, left: a.left, used: a.used,
             doc: a.payment.receiptNo ? `${t("receiptNo")} ${a.payment.receiptNo}` : "",
-            print: () => printReceipt(s, a.payment, (k) => t(k as TKey), lang),
+            html: () => receiptHtml(s, a.payment, (k) => t(k as TKey), lang),
             allocations: a.allocations.map((x) => ({ id: x.id, date: x.date, amount: x.amount, label: s.orders.find((o) => o.id === x.orderId)?.number ?? "—" })),
           }))
         : supplierAdvances(s, partyId).map((a) => ({
             id: a.payment.id, date: a.payment.date, amount: a.payment.amount, note: a.payment.note, left: a.left, used: a.used,
             doc: a.payment.voucherNo ? `${t("payment")} ${a.payment.voucherNo}` : "",
-            print: () => (a.payment.voucherNo ? printHtml(supplierVoucherHtml(s, a.payment.voucherNo, lang)) : false),
+            html: () => (a.payment.voucherNo ? supplierVoucherHtml(s, a.payment.voucherNo, lang) : null),
             allocations: a.allocations.map((x) => {
               const pu = s.purchases.find((p) => p.id === x.purchaseId);
               return { id: x.id, date: x.date, amount: x.amount, label: pu ? [pu.invoiceNo ? `#${pu.invoiceNo}` : "", fmtDate(pu.date)].filter(Boolean).join(" · ") : "—" };
@@ -352,9 +368,7 @@ export function AdvancesCard({ party, partyId }: { party: AdvanceParty; partyId:
                 <div className="flex shrink-0 items-center gap-1">
                   <PaymentFilesButton target={party === "customer" ? { paymentId: r.id } : { supplierPaymentId: r.id }} />
                   {r.doc && (
-                    <Button size="sm" variant="outline" onClick={() => void r.print()}>
-                      <Printer className="h-3.5 w-3.5 me-1" /> {r.doc}
-                    </Button>
+                    <ViewDocButton title={r.doc} html={r.html} />
                   )}
                   {isPartner && r.allocations.length === 0 && (
                     <Button size="icon" variant="ghost" onClick={() => remove(r.id)} aria-label={t("delete")}>

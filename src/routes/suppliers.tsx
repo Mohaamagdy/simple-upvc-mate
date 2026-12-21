@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins, ReceiptText } from "lucide-react";
 import { AdvanceDialog } from "@/components/AdvancePayments";
+import { PartyReceipts } from "@/components/PartyReceipts";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
@@ -37,6 +38,8 @@ function Suppliers() {
   const [editing, setEditing] = useState<Supplier | null>(null);
   // Paying a supplier before his invoice (0072).
   const [advanceFor, setAdvanceFor] = useState<string | null>(null);
+  // His payment vouchers, read-only (0074).
+  const [vouchersFor, setVouchersFor] = useState<string | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -125,6 +128,16 @@ function Suppliers() {
                     <Button
                       variant="ghost"
                       size="icon"
+                      title={t("supplierVouchersTitle")}
+                      aria-label={t("supplierVouchersTitle")}
+                      data-open-vouchers={c.name}
+                      onClick={() => setVouchersFor(c.id)}
+                    >
+                      <ReceiptText className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       title={t("advanceToSupplier")}
                       aria-label={t("advanceToSupplier")}
                       data-add-advance={c.name}
@@ -189,6 +202,14 @@ function Suppliers() {
 
       <SupplierDialog open={open} setOpen={setOpen} editing={editing} />
       {advanceFor && <AdvanceDialog party="supplier" partyId={advanceFor} open onClose={() => setAdvanceFor(null)} />}
+      <Dialog open={vouchersFor !== null} onOpenChange={(o) => !o && setVouchersFor(null)}>
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{suppliers.find((x) => x.id === vouchersFor)?.name ?? ""}</DialogTitle>
+          </DialogHeader>
+          {vouchersFor && <PartyReceipts party="supplier" partyId={vouchersFor} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

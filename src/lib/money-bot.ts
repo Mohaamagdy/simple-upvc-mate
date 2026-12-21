@@ -376,11 +376,17 @@ export function guessCategory(t: string, cats: string[]): string {
   return cats.find((c) => /اخري|متنوع|نثري/.test(norm(c))) ?? cats[0] ?? "";
 }
 
-/** Jobs a customer still owes money on, oldest first. */
+/**
+ * What a customer's money can go on: jobs he still owes on, then his open
+ * quotations (a deposit), oldest first. Money from a customer who has one of
+ * these goes on it, not as an advance (0074).
+ */
 export const owingOrders = (s: AppState, customerId: string) =>
   s.orders
-    .filter((o) => o.customerId === customerId && isSold(o) && o.total - o.paid > 0.005)
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    .filter((o) => o.customerId === customerId && (isSold(o) || o.status === "quotation") && o.total - o.paid > 0.005)
+    .sort((a, b) =>
+      isSold(a) !== isSold(b) ? (isSold(a) ? -1 : 1) : a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+    );
 
 /** The database refuses production for a job with quotation lines whose drawings aren't confirmed (0062). */
 export const needsDrawingsConfirmed = (o: { quote?: { lines?: unknown[] } | null; drawingsConfirmedAt?: string | null }) =>
@@ -766,6 +772,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
               : kind === "expense"
                 ? openJobs(s, c.id)
                 : materialOrders(s, c.id);
+        // «دفعة مقدمة» from a customer who already has a job or a quotation goes on it (0074).
+        if (kind === "collect" && list.length) d.prepay = false;
         if (!(kind === "collect" && d.prepay) && (list.length === 1 || (kind === "collect" && list.length))) d.orderId = list[0].id;
       }
       if (kind === "expense") d.category = guessCategory(t, s.expenseCategories);
@@ -1062,7 +1070,9 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
       out.ambiguous = undefined;
       const list =
         d.kind === "collect" ? owingOrders(s, c.id) : d.kind === "stage" ? stageOrders(s, c.id, d.stage) : d.kind === "materials" || d.kind === "issue" ? materialOrders(s, c.id) : [];
-      out.orderId = d.prepay ? null : list.length === 1 || (d.kind === "collect" && list.length) ? list[0].id : null;
+      const onJob = d.kind === "collect" && list.length > 0;
+      if (onJob && d.prepay) out.prepay = false;
+      out.orderId = d.prepay && !onJob ? null : list.length === 1 || onJob ? list[0].id : null;
       changed = true;
     }
   }

@@ -310,11 +310,12 @@ function CollectDialog({
   const [note, setNote] = useState("");
   const [proof, setProof] = useState<File[]>([]);
 
-  // Only approved jobs can be collected against.
+  // Approved jobs, and open quotations (a deposit) after them (0074).
   const openOrders = useMemo(
     () =>
       s.orders
-        .filter((o) => isSold(o) && o.total - o.paid > 0)
+        .filter((o) => (isSold(o) || o.status === "quotation") && o.total - o.paid > 0)
+        .sort((a, b) => (isSold(a) === isSold(b) ? 0 : isSold(a) ? -1 : 1))
         .map((o) => ({
           order: o,
           customer: s.customers.find((c) => c.id === o.customerId)?.name ?? "—",
@@ -368,7 +369,8 @@ function CollectDialog({
                 <SelectContent>
                   {openOrders.map((o) => (
                     <SelectItem key={o.order.id} value={o.order.id}>
-                      {o.customer} · {o.order.number} · {fmtMoney(o.outstanding)}
+                      {o.customer} · {o.order.number}
+                      {o.order.status === "quotation" ? ` (${t("quoteDeposit")})` : ""} · {fmtMoney(o.outstanding)}
                     </SelectItem>
                   ))}
                 </SelectContent>

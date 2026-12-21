@@ -14,6 +14,7 @@ import { addDaysISO, fmtCount, fmtDate, fmtMoney, todayISO } from "@/lib/format"
 import type { ActivityType, CustomerStage, NextActionType } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { AdvancesCard } from "@/components/AdvancePayments";
+import { PartyReceipts } from "@/components/PartyReceipts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -398,6 +399,13 @@ export function CustomerDetail({ id, onClose }: { id: string | null; onClose: ()
         {isMoneyUser && (
           <div className="mt-4">
             <AdvancesCard party="customer" partyId={customer.id} />
+          </div>
+        )}
+
+        {/* ---- every receipt, read-only (0074) ---- */}
+        {isMoneyUser && (
+          <div className="mt-4">
+            <PartyReceipts party="customer" partyId={customer.id} />
           </div>
         )}
 

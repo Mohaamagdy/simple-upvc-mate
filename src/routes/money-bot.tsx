@@ -1234,7 +1234,11 @@ function DraftCard({
         : d.kind === "materials" || d.kind === "issue"
           ? materialOrders(s, customerId)
           : [];
-  const pickCustomer = (customerId: string) => set({ customerId, orderId: ordersFor(customerId)[0]?.id ?? null, ambiguous: undefined });
+  const pickCustomer = (customerId: string) => {
+    const first = ordersFor(customerId)[0]?.id ?? null;
+    // A customer with a job or quotation pays on it; an advance only when there is none (0074).
+    set({ customerId, orderId: first, ambiguous: undefined, ...(d.kind === "collect" && first ? { prepay: false } : {}) });
+  };
   const jobs = s.orders.filter((o) => ["approved", "in_production", "ready_for_installation", "installing"].includes(o.status));
   const amb = d.ambiguous ?? [];
   const ambList = <T extends { id: string; name: string }>(list: T[]) => (amb.length ? list.filter((x) => amb.includes(x.id)) : list);
@@ -1323,10 +1327,11 @@ function DraftCard({
             >
               {!d.orderId && !(d.kind === "collect" && d.prepay) && <option value="">{tm("choose")}</option>}
               {/* Money before there is a job (0072). */}
-              {d.kind === "collect" && <option value={PREPAY}>{tm("prepayOption")}</option>}
+              {d.kind === "collect" && !ordersFor(d.customerId).length && <option value={PREPAY}>{tm("prepayOption")}</option>}
               {ordersFor(d.customerId).map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.number}
+                  {d.kind === "collect" && o.status === "quotation" ? ` (${tm("quotationTag")})` : ""}
                   {d.kind === "collect" || (d.kind === "stage" && d.stage === "completed")
                     ? ` — ${tm("outstanding")} ${fmtMoney(o.total - o.paid)}`
                     : ` — ${fmtDate(o.date)}`}

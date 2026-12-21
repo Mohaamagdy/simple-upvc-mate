@@ -33,7 +33,8 @@ import {
   updateOrder,
 } from "@/lib/db";
 import { useLang, useT, type TKey } from "@/lib/i18n";
-import { printQuotation, printReceipt } from "@/lib/print-docs";
+import { printQuotation, receiptHtml } from "@/lib/print-docs";
+import { ViewDocButton } from "@/components/DocViewer";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
 import { DrawingsSheet, canEditDrawings, hasDrawings, jobLockedFor } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
@@ -1477,6 +1478,9 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                             {adv?.receiptNo ? ` · ${t("receiptNo")} ${adv.receiptNo}` : ""}
                           </div>
                         </div>
+                        {adv?.receiptNo && (
+                          <ViewDocButton title={`${t("receiptNo")} ${adv.receiptNo}`} html={() => receiptHtml(s, adv, (k) => t(k as TKey), lang)} />
+                        )}
                         {!isSales && (
                           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => undoAllocation(a.id)}>
                             {t("cancel")}
@@ -1503,9 +1507,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                       <div className="flex shrink-0 items-center gap-1">
                         <PaymentFilesButton target={{ paymentId: p.id }} />
                         {p.receiptNo && (
-                          <Button size="sm" variant="outline" onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}>
-                            <Printer className="h-3.5 w-3.5 me-1" /> {t("receiptNo")} {p.receiptNo}
-                          </Button>
+                          <ViewDocButton title={`${t("receiptNo")} ${p.receiptNo}`} html={() => receiptHtml(s, p, (k) => t(k as TKey), lang)} />
                         )}
                         {!isSales && (
                           <Button size="icon" variant="ghost" onClick={() => removePayment(p.id)} aria-label={t("delete")}><Trash2 className="h-4 w-4 text-destructive" /></Button>
