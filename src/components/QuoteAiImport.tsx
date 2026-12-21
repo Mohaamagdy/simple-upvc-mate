@@ -185,6 +185,7 @@ export function AiCustomerBox({
           placeholder={tq("pickCustomerPh")}
           searchLabel={tq("searchCustomer")}
           emptyLabel={tq("noCustomer")}
+          allowAdd
           className="h-9"
         />
       </label>

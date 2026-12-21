@@ -921,6 +921,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             placeholder={t("chooseCustomerFirst")}
             searchLabel={tq("searchCustomer")}
             emptyLabel={tq("noCustomer")}
+            allowAdd
           />
         </div>
         <div className="col-span-2 lg:col-span-1">
