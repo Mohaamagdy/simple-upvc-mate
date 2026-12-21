@@ -159,6 +159,19 @@ export function partyStatement(all: PartyLine[], from: string, to: string): Part
   return { opening, lines, debit: r2(debit), credit: r2(credit), closing: r2(opening + debit - credit) };
 }
 
+/**
+ * The figures on a customer / supplier card: the same lines as the full
+ * statement, so the card always matches it. `balance` is what they still owe
+ * (customer) / what we still owe (supplier); below zero means money in credit,
+ * e.g. an advance not yet applied or a deposit on an open quotation.
+ */
+export function partyTotals(lines: PartyLine[]) {
+  const full = linesFor(lines);
+  const debit = full.reduce((a, l) => a + l.debit, 0);
+  const credit = full.reduce((a, l) => a + l.credit, 0);
+  return { lines: full.length, debit: r2(debit), credit: r2(credit), balance: r2(debit - credit) };
+}
+
 /** A customer's sold jobs: value, paid, left — newest first. */
 export function customerOrders(s: AppState, customerId: string) {
   return s.orders

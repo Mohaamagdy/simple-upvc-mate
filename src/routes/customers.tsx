@@ -4,16 +4,17 @@ import { Bot, FileText, Plus, Trash2, Edit2 } from "lucide-react";
 import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
-import { useLang, useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { customerLines, partyTotals } from "@/lib/statements";
 import { referrerLabel } from "@/lib/referrers";
 import { ReferrerPicker, ReferrerTag } from "@/components/ReferrerPicker";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { isSold } from "@/lib/finance";
 import { ALL_STAGES, OPEN_STAGES, localDay, sameNameCustomers, sameNameList } from "@/lib/crm";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
+import { BalanceCell } from "@/components/BalanceCell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -82,15 +83,20 @@ function Customers() {
     [customers, q, stageFilter, ownerFilter, refFilter],
   );
 
+  // Card figures come from the statement itself (statements.ts), so a deposit
+  // on an open quotation and an advance not yet applied to a job show here too.
+  const all = useStore((x) => x);
+  const money = useMemo(() => {
+    const tt = (k: string) => t(k as TKey);
+    return new Map(customers.map((c) => [c.id, partyTotals(customerLines(all, c.id, tt))]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, customers, lang]);
   const stats = (id: string) => {
-    const os = orders.filter(
+    const count = orders.filter(
       (o) => o.customerId === id && o.status !== "cancelled" && o.status !== "rejected",
-    );
-    // Money owed only on real sales — an open quotation is not a debt.
-    const sold = os.filter(isSold);
-    const total = sold.reduce((a, o) => a + o.total, 0);
-    const paid = sold.reduce((a, o) => a + o.paid, 0);
-    return { count: os.length, total, paid, remaining: total - paid };
+    ).length;
+    const m = money.get(id) ?? { lines: 0, debit: 0, credit: 0, balance: 0 };
+    return { count, lines: m.lines, total: m.debit, paid: m.credit, remaining: m.balance };
   };
 
   const remove = async (id: string) => {
@@ -249,7 +255,7 @@ function Customers() {
                   )}
                 </div>
 
-                {st.count > 0 && (
+                {(st.count > 0 || st.lines > 0) && (
                   <div className="grid grid-cols-4 gap-2 mt-3 text-xs">
                     <div>
                       <div className="text-muted-foreground">{t("totalOrders")}</div>
@@ -263,10 +269,7 @@ function Customers() {
                       <div className="text-muted-foreground">{t("paid")}</div>
                       <div className="font-semibold text-sm text-success">{fmtMoney(st.paid)}</div>
                     </div>
-                    <div>
-                      <div className="text-muted-foreground">{t("remaining")}</div>
-                      <div className="font-semibold text-sm text-destructive">{fmtMoney(st.remaining)}</div>
-                    </div>
+                    <BalanceCell value={st.remaining} />
                   </div>
                 )}
                 {c.notes && (
@@ -396,3 +399,4 @@ function CustomerDialog({
     </Dialog>
   );
 }
+

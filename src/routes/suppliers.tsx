@@ -4,10 +4,12 @@ import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins } from "lucide-react"
 import { AdvanceDialog } from "@/components/AdvancePayments";
 import { useStore } from "@/lib/store";
 import { addSupplier, updateSupplier, deleteSupplier, setSupplierOpening } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
+import { partyTotals, supplierLines } from "@/lib/statements";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui-bits";
+import { BalanceCell } from "@/components/BalanceCell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,8 +30,8 @@ export const Route = createFileRoute("/suppliers")({
 
 function Suppliers() {
   const t = useT();
+  const lang = useLang();
   const suppliers = useStore((s) => s.suppliers);
-  const purchases = useStore((s) => s.purchases);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Supplier | null>(null);
@@ -44,11 +46,17 @@ function Suppliers() {
     [suppliers, q],
   );
 
+  // Card figures come from the statement itself (statements.ts), so an
+  // advance not yet applied to a bill shows here too.
+  const all = useStore((x) => x);
+  const money = useMemo(() => {
+    const tt = (k: string) => t(k as TKey);
+    return new Map(suppliers.map((c) => [c.id, partyTotals(supplierLines(all, c.id, tt))]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, suppliers, lang]);
   const stats = (id: string) => {
-    const ps = purchases.filter((p) => p.supplierId === id);
-    const total = ps.reduce((a, p) => a + p.total, 0);
-    const paid = ps.reduce((a, p) => a + p.paid, 0);
-    return { total, paid, remaining: total - paid };
+    const m = money.get(id) ?? { lines: 0, debit: 0, credit: 0, balance: 0 };
+    return { total: m.debit, paid: m.credit, remaining: m.balance };
   };
 
   const remove = async (id: string) => {
@@ -166,12 +174,7 @@ function Suppliers() {
                       {fmtMoney(st.paid)}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-muted-foreground">{t("remaining")}</div>
-                    <div className="font-semibold text-sm text-destructive">
-                      {fmtMoney(st.remaining)}
-                    </div>
-                  </div>
+                  <BalanceCell value={st.remaining} creditLabel="stOurCredit" />
                 </div>
                 {c.notes && (
                   <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2">
