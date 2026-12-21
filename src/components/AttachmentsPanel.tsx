@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Eye, FileText, ImageIcon, Paperclip, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -348,10 +348,15 @@ export function PaymentFilesButton({ target, size = "icon" }: { target: PaymentF
   );
 }
 
-/** A payment's files laid out in a page (the payment's read-only view), same rights as the paperclip. */
-export function PaymentFilesPanel({ target }: { target: PaymentFileTarget }) {
+/**
+ * A payment's files as small thumbnails (the payment's read-only view). Pressing
+ * one opens it large; with none, one line and a small "attach" link. Same rights
+ * as the paperclip: money users attach, partners delete.
+ */
+export function PaymentFilesStrip({ target }: { target: PaymentFileTarget }) {
   const t = useT();
   const { profile } = useAuth();
+  const isMobile = useIsMobile();
   const all = useStore((s) => s.paymentAttachments);
   const files = useMemo(
     () =>
@@ -362,19 +367,170 @@ export function PaymentFilesPanel({ target }: { target: PaymentFileTarget }) {
   );
   const canAdd = useCanAttach(target);
   const canDelete = profile?.role === "partner";
-  return (
-    <AttachmentsPanel
-      files={files}
-      emptyText={t("noPaymentFiles")}
-      onAdd={
-        canAdd
-          ? async (picked) => {
-              for (const f of picked) await addPaymentAttachment(target, f);
-            }
-          : undefined
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = files.find((f) => f.id === openId) ?? null;
+
+  // Photos show as thumbnails, so their links are fetched when the view opens.
+  useEffect(() => {
+    let live = true;
+    for (const f of files) {
+      if (urls[f.id] || !isPhoto(f)) continue;
+      getAttachmentUrl(f)
+        .then((u) => live && setUrls((x) => ({ ...x, [f.id]: u })))
+        .catch(() => undefined);
+    }
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files]);
+
+  const urlFor = async (f: PaymentAttachment) => {
+    if (urls[f.id]) return urls[f.id];
+    const u = await getAttachmentUrl(f);
+    setUrls((x) => ({ ...x, [f.id]: u }));
+    return u;
+  };
+
+  const show = async (f: PaymentAttachment) => {
+    try {
+      if (isMobile && isPdf(f)) {
+        window.open(await urlFor(f), "_blank", "noopener");
+        return;
       }
-      onDelete={canDelete ? (f) => deletePaymentAttachment(f as PaymentAttachment) : undefined}
-    />
+      setOpenId(f.id);
+      await urlFor(f);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+      setOpenId(null);
+    }
+  };
+
+  const download = async (f: PaymentAttachment) => {
+    try {
+      window.open(await getAttachmentUrl(f, true), "_blank", "noopener");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const remove = async (f: PaymentAttachment) => {
+    if (!(await confirmDialog(t("deleteFileConfirm")))) return;
+    try {
+      await deletePaymentAttachment(f);
+      setOpenId(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const pick = async (list: FileList | null) => {
+    const picked = Array.from(list ?? []);
+    if (inputRef.current) inputRef.current.value = "";
+    if (!picked.length) return;
+    const okExt = (f: File) => ["pdf", "jpg", "jpeg", "png", "webp"].includes(f.name.split(".").pop()?.toLowerCase() ?? "");
+    if (picked.some((f) => !okExt(f))) return void toast.error(t("onlyPhotoPdf"));
+    if (picked.some((f) => uploadProblem(f, "doc"))) return void toast.error(t("docOver2mb"));
+    setBusy(true);
+    try {
+      for (const f of picked) await addPaymentAttachment(target, f);
+      toast.success(t("filesAttached"));
+    } catch (e) {
+      toast.error(uploadErrorText(e, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div data-payment-files-strip>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-muted-foreground">{t("paymentFiles")}</h3>
+        {canAdd && (
+          <>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept={ACCEPT_DOCS}
+              className="hidden"
+              onChange={(e) => void pick(e.target.files)}
+            />
+            <button
+              type="button"
+              className="text-sm font-semibold text-primary hover:underline disabled:opacity-60"
+              disabled={busy}
+              onClick={() => inputRef.current?.click()}
+              data-attach-file
+            >
+              {busy ? t("uploading") : `+ ${t("pvAttachPhoto")}`}
+            </button>
+          </>
+        )}
+      </div>
+      {files.length === 0 ? (
+        <p className="mt-1.5 text-sm text-muted-foreground">{t("noPaymentFiles")}</p>
+      ) : (
+        <ul className="mt-2.5 flex flex-wrap gap-2">
+          {files.map((f) => (
+            <li key={f.id}>
+              <button
+                type="button"
+                onClick={() => void show(f)}
+                title={f.name}
+                aria-label={`${t("preview")} ${f.name}`}
+                className="flex h-16 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border bg-muted/40 hover:border-primary"
+              >
+                {isPhoto(f) && urls[f.id] ? (
+                  <img src={urls[f.id]} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <>
+                    <FileText className="h-5 w-5 text-muted-foreground" />
+                    <span className="mt-1 w-full truncate px-1 text-[10px] text-muted-foreground">{f.name}</span>
+                  </>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Dialog open={!!open} onOpenChange={(v) => !v && setOpenId(null)}>
+        <DialogContent className="flex max-h-[94dvh] max-w-3xl flex-col gap-3" data-payment-file-preview>
+          <DialogHeader>
+            <DialogTitle className="truncate text-base">{open?.name ?? ""}</DialogTitle>
+          </DialogHeader>
+          {open && (
+            <>
+              <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30">
+                {!urls[open.id] ? (
+                  <div className="py-16 text-center text-sm text-muted-foreground">{t("loading")}</div>
+                ) : isPhoto(open) ? (
+                  <img src={urls[open.id]} alt={open.name} className="mx-auto max-h-[70dvh] w-full object-contain" />
+                ) : isPdf(open) ? (
+                  <iframe src={urls[open.id]} title={open.name} className="h-[70dvh] w-full border-0" />
+                ) : (
+                  <div className="py-16 text-center text-sm text-muted-foreground">{t("noPreviewForFile")}</div>
+                )}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                {canDelete && (
+                  <Button variant="ghost" onClick={() => void remove(open)}>
+                    <Trash2 className="me-1 h-4 w-4 text-destructive" /> {t("delete")}
+                  </Button>
+                )}
+                <Button variant="outline" onClick={() => void download(open)}>
+                  <Download className="me-1 h-4 w-4" /> {t("download")}
+                </Button>
+                <Button onClick={() => setOpenId(null)}>{t("close")}</Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 
