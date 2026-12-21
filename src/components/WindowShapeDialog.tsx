@@ -12,6 +12,8 @@ import {
   defaultInner,
   fanCellWidth,
   familyOf,
+  georgianOf,
+  GEORGIAN_MAX,
   layoutOf,
   roundPanelH,
   shapeOf,
@@ -72,6 +74,44 @@ export function WindowThumb({ line, onClick, size = 34 }: { line: QuoteLine; onC
 }
 
 const numIn = "h-9 w-24 rounded-md border border-input bg-field focus:bg-card px-2 text-sm tabular-nums";
+
+/** Georgian bars: panes across and down in each sash, with − / +. Shown when the line has Georgian. */
+function GeorgianEditor({ value, auto, onChange, tq }: { value: { across: number; down: number }; auto: boolean; onChange: (g: WindowShape["georgian"]) => void; tq: (k: QuoteTKey) => string }) {
+  const step = (k: "across" | "down", d: number) => {
+    const v = Math.min(GEORGIAN_MAX[k], Math.max(1, value[k] + d));
+    onChange({ ...value, [k]: v });
+  };
+  const row = (k: "across" | "down", label: string) => (
+    <div className="flex items-center gap-2 text-sm">
+      <span className="w-20">{label}</span>
+      <Button type="button" variant="outline" size="sm" className="h-9 w-9 px-0" data-georgian-minus={k} disabled={value[k] <= 1} onClick={() => step(k, -1)}>
+        −
+      </Button>
+      <span className="w-8 text-center text-base font-semibold tabular-nums" data-georgian-value={k}>
+        {value[k]}
+      </span>
+      <Button type="button" variant="outline" size="sm" className="h-9 w-9 px-0" data-georgian-plus={k} disabled={value[k] >= GEORGIAN_MAX[k]} onClick={() => step(k, 1)}>
+        +
+      </Button>
+    </div>
+  );
+  return (
+    <div className="space-y-2 rounded-md border p-2" data-shape-georgian>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium">{tq("georgianPanes")}</span>
+        {auto ? (
+          <span className="text-xs text-muted-foreground">{tq("georgianAuto")}</span>
+        ) : (
+          <button type="button" className="text-xs text-muted-foreground underline" data-georgian-reset onClick={() => onChange(undefined)}>
+            {tq("georgianBackToAuto")}
+          </button>
+        )}
+      </div>
+      {row("across", tq("georgianAcross"))}
+      {row("down", tq("georgianDown"))}
+    </div>
+  );
+}
 
 function Seg<T extends string | number>({ value, options, onChange, name }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; name: string }) {
   return (
@@ -508,6 +548,9 @@ export function WindowShapeDialog({
                     <input type="checkbox" className="h-4 w-4" checked={!!sh.opensOut} onChange={(e) => set({ opensOut: e.target.checked || undefined })} />
                     {tq("shapeOpensOut")}
                   </label>
+                )}
+                {line.georgian && (
+                  <GeorgianEditor value={georgianOf(draft)} auto={!sh.georgian} onChange={(g) => set({ georgian: g })} tq={tq} />
                 )}
                 {!hasTurn && (
                   <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} width={line.width} sashes={panelSashes} />

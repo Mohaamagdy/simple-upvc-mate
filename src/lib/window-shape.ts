@@ -44,6 +44,12 @@ export interface WindowShape {
    * fixed pane turned on its side). The sashes share the rest of the width.
    */
   side?: SidePanel;
+  /**
+   * Georgian bars (جورجيه), drawn only when the line has them: panes across and
+   * down in every sash's glass. Not set: worked out from the sash's size
+   * (see georgianDefault).
+   */
+  georgian?: { across?: number; down?: number };
   /** Old form of a round fan (saved briefly): read as a fixed pane with the fan in it. */
   roundFan?: { size: number; v: "top" | "bottom"; side: "left" | "right" | "center" };
 }
@@ -128,6 +134,8 @@ export interface DrawRow {
   sliding?: boolean;
   /** Sliding: a glazing bar in every sash, mm from the row's top. */
   bar?: number;
+  /** The row of the opening sashes (not a fixed panel above / below). */
+  main?: boolean;
   /** `stack`: the column is split top to bottom (a side column with a fan cell). */
   cols: { w: number; pane: Pane; stack?: { h: number; pane: Pane }[] }[];
 }
@@ -139,6 +147,8 @@ export interface WindowLayout {
   arch?: { rise: number; kind: "fixed" | "moving" };
   family: ShapeFamily;
   opensOut?: boolean;
+  /** Georgian bars: panes across and down in each glass of the opening row; fixed panels above / below get their own from their size. */
+  georgian?: { across: number; down: number };
 }
 
 /** Problems with a line's shape, as i18n keys (see QUOTE_T). Blocking ones make a wrong drawing. */
@@ -158,9 +168,28 @@ export type ShapeProblem =
   | "shapeSideTooWide"
   | "shapePanelWidthsSum"
   | "shapeBarOff"
-  | "shapeFixedNoSize";
+  | "shapeFixedNoSize"
+  | "shapeTooSmall";
 
-type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes">>;
+type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes" | "georgian">>;
+
+/** Georgian bars: the most panes across and down a glass can take. */
+export const GEORGIAN_MAX = { across: 6, down: 8 } as const;
+
+/**
+ * Georgian panes for a glass of this size (mm): about 30 cm wide and 35 cm
+ * tall each (a 1200 × 1200 sliding window: 2 × 3; 1200 × 1500: 2 × 4).
+ */
+export function georgianDefault(glassW: number, glassH: number): { across: number; down: number } {
+  const c = (v: number, hi: number) => Math.min(hi, Math.max(1, Math.round(v)));
+  return { across: c(glassW / 300, 4), down: c(glassH / 350, 6) };
+}
+
+/** Roughly what the frame and sash take off a sash's size to leave its glass (mm). */
+const GLASS_OFF_W = 120, GLASS_OFF_H = 230;
+
+/** A size under this (mm) is almost surely typed in cm (200 × 120 for 2 × 1.2 m). */
+export const MIN_SIZE_MM = 300;
 
 const clampInt = (n: unknown, lo: number, hi: number, dflt: number) => {
   const v = Math.round(Number(n));
@@ -176,6 +205,7 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
   const fam = familyOf(l.type);
   const sh = shapeOf(l);
   if (!(l.width > 0) || !(l.height > 0)) return ["shapeNoSize"];
+  if (l.width < MIN_SIZE_MM || l.height < MIN_SIZE_MM) out.push("shapeTooSmall");
   if (fam === "custom") out.push("shapeCustom");
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
   if (HINGED.includes(fam) && n === 1 && !sh.hinge) out.push("shapeHingeUnset");
@@ -336,13 +366,35 @@ export function layoutOf(l: LineLike): WindowLayout {
   // The lines a fixed panel can follow: the columns of the row next to it.
   const sashWidths = stackedTilt ? [W] : main.cols.map((c) => c.w);
   if (usePanels && above) rows.push(panelRow(W, above, sashWidths));
+  main.main = true;
   if (stackedTilt) {
     // Tilt sashes one above the other (the usual): one row per sash, full width.
-    for (const h of splitWidths(mainH, n, sh.heights)) rows.push({ h, cols: [{ w: W, pane: { kind: "tilt" } }] });
+    for (const h of splitWidths(mainH, n, sh.heights)) rows.push({ h, main: true, cols: [{ w: W, pane: { kind: "tilt" } }] });
   } else rows.push(main);
   if (usePanels && below) rows.push(panelRow(W, below, sashWidths));
-  return { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
+  const out: WindowLayout = { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
+  if (l.georgian) out.georgian = georgianOf(l, out);
+  return out;
 }
+
+/**
+ * The Georgian panes of a line's opening sashes: the saved counts, else worked
+ * out from its first sash's size. Fixed panels above / below get theirs from
+ * their own size when drawn.
+ */
+export function georgianOf(l: LineLike, win: WindowLayout = layoutOfPlain(l)): { across: number; down: number } {
+  const g = shapeOf(l).georgian;
+  const mainRow = win.rows.find((r) => r.main) ?? win.rows[0];
+  const col = mainRow?.cols.find((c) => c.pane.kind !== "fan") ?? mainRow?.cols[0];
+  const d = georgianDefault(Math.max(1, (col?.w ?? win.W) - GLASS_OFF_W), Math.max(1, (mainRow?.h ?? win.H) - GLASS_OFF_H));
+  return {
+    across: clampInt(g?.across, 1, GEORGIAN_MAX.across, d.across),
+    down: clampInt(g?.down, 1, GEORGIAN_MAX.down, d.down),
+  };
+}
+
+/** The layout without the Georgian part (so georgianOf can measure it). */
+const layoutOfPlain = (l: LineLike) => layoutOf({ ...l, georgian: false });
 
 /** The straight height printed under the full height (العدل), when the line has a دوران. */
 export function straightOf(l: LineLike): number | null {
@@ -367,6 +419,8 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.below && Number(sh.below.h) > 0) out.below = sh.below;
   if (Number(sh.straight) > 0) out.straight = Number(sh.straight);
   if (sh.side && Number(sh.side.w) > 0) out.side = sh.side;
+  const ga = Number(sh.georgian?.across), gd = Number(sh.georgian?.down);
+  if (ga > 0 || gd > 0) out.georgian = { ...(ga > 0 ? { across: Math.round(ga) } : {}), ...(gd > 0 ? { down: Math.round(gd) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 

@@ -1,4 +1,4 @@
-import type { Pane, WindowLayout } from "./window-shape";
+import { georgianDefault, type Pane, type WindowLayout } from "./window-shape";
 
 /**
  * Draws a window as an SVG string (0059): frame, sashes, opening marks,
@@ -13,6 +13,9 @@ import type { Pane, WindowLayout } from "./window-shape";
  *   sash in a sash  a casement with a small casement in its top part, each
  *             with its own lines and handle; fixed glass under the small one
  *   fixed     a small dashed cross
+ *
+ * Georgian bars (جورجيه): a grid of thin profile bars across each glass,
+ * as many panes as the line says (or worked out from the glass's size).
  */
 
 /** Frame colour from the profile colour's name. */
@@ -114,6 +117,14 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
     const ly = !wide ? Math.min(cy + r + 11, gy + gh - 3) : cy + 3;
     if (!compact) out.push(`<text x="${f1(lx)}" y="${f1(ly)}" font-size="9" text-anchor="${!wide ? "middle" : h.side === "right" ? "end" : "start"}" fill="${blue}" font-family="Cairo, Arial, sans-serif">${o.fanWord ?? "Fan"} ${Number(h.size)}</text>`);
   };
+  /** Georgian bars across a glass: `c` panes across and down, else worked out from the glass's size. */
+  const bars = (g: { gx: number; gy: number; gw: number; gh: number }, c?: { across: number; down: number }) => {
+    if (!win.georgian || g.gw <= 0 || g.gh <= 0) return;
+    const n = c ?? georgianDefault(g.gw / s, g.gh / s);
+    const b = Math.max(compact ? 0.6 : 1.6, 20 * s);
+    for (let i = 1; i < n.across; i++) rect(g.gx + (g.gw * i) / n.across - b / 2, g.gy, b, g.gh, fill, glassClip);
+    for (let j = 1; j < n.down; j++) rect(g.gx, g.gy + (g.gh * j) / n.down - b / 2, g.gw, b, fill, glassClip);
+  };
   const arrow = (a: number, b: number, cy: number) => {
     ln(a, cy, b, cy, blue, dash);
     const d = b > a ? -1 : 1, k = compact ? 2.5 : 6, kk = compact ? 2 : 5;
@@ -189,6 +200,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
       order.forEach((i) => {
         const { x1, x2 } = sashes[i];
         const g = ring(x1, top, x2 - x1, bot - top, S);
+        bars(g, row.main ? win.georgian : undefined);
         if (row.bar) {
           // The glazing bar: across the glass only, inside the sash.
           const by = Y(yAt + row.bar);
@@ -219,9 +231,10 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
         xAt += c.w;
         const p = c.pane, w = x2 - x1, h = bot - top, cx = x1 + w / 2;
         /** A fixed pane (glass, cross, round hole) or a square fan cell. */
-        const fixedPane = (p: Pane, x1: number, x2: number, top: number, bot: number) => {
+        const fixedPane = (p: Pane, x1: number, x2: number, top: number, bot: number, own = false) => {
           const w = x2 - x1, h = bot - top, cx = x1 + w / 2, cy = top + h / 2;
           rect(x1, top, w, h, glass, glassClip);
+          if (p.kind === "fixed" && !p.hole && win.family !== "custom") bars({ gx: x1, gy: top, gw: w, gh: h }, own && row.main ? win.georgian : undefined);
           hole(x1, top, w, h, p.hole);
           if (p.kind === "fixed" && win.family === "custom" && !compact)
             out.push(`<text x="${f1(cx)}" y="${f1(cy + 6)}" font-size="16" font-weight="700" text-anchor="middle" fill="#B45309" font-family="Cairo, Arial, sans-serif">${o.customWord ?? "?"}</text>`);
@@ -251,9 +264,10 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             yy += cell.h;
           });
         } else if (p.kind === "fixed" || p.kind === "fan") {
-          fixedPane(p, x1, x2, top, bot);
+          fixedPane(p, x1, x2, top, bot, true);
         } else {
           const g = ring(x1, top, w, h, S);
+          bars(g, row.main ? win.georgian : undefined);
           /** Hinge-side corners to the middle of the handle side; small hinge marks on the hinge side. */
           const sideLines = (gg: { gx: number; gy: number; gw: number; gh: number }, hr: boolean, st: string, hy1: number, hy2: number, hingeX: number) => {
             const hx = hr ? gg.gx + gg.gw : gg.gx, kx = hr ? gg.gx : gg.gx + gg.gw;
