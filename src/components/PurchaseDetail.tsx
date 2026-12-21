@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Printer, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, Printer, Trash2, Undo2 } from "lucide-react";
 import { getState, useStore } from "@/lib/store";
 import {
   addPurchaseAttachment,
@@ -8,7 +8,10 @@ import {
   deletePurchase,
   deleteSupplierPayment,
   removeSupplierAllocation,
+  approvePurchase,
+  unapprovePurchase,
 } from "@/lib/db";
+import { runApproval, useIsMoney } from "@/components/PendingApprovals";
 import { useLang, useT } from "@/lib/i18n";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
@@ -32,10 +35,17 @@ export function BillView({ id }: { id: string }) {
   const t = useT();
   const lang = useLang();
   const purchases = useStore((s) => s.purchases);
+  const pendingPurchases = useStore((s) => s.pendingPurchases);
   const suppliers = useStore((s) => s.suppliers);
   const accounts = useStore((s) => s.accounts);
-  const allPayments = useStore((s) => s.supplierPayments);
-  const purchase = purchases.find((p) => p.id === id) ?? null;
+  const confirmedPayments = useStore((s) => s.supplierPayments);
+  const pendingPayments = useStore((s) => s.pendingSupplierPayments);
+  // Its payments, approved or waiting (0075); only approved ones count in "paid".
+  const allPayments = useMemo(() => [...confirmedPayments, ...pendingPayments], [confirmedPayments, pendingPayments]);
+  const purchase = purchases.find((p) => p.id === id) ?? pendingPurchases.find((p) => p.id === id) ?? null;
+  const isPending = purchase?.status === "pending";
+  const money = useIsMoney();
+  const [stageBusy, setStageBusy] = useState(false);
 
   const payments = useMemo(
     () => allPayments.filter((p) => p.purchaseId === id),
@@ -87,6 +97,13 @@ export function BillView({ id }: { id: string }) {
     }
   };
 
+  const stage = async (fn: () => Promise<void>, ok: string, ask?: string) => {
+    if (ask && !(await confirmDialog(ask))) return;
+    setStageBusy(true);
+    await runApproval(fn, ok, t);
+    setStageBusy(false);
+  };
+
   const attachments = purchase.attachments ?? [];
   const remaining = purchase.total - purchase.paid;
 
@@ -123,6 +140,28 @@ export function BillView({ id }: { id: string }) {
         subtitle={fmtDate(purchase.date)}
         action={
           <div className="flex flex-wrap gap-2">
+            {isPending && money && (
+              <Button variant="outline" asChild>
+                <Link to="/bills/new" search={{ edit: purchase.id }}>
+                  <Pencil className="me-1 h-4 w-4" /> {t("apEdit")}
+                </Link>
+              </Button>
+            )}
+            {isPending && money && (
+              <Button disabled={stageBusy} data-approve-bill onClick={() => void stage(() => approvePurchase(purchase.id), t("apApproved"))}>
+                <Check className="me-1 h-4 w-4" /> {t("apApprove")}
+              </Button>
+            )}
+            {!isPending && isPartner && st.twoStage && !purchase.isOpening && (
+              <Button
+                variant="outline"
+                disabled={stageBusy}
+                data-unapprove-bill
+                onClick={() => void stage(() => unapprovePurchase(purchase.id), t("apUnapproved"), t("apUnapproveBillConfirm"))}
+              >
+                <Undo2 className="me-1 h-4 w-4" /> {t("apUnapprove")}
+              </Button>
+            )}
             <Button variant="outline" asChild>
               <Link to="/bills">{t("backToBills")}</Link>
             </Button>
@@ -132,6 +171,11 @@ export function BillView({ id }: { id: string }) {
           </div>
         }
       />
+      {isPending && (
+        <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50/70 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-bill-pending>
+          {t("apPendingBillBanner")}
+        </div>
+      )}
       <div className="mb-3 flex flex-wrap gap-2 text-sm text-muted-foreground">
         {purchase.invoiceNo && (
           <span dir="auto">
@@ -206,7 +250,10 @@ export function BillView({ id }: { id: string }) {
                   <span className="text-xs text-muted-foreground max-md:col-start-1 max-md:row-start-2 md:border-s md:px-3 md:py-3 md:text-sm">
                     {p.accountId ? (accounts.find((a) => a.id === p.accountId)?.name ?? "—") : t("noAccount")}
                   </span>
-                  <span className="font-semibold tabular-nums text-success max-md:col-start-2 max-md:row-start-1 md:border-s md:px-3 md:py-3">{fmtMoney(p.amount)}</span>
+                  <span className={`font-semibold tabular-nums max-md:col-start-2 max-md:row-start-1 md:border-s md:px-3 md:py-3 ${p.status === "pending" ? "text-amber-700 dark:text-amber-400" : "text-success"}`}>
+                    {fmtMoney(p.amount)}
+                    {p.status === "pending" && <span className="ms-1 text-[11px] font-semibold">({t("apPendingTag")})</span>}
+                  </span>
                   <div className="flex shrink-0 items-center justify-center max-md:col-start-2 max-md:row-start-2 md:border-s md:py-1.5">
                     {p.voucherNo ? (
                       <Button
@@ -237,7 +284,7 @@ export function BillView({ id }: { id: string }) {
           )}
           {/* A new payment. */}
           <div className="rounded-b-lg border-t bg-muted/20 p-4" data-add-payment>
-            {advanceLeft > 0.005 && remaining > 0.005 && (
+            {!isPending && advanceLeft > 0.005 && remaining > 0.005 && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-card p-2.5 text-sm">
                 <span className="text-muted-foreground">{t("advanceAvailable")}: {fmtMoney(advanceLeft)}</span>
                 <Button size="sm" variant="outline" data-apply-advance onClick={() => setApplying(true)}>

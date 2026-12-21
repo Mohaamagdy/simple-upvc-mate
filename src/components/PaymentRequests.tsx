@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Check, Eye, X } from "lucide-react";
+import { Check, Eye, Pencil, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
-import { reviewPayment } from "@/lib/db";
+import { deletePayment, reviewPayment, updatePendingPayment } from "@/lib/db";
+import { confirmDialog } from "@/lib/confirm";
+import { EditPendingPayment, runApproval } from "@/components/PendingApprovals";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import type { Payment } from "@/lib/types";
 import { AccountSelect } from "@/components/AccountSelect";
@@ -39,7 +41,9 @@ export function PaymentRequestRow({
   const orders = useStore((s) => s.orders);
   const customers = useStore((s) => s.customers);
   const [mode, setMode] = useState<"idle" | "confirm" | "reject">("idle");
-  const [accountId, setAccountId] = useState<string | null>(null);
+  // A collection a partner / accountant recorded already says where the money is (0075).
+  const [accountId, setAccountId] = useState<string | null>(payment.accountId ?? null);
+  const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -127,6 +131,24 @@ export function PaymentRequestRow({
         )}
         <PaymentFilesButton target={{ paymentId: payment.id }} />
         {pending && canReview && mode === "idle" && (
+          <>
+            <Button size="icon" variant="ghost" aria-label={t("apEdit")} title={t("apEdit")} onClick={() => setEditing(true)}>
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t("delete")}
+              title={t("delete")}
+              onClick={async () => {
+                if (await confirmDialog(t("apDeleteConfirm"))) await runApproval(() => deletePayment(payment.id), t("delete"), t);
+              }}
+            >
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </>
+        )}
+        {pending && canReview && mode === "idle" && (
           <div className="flex gap-1.5">
             <Button size="sm" onClick={() => setMode("confirm")}>
               <Check className="h-4 w-4 me-1" /> {t("confirmPayment")}
@@ -160,6 +182,12 @@ export function PaymentRequestRow({
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setMode("idle")}>{t("cancel")}</Button>
         </div>
       )}
+      <EditPendingPayment
+        target={editing ? payment : null}
+        onClose={() => setEditing(false)}
+        save={(p) => updatePendingPayment(payment.id, p)}
+        accountLabel={t("receivedIn")}
+      />
     </li>
   );
 }

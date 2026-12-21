@@ -546,6 +546,10 @@ export interface Purchase {
   vat?: number;
   createdAt: string;
   attachments?: PurchaseAttachment[];
+  /** pending = recorded, waiting for approval (0075); posts nothing until approved. */
+  status?: "pending" | "approved";
+  approvedBy?: string | null;
+  approvedAt?: string | null;
 }
 
 export interface SupplierPayment {
@@ -562,6 +566,11 @@ export interface SupplierPayment {
   voucherNo?: number | null;
   /** Groups the parts of one payment spread over several invoices. */
   batchId?: string | null;
+  /** pending = recorded, waiting for approval (0075); counts nowhere until confirmed. */
+  status?: "pending" | "confirmed";
+  createdBy?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
 }
 
 /** Part of a customer's advance applied to one of his jobs (0072). Moves no money. */
@@ -821,6 +830,12 @@ export interface AppState {
   payments: Payment[];
   /** Pending and rejected payments (sales-recorded). Never summed. */
   paymentRequests: Payment[];
+  /** Two stages are on (0075): supplier invoices and payments wait for approval. */
+  twoStage: boolean;
+  /** Supplier invoices recorded but not approved yet (0075): they count nowhere. */
+  pendingPurchases: Purchase[];
+  /** Supplier payments recorded but not approved yet (0075): they count nowhere. */
+  pendingSupplierPayments: SupplierPayment[];
   accounts: Account[];
   /** Cash counts, newest first. */
   cashCounts: CashCount[];

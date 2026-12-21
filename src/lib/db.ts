@@ -232,6 +232,10 @@ const mapSupplierPayment = (r: any): SupplierPayment => ({
   accountId: r.account_id ?? null,
   voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
   batchId: r.batch_id ?? null,
+  status: r.status === "pending" ? "pending" : "confirmed",
+  createdBy: r.created_by ?? null,
+  approvedBy: r.approved_by ?? null,
+  approvedAt: r.approved_at ?? null,
 });
 
 const mapAllocation = (r: any): PaymentAllocation => ({
@@ -536,6 +540,9 @@ async function refreshForTechnician(): Promise<void> {
     stocktakes: [],
     payments: [],
     paymentRequests: [],
+    twoStage: false,
+    pendingPurchases: [],
+    pendingSupplierPayments: [],
     accounts: [],
     cashCounts: [],
     closedMonths: [],
@@ -588,7 +595,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -632,6 +639,9 @@ export async function refreshAll(): Promise<void> {
     selectAll("supplier_payment_allocations", "date"),
     // Proof files on payments (0073): tolerant the same way.
     selectAll("payment_attachments", "uploaded_at"),
+    // Two stages (0075): the column is there once the database has it. Until
+    // then everything is saved approved, as before.
+    supabase.from("supplier_payments").select("status").limit(1),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -706,7 +716,11 @@ export async function refreshAll(): Promise<void> {
     closeSnapshot: (r.close_snapshot as JobCloseSnapshot | null) ?? null,
   }));
 
-  const supplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
+  const twoStage = !stageProbe.error;
+  // Only APPROVED invoices and payments are real (0075); the rest wait in their own lists.
+  const allSupplierPayments = (sPays.data ?? []).map(mapSupplierPayment);
+  const supplierPayments = allSupplierPayments.filter((p) => p.status !== "pending");
+  const pendingSupplierPayments = allSupplierPayments.filter((p) => p.status === "pending");
   const paidByPurchase = new Map<string, number>();
   for (const sp of supplierPayments) {
     if (!sp.purchaseId) continue;
@@ -743,7 +757,7 @@ export async function refreshAll(): Promise<void> {
     pAttsByPurchase.set(a.purchase_id, list);
   }
 
-  const purchases: Purchase[] = (purch.data ?? []).map((r: any) => ({
+  const allPurchases: Purchase[] = (purch.data ?? []).map((r: any) => ({
     id: r.id,
     supplierId: r.supplier_id,
     date: r.date,
@@ -757,7 +771,12 @@ export async function refreshAll(): Promise<void> {
     vat: Number(r.vat ?? 0),
     createdAt: r.created_at,
     attachments: pAttsByPurchase.get(r.id) ?? [],
+    status: r.status === "pending" ? "pending" : "approved",
+    approvedBy: r.approved_by ?? null,
+    approvedAt: r.approved_at ?? null,
   }));
+  const purchases = allPurchases.filter((p) => p.status !== "pending");
+  const pendingPurchases = allPurchases.filter((p) => p.status === "pending");
 
   const catRows = cats.data ?? [];
   const expenseCategories = catRows
@@ -812,6 +831,9 @@ export async function refreshAll(): Promise<void> {
     jobItems: (inv.data ?? []).map(mapInventory).filter((i) => i.perJob),
     purchases,
     supplierPayments,
+    twoStage,
+    pendingPurchases,
+    pendingSupplierPayments,
     paymentAllocations,
     supplierPaymentAllocations,
     paymentAttachments,
@@ -1473,6 +1495,7 @@ export async function addPayment(p: NewPayment): Promise<string> {
   const { data, error } = await supabase.from("payments").insert({
     order_id: p.orderId, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
+    ...pendingIfTwoStage(),
   }).select("id").single();
   fail(error);
   await refreshAll();
@@ -1527,6 +1550,7 @@ export async function addReferrerPayment(p: {
     p_account: p.accountId,
     p_note: p.note,
     p_splits: p.splits.filter((x) => x.amount > 0).map((x) => ({ order_id: x.orderId, amount: x.amount })),
+    ...(getState().twoStage ? { p_pending: true } : {}),
   });
   fail(error);
   await refreshAll();
@@ -1547,6 +1571,7 @@ export async function addCustomerAdvance(p: { customerId: string; amount: number
   const { data, error } = await supabase.from("payments").insert({
     customer_id: p.customerId, order_id: null, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
+    ...pendingIfTwoStage(),
   }).select("id").single();
   fail(error);
   await refreshAll();
@@ -1576,6 +1601,7 @@ export async function addSupplierAdvance(p: { supplierId: string; amount: number
   const { data, error } = await supabase.from("supplier_payments").insert({
     supplier_id: p.supplierId, purchase_id: null, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
+    ...pendingIfTwoStage(),
   }).select("id").single();
   fail(error);
   await refreshAll();
@@ -1701,11 +1727,107 @@ export async function addPurchase(p: NewPurchase): Promise<string> {
       invoice_no: (p.invoiceNo ?? "").trim(),
       discount: p.discount ?? 0,
       vat: p.vat ?? 0,
+      ...(getState().twoStage ? { pending: true } : {}),
     },
   });
   fail(error);
   await refreshAll();
   return data as string;
+}
+
+/** The lines of an invoice as add_purchase / update_pending_purchase take them. */
+const purchaseItemsJson = (items: PurchaseItem[]) =>
+  items.map((it) => ({
+    item_id: it.orderId || it.jobNote || it.expenseCategory ? null : it.itemId,
+    order_id: it.orderId ?? null,
+    ref_item_id: it.orderId ? (it.refItemId ?? null) : null,
+    description: it.description ?? "",
+    job_note: it.orderId ? "" : (it.jobNote ?? "").trim(),
+    expense_category: it.orderId || it.jobNote?.trim() ? "" : (it.expenseCategory ?? "").trim(),
+    quantity: it.quantity,
+    price: it.price,
+  }));
+
+// ---------- two stages (0075) ----------
+
+/** New money and invoices wait for approval once the database has two stages. */
+function pendingIfTwoStage(): { status?: "pending" } {
+  return getState().twoStage ? { status: "pending" } : {};
+}
+
+/** A pending invoice written again (nothing had posted). */
+export async function updatePendingPurchase(id: string, p: NewPurchase) {
+  const { error } = await supabase.rpc("update_pending_purchase", {
+    p_purchase: id,
+    p_supplier: p.supplierId,
+    p_date: p.date,
+    p_total: p.total,
+    p_notes: p.notes,
+    p_items: purchaseItemsJson(p.items),
+    p_extra: { invoice_no: (p.invoiceNo ?? "").trim(), discount: p.discount ?? 0, vat: p.vat ?? 0 },
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/** Approve an invoice: its goods enter stock at its price, advances apply. */
+export async function approvePurchase(id: string) {
+  const { error } = await supabase.rpc("approve_purchase", { p_purchase: id });
+  fail(error);
+  await refreshAll();
+}
+
+/** Partners: take an approval back; stock and applied advances come back. */
+export async function unapprovePurchase(id: string) {
+  const { error } = await supabase.rpc("unapprove_purchase", { p_purchase: id });
+  fail(error);
+  await refreshAll();
+}
+
+/** Approve a supplier payment (and the other parts of the same voucher). */
+export async function approveSupplierPayment(id: string) {
+  const { error } = await supabase.rpc("approve_supplier_payment", { p_payment: id });
+  fail(error);
+  await refreshAll();
+}
+
+export async function unapproveSupplierPayment(id: string) {
+  const { error } = await supabase.rpc("unapprove_supplier_payment", { p_payment: id });
+  fail(error);
+  await refreshAll();
+}
+
+/** Approve a collection: it enters the account it was recorded in, and gets its receipt number. */
+export async function approvePayment(id: string, accountId: string) {
+  await reviewPayment(id, { approve: true, accountId });
+}
+
+export async function unapprovePayment(id: string) {
+  const { error } = await supabase.rpc("unapprove_payment", { p_payment: id });
+  fail(error);
+  await refreshAll();
+}
+
+/** A pending supplier payment changed before approval. One part only. */
+export async function updatePendingSupplierPayment(id: string, p: { amount: number; date: string; note: string; accountId: string | null }) {
+  const { error } = await supabase
+    .from("supplier_payments")
+    .update({ amount: p.amount, date: p.date, note: p.note, account_id: p.accountId })
+    .eq("id", id)
+    .eq("status", "pending");
+  fail(error);
+  await refreshAll();
+}
+
+/** A pending collection changed before approval. */
+export async function updatePendingPayment(id: string, p: { amount: number; date: string; note: string; accountId: string | null }) {
+  const { error } = await supabase
+    .from("payments")
+    .update({ amount: p.amount, date: p.date, note: p.note, account_id: p.accountId })
+    .eq("id", id)
+    .eq("status", "pending");
+  fail(error);
+  await refreshAll();
 }
 
 /** A waiting cost line ("احمد — الشروق") now has its order: move it onto that job. */
@@ -1729,6 +1851,7 @@ export async function addSupplierPayment(p: Omit<SupplierPayment, "id">, opts: {
     purchase_id: p.purchaseId, amount: p.amount, date: p.date, note: p.note,
     account_id: p.accountId ?? null,
     ...(p.batchId ? { batch_id: p.batchId } : {}),
+    ...pendingIfTwoStage(),
   }).select("id").single();
   fail(error);
   if (opts.refresh !== false) await refreshAll();

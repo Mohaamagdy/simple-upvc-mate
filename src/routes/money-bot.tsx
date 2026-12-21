@@ -525,7 +525,10 @@ function MoneyBotPage() {
         }
         await refreshAll();
         if (first) print = { doc: "supplier", id: first };
-        undo = { t: "supplierPayments", ids: getState().supplierPayments.filter((x) => x.batchId === batchId).map((x) => x.id) };
+        undo = {
+          t: "supplierPayments",
+          ids: [...getState().supplierPayments, ...getState().pendingSupplierPayments].filter((x) => x.batchId === batchId).map((x) => x.id),
+        };
         const left = openPurchases(getState(), d.supplierId!).reduce((a, p) => a + p.total - p.paid, 0);
         result = fill(tm("r_supplier"), { amount: fmtMoney(d.amount), name: name(st.suppliers, d.supplierId), left: fmtMoney(left) });
         break;
@@ -763,6 +766,12 @@ function MoneyBotPage() {
       else if (print.doc === "receipt") undo = { t: "payment", id: print.id };
       else if (print.doc === "custody") undo = { t: "transfer", id: print.id };
       else if (print.doc === "advance") undo = { t: "advance", id: print.id };
+    }
+    // Two stages (0075): collections, supplier payments and invoices wait for approval;
+    // they get their receipt / voucher number then, so there is nothing to print yet.
+    if (getState().twoStage && (d.kind === "collect" || d.kind === "supplier" || d.kind === "purchase")) {
+      if (print && (print.doc === "receipt" || print.doc === "supplier")) print = undefined;
+      result = `${result} ${tm("r_waitsApproval")}`;
     }
     if (undo && undoKey) {
       const entry: UndoEntry = { key: id, kind: d.kind, label: result, at: new Date().toISOString(), ref: undo };

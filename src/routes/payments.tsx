@@ -18,6 +18,7 @@ import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { PaymentViewDialog, type PaymentViewRef } from "@/components/PaymentView";
+import { PendingSupplierPayments } from "@/components/PendingApprovals";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -173,6 +174,10 @@ function Payments() {
           </ul>
         </>
       )}
+
+      <div className="mt-6">
+        <PendingSupplierPayments onView={(id) => setView({ kind: "out", id })} />
+      </div>
 
       <h2 className="mt-6 mb-3 font-semibold">{t("collections")}</h2>
       {collections.length === 0 ? (

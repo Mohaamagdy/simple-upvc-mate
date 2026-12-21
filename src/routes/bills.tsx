@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
 import { pendingJobLines } from "@/lib/finance";
+import { PendingBills } from "@/components/PendingApprovals";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -98,6 +99,8 @@ function Bills() {
           </Button>
         }
       />
+
+      <PendingBills />
 
       <div className="card-surface mb-4 flex flex-wrap items-end gap-2 p-3" data-bills-filters>
         <select className={selectCls} value={search.supplier ?? ""} data-filter="supplier" onChange={(e) => set({ supplier: e.target.value || undefined })}>

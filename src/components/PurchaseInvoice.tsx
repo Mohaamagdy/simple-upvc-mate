@@ -8,6 +8,7 @@ import {
   addPurchaseAttachment,
   addSupplierPayment,
   refreshAll,
+  updatePendingPurchase,
 } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
 import { QUOTE_T } from "@/lib/i18n-quote";
@@ -157,12 +158,27 @@ function ItemCell({
   );
 }
 
+/** A saved invoice line back as a table row, to edit an invoice that waits for approval. */
+function rowFromItem(it: PurchaseItem, inventory: InventoryItem[]): LineRow {
+  const base = blankRow(STOCK);
+  if (it.orderId) return { ...base, dest: it.orderId, text: it.description ?? "", quantity: it.quantity, price: it.price };
+  if ((it.jobNote ?? "").trim()) return { ...base, dest: PENDING, jobNote: it.jobNote ?? "", text: it.description ?? "", quantity: it.quantity, price: it.price };
+  if ((it.expenseCategory ?? "").trim())
+    return { ...base, dest: OVERHEAD, category: it.expenseCategory ?? "", text: it.description ?? "", quantity: it.quantity, price: it.price };
+  const item = inventory.find((i) => i.id === it.itemId);
+  if (item && isBar(item)) {
+    const len = barMetres(item);
+    return { ...base, itemId: it.itemId ?? "", text: item.name, quantity: it.quantity, price: 0, inM: false, len, ppm: len > 0 ? it.price / len : 0 };
+  }
+  return { ...base, itemId: it.itemId ?? "", text: item?.name ?? "", quantity: it.quantity, price: it.price };
+}
+
 /**
  * A supplier invoice as a table: every line goes to stock (the usual case),
  * a registered job, or a job not registered yet. Discount and 14% VAT (tax
  * invoice only) sit under the table; the supplier is remembered.
  */
-export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: string }) {
+export function PurchaseInvoiceForm({ initialSupplier, editId }: { initialSupplier?: string; editId?: string }) {
   const t = useT();
   const navigate = useNavigate();
   const suppliers = useStore((s) => s.suppliers);
@@ -188,6 +204,9 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
   const [notes, setNotes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  // Editing an invoice that waits for approval (0075): it is written again as a whole.
+  const editing = useStore((s) => (editId ? (s.pendingPurchases.find((p) => p.id === editId) ?? null) : null));
+  const [loadedEdit, setLoadedEdit] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const lang = useLang();
@@ -198,9 +217,23 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
 
   const itemOf = (id: string) => inventory.find((i) => i.id === id);
 
+  // The invoice being edited fills the form once.
+  useEffect(() => {
+    if (!editing || loadedEdit) return;
+    setLoadedEdit(true);
+    setSupplierId(editing.supplierId);
+    setDate(editing.date);
+    setInvoiceNo(editing.invoiceNo ?? "");
+    setNotes(editing.notes ?? "");
+    setDiscount(editing.discount ?? 0);
+    setTaxInvoice((editing.vat ?? 0) > 0);
+    setManualTotal(editing.items.length ? 0 : editing.total);
+    setRows([...editing.items.map((it) => rowFromItem(it, inventory)), blankRow(STOCK)]);
+  }, [editing, loadedEdit, inventory]);
+
   // The supplier asked for in the link, else the last one used (the store may still be loading).
   useEffect(() => {
-    if (supplierId || suppliers.length === 0) return;
+    if (editId || supplierId || suppliers.length === 0) return;
     const last = typeof localStorage !== "undefined" ? localStorage.getItem(LAST_SUPPLIER) : null;
     const pick = [initialSupplier, last].find((x) => x && suppliers.some((s) => s.id === x)) ?? suppliers.find((s) => s.kind !== "service")?.id ?? "";
     chooseSupplier(pick);
@@ -348,6 +381,27 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
     const allNotes = [notes.trim(), ...odd].filter(Boolean).join("\n");
 
     setBusy(true);
+    if (editId) {
+      try {
+        await updatePendingPurchase(editId, {
+          supplierId,
+          date,
+          total,
+          notes: allNotes,
+          invoiceNo,
+          discount: items.length ? totals.discount : 0,
+          vat: items.length ? totals.vat : 0,
+          items,
+        });
+        toast.success(t("apSavedPending"));
+        void navigate({ to: "/bills/$id", params: { id: editId } });
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const purchaseId = await addPurchase({
         supplierId,
@@ -366,7 +420,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
       }
       if (paid > 0) await addSupplierPayment({ purchaseId, amount: paid, date, note: "", accountId });
       for (const f of files) await addPurchaseAttachment(purchaseId, f);
-      toast.success(t("save"));
+      toast.success(getState().twoStage ? t("apSavedPending") : t("save"));
       void navigate({ to: "/bills/$id", params: { id: purchaseId } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -383,7 +437,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
         ))}
       </datalist>
       <PageHeader
-        title={t("addPurchase")}
+        title={editId ? t("apEditBill") : t("addPurchase")}
         action={
           <Button variant="outline" asChild>
             <Link to="/bills">{t("backToBills")}</Link>
@@ -765,6 +819,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
           <div className="grid items-start gap-4 md:grid-cols-2">
             <Section title={t("paymentAndNotes")} data-sec="payment">
             <div className="space-y-3">
+              {!editId && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>{t("paid")}</Label>
@@ -772,6 +827,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
                 </div>
                 <AccountSelect label={t("paidFrom")} value={accountId} onChange={setAccountId} />
               </div>
+              )}
               <div>
                 <Label>{t("notes")}</Label>
                 <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -824,7 +880,8 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
             </div>
           </div>
 
-          {/* The supplier's own file, when there is one. */}
+          {/* The supplier's own file, when there is one (an edited invoice keeps its files on its page). */}
+          {!editId && (
           <Section
             title={t("breakdown")}
             hint={t("breakdownHint")}
@@ -856,6 +913,7 @@ export function PurchaseInvoiceForm({ initialSupplier }: { initialSupplier?: str
               </ul>
             )}
           </Section>
+          )}
         </div>
         <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center justify-between gap-3 border-t-2 border-border bg-card px-4 py-3 shadow-[0_-6px_16px_-8px_rgba(0,0,0,0.15)]">
           <div className="text-sm">

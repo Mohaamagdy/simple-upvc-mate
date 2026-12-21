@@ -1,16 +1,25 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { History, MessageCircle, Printer } from "lucide-react";
+import { Check, History, MessageCircle, Printer, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { useLang, useT, type TKey } from "@/lib/i18n";
-import { fetchPaymentLog, type PaymentLogRaw } from "@/lib/db";
+import {
+  approvePayment,
+  approveSupplierPayment,
+  fetchPaymentLog,
+  unapprovePayment,
+  unapproveSupplierPayment,
+  type PaymentLogRaw,
+} from "@/lib/db";
 import { buildPaymentLog } from "@/lib/payment-log";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { printReceipt } from "@/lib/print-docs";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { shareOf, waLink } from "@/lib/money-extras";
 import { PaymentFilesStrip } from "@/components/AttachmentsPanel";
+import { runApproval } from "@/components/PendingApprovals";
+import { confirmDialog } from "@/lib/confirm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -58,7 +67,13 @@ export function PaymentViewDialog({
         null)
       : null;
   const outPay =
-    target?.kind === "out" ? (s.supplierPayments.find((p) => p.id === target.id) ?? null) : null;
+    target?.kind === "out"
+      ? (s.supplierPayments.find((p) => p.id === target.id) ??
+        s.pendingSupplierPayments.find((p) => p.id === target.id) ??
+        null)
+      : null;
+  const money = profile?.role === "partner" || profile?.role === "accountant";
+  const [stageBusy, setStageBusy] = useState(false);
 
   const [raw, setRaw] = useState<PaymentLogRaw | null>(null);
   const [logError, setLogError] = useState(false);
@@ -93,7 +108,7 @@ export function PaymentViewDialog({
     return o.status === "quotation" ? `${o.number} (${t("quoteDeposit")})` : o.number;
   };
   const billRef = (id: string | null | undefined) => {
-    const b = s.purchases.find((x) => x.id === id);
+    const b = s.purchases.find((x) => x.id === id) ?? s.pendingPurchases.find((x) => x.id === id);
     if (!b) return "—";
     return b.invoiceNo
       ? `${t("pvBill")} #${b.invoiceNo}`
@@ -140,18 +155,49 @@ export function PaymentViewDialog({
           return s.customers.find((c) => c.id === cid)?.name ?? "—";
         })()
       : (() => {
-          const bill = s.purchases.find((b) => b.id === outPay?.purchaseId);
+          const bill =
+            s.purchases.find((b) => b.id === outPay?.purchaseId) ??
+            s.pendingPurchases.find((b) => b.id === outPay?.purchaseId);
           const sid = bill?.supplierId ?? outPay?.supplierId;
           return s.suppliers.find((x) => x.id === sid)?.name ?? "—";
         })();
 
+  const isPendingPay = (inPay ?? outPay)?.status === "pending";
   const status = inPay
     ? inPay.status === "pending"
-      ? t("paymentStatusPending")
+      ? t("apPendingTag")
       : inPay.status === "rejected"
         ? t("paymentStatusRejected")
         : t("pvConfirmedStatus")
-    : null;
+    : outPay
+      ? outPay.status === "pending"
+        ? t("apPendingTag")
+        : s.twoStage
+          ? t("apApprovedTag")
+          : null
+      : null;
+  // Approve here when the payment says where the money is; a sales one is approved from its row (account first).
+  const canApprove = money && isPendingPay && (!!outPay || !!inPay?.accountId);
+  const canUnapprove =
+    isPartner && s.twoStage && !isPendingPay && (inPay?.status === "confirmed" || !!outPay);
+  const stage = async (fn: () => Promise<void>, ok: string, ask?: string) => {
+    if (ask && !(await confirmDialog(ask))) return;
+    setStageBusy(true);
+    await runApproval(fn, ok, t);
+    setStageBusy(false);
+  };
+  const approve = () =>
+    void stage(
+      () =>
+        inPay ? approvePayment(inPay.id, inPay.accountId!) : approveSupplierPayment(outPay!.id),
+      t("apApproved"),
+    );
+  const unapprove = () =>
+    void stage(
+      () => (inPay ? unapprovePayment(inPay.id) : unapproveSupplierPayment(outPay!.id)),
+      t("apUnapproved"),
+      t("apUnapprovePayConfirm"),
+    );
 
   const docNo = inPay ? inPay.receiptNo : outPay?.voucherNo;
   const canPrint = !!docNo && (!inPay || inPay.status === "confirmed");
@@ -183,12 +229,11 @@ export function PaymentViewDialog({
   const title = target.kind === "in" ? t("pvReceiptIn") : t("pvVoucherOut");
   const jobRef = target.kind === "in" ? orderRef(inPay?.orderId) : billRef(outPay?.purchaseId);
   const typeLine = isAdvance ? t("advancePayment") : fill(t("pvOnJob"), { ref: jobRef });
-  const statusTone =
-    inPay?.status === "pending"
-      ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-      : inPay?.status === "rejected"
-        ? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200"
-        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200";
+  const statusTone = isPendingPay
+    ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+    : inPay?.status === "rejected"
+      ? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200"
+      : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200";
   const amountTone = target.kind === "in" ? "text-success" : "text-destructive";
 
   return (
@@ -217,14 +262,34 @@ export function PaymentViewDialog({
                   {party} · {ltr(fmtDate(pay.date))} · {typeLine}
                 </p>
               </DialogHeader>
-              {canPrint && (
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={wa}>
-                    <MessageCircle className="me-1 h-4 w-4" /> WhatsApp
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={print}>
-                    <Printer className="me-1 h-4 w-4" /> {t("print")}
-                  </Button>
+              {(canPrint || canApprove || canUnapprove) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {canApprove && (
+                    <Button size="sm" disabled={stageBusy} onClick={approve} data-approve-payment>
+                      <Check className="me-1 h-4 w-4" /> {t("apApprove")}
+                    </Button>
+                  )}
+                  {canUnapprove && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={stageBusy}
+                      onClick={unapprove}
+                      data-unapprove-payment
+                    >
+                      <Undo2 className="me-1 h-4 w-4" /> {t("apUnapprove")}
+                    </Button>
+                  )}
+                  {canPrint && (
+                    <Button variant="outline" size="sm" onClick={wa}>
+                      <MessageCircle className="me-1 h-4 w-4" /> WhatsApp
+                    </Button>
+                  )}
+                  {canPrint && (
+                    <Button variant="outline" size="sm" onClick={print}>
+                      <Printer className="me-1 h-4 w-4" /> {t("print")}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -258,7 +323,9 @@ export function PaymentViewDialog({
                       target.kind === "in" ? t("receivedIn") : t("paidFrom"),
                       accountName(pay.accountId),
                     )}
-                    {inPay?.createdBy ? row(t("recordedBy"), userName(inPay.createdBy)) : null}
+                    {(inPay ?? outPay)?.createdBy
+                      ? row(t("recordedBy"), userName((inPay ?? outPay)!.createdBy ?? null))
+                      : null}
                     {pay.note ? row(t("notes"), pay.note) : null}
                     {inPay?.status === "rejected" && inPay.rejectionReason
                       ? row(t("rejectionReasonPrompt"), inPay.rejectionReason)
