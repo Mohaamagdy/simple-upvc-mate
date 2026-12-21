@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins, ReceiptText } from "lucide-react";
+import { Plus, Trash2, Edit2, FileText, Receipt, HandCoins, ReceiptText, MoreHorizontal } from "lucide-react";
 import { AdvanceDialog } from "@/components/AdvancePayments";
 import { PartyReceipts } from "@/components/PartyReceipts";
 import { useStore } from "@/lib/store";
@@ -15,6 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -100,13 +106,13 @@ function Suppliers() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filtered.map((c) => {
             const st = stats(c.id);
             return (
-              <div key={c.id} className="card-surface p-4" data-supplier={c.name}>
+              <div key={c.id} className="card-surface min-w-0 p-4" data-supplier={c.name}>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="font-semibold truncate">
                       {c.name}
                       {c.kind === "service" && (
@@ -116,10 +122,32 @@ function Suppliers() {
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {c.phone} • {c.address}
+                      {[c.phone, c.address].filter(Boolean).join(" • ")}
                     </div>
                   </div>
-                  <div className="flex gap-1 shrink-0">
+                  {/* Phones: edit and delete sit in a menu; the other actions are labelled buttons below. */}
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" size="icon" className="md:hidden h-11 w-11 shrink-0" aria-label={t("actions")} data-supplier-menu={c.name}>
+                        <MoreHorizontal className="h-5 w-5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        className="min-h-11"
+                        onSelect={() => {
+                          setEditing(c);
+                          setOpen(true);
+                        }}
+                      >
+                        <Edit2 className="h-4 w-4 me-2" /> {t("edit")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem className="min-h-11 text-destructive" onSelect={() => remove(c.id)}>
+                        <Trash2 className="h-4 w-4 me-2" /> {t("delete")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <div className="hidden md:flex gap-1 shrink-0">
                     <Button variant="ghost" size="icon" title={t("bills")} aria-label={t("bills")} asChild>
                       <Link to="/bills" search={{ supplier: c.id }} data-open-bills={c.name}>
                         <Receipt className="h-4 w-4" />
@@ -160,6 +188,8 @@ function Suppliers() {
                     <Button
                       variant="ghost"
                       size="icon"
+                      aria-label={t("edit")}
+                      title={t("edit")}
                       onClick={() => {
                         setEditing(c);
                         setOpen(true);
@@ -170,13 +200,15 @@ function Suppliers() {
                     <Button
                       variant="ghost"
                       size="icon"
+                      aria-label={t("delete")}
+                      title={t("delete")}
                       onClick={() => remove(c.id)}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 mt-4 text-xs">
+                <div className="grid grid-cols-3 gap-2 mt-4 text-xs [&>div]:min-w-0">
                   <div>
                     <div className="text-muted-foreground">{t("totalPurchases")}</div>
                     <div className="font-semibold text-sm">{fmtMoney(st.total)}</div>
@@ -189,8 +221,26 @@ function Suppliers() {
                   </div>
                   <BalanceCell value={st.remaining} creditLabel="stOurCredit" />
                 </div>
+                <div className="mt-3 grid grid-cols-2 gap-2 md:hidden">
+                  <Button variant="secondary" className="h-11" asChild>
+                    <Link to="/bills" search={{ supplier: c.id }}>
+                      <Receipt className="h-4 w-4 me-1.5" /> {t("bills")}
+                    </Link>
+                  </Button>
+                  <Button variant="secondary" className="h-11" onClick={() => setVouchersFor(c.id)}>
+                    <ReceiptText className="h-4 w-4 me-1.5" /> {t("supplierVouchersTitle")}
+                  </Button>
+                  <Button variant="secondary" className="h-11" onClick={() => setAdvanceFor(c.id)}>
+                    <HandCoins className="h-4 w-4 me-1.5" /> {t("advancePayment")}
+                  </Button>
+                  <Button variant="secondary" className="h-11" asChild>
+                    <Link to="/statement/$kind/$id" params={{ kind: "supplier", id: c.id }}>
+                      <FileText className="h-4 w-4 me-1.5" /> {t("printStatement")}
+                    </Link>
+                  </Button>
+                </div>
                 {c.notes && (
-                  <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2">
+                  <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2 break-words">
                     {c.notes}
                   </div>
                 )}

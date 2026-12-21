@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Bot, FileText, Plus, Trash2, Edit2 } from "lucide-react";
+import { Bot, FileText, Plus, Trash2, Edit2, MoreHorizontal } from "lucide-react";
 import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
@@ -26,6 +26,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -182,7 +188,7 @@ function Customers() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filtered.map((c) => {
             const st = stats(c.id);
             const stage: CustomerStage = c.stage ?? "lead";
@@ -190,11 +196,11 @@ function Customers() {
             return (
               <div
                 key={c.id}
-                className="card-surface cursor-pointer p-4 transition-shadow hover:shadow-md"
+                className="card-surface min-w-0 cursor-pointer p-4 transition-shadow hover:shadow-md"
                 onClick={() => setViewId(c.id)}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {c.customerNo && (
                         <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">
@@ -209,7 +215,33 @@ function Customers() {
                       {[c.mobile, c.address].filter(Boolean).join(" • ")}
                     </div>
                   </div>
-                  <div className="flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                  {/* Phones: edit and delete sit in a menu; statement and bot are labelled buttons below. */}
+                  <div className="md:hidden shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="outline" size="icon" className="h-11 w-11" aria-label={t("actions")} data-customer-menu={c.id}>
+                          <MoreHorizontal className="h-5 w-5" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuItem
+                          className="min-h-11"
+                          onSelect={() => {
+                            setEditing(c);
+                            setOpen(true);
+                          }}
+                        >
+                          <Edit2 className="h-4 w-4 me-2" /> {t("edit")}
+                        </DropdownMenuItem>
+                        {isPartner && (
+                          <DropdownMenuItem className="min-h-11 text-destructive" onSelect={() => remove(c.id)}>
+                            <Trash2 className="h-4 w-4 me-2" /> {t("delete")}
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                  <div className="hidden md:flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     {isMoneyUser && (
                       <Button variant="ghost" size="icon" asChild aria-label={t("printStatement")} title={t("printStatement")}>
                         <Link to="/statement/$kind/$id" params={{ kind: "customer", id: c.id }} data-open-statement={c.id}>
@@ -256,7 +288,7 @@ function Customers() {
                 </div>
 
                 {(st.count > 0 || st.lines > 0) && (
-                  <div className="grid grid-cols-4 gap-2 mt-3 text-xs">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-xs [&>div]:min-w-0">
                     <div>
                       <div className="text-muted-foreground">{t("totalOrders")}</div>
                       <div className="font-semibold text-sm">{st.count}</div>
@@ -272,8 +304,29 @@ function Customers() {
                     <BalanceCell value={st.remaining} />
                   </div>
                 )}
+                {(isMoneyUser || aiOn) && (
+                  <div
+                    className={`mt-3 grid gap-2 md:hidden ${isMoneyUser && aiOn ? "grid-cols-2" : "grid-cols-1"}`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {isMoneyUser && (
+                      <Button variant="secondary" className="h-11" asChild>
+                        <Link to="/statement/$kind/$id" params={{ kind: "customer", id: c.id }}>
+                          <FileText className="h-4 w-4 me-1.5" /> {t("printStatement")}
+                        </Link>
+                      </Button>
+                    )}
+                    {aiOn && (
+                      <Button variant="secondary" className="h-11" asChild>
+                        <Link to="/art-bot" search={{ customer: c.id }}>
+                          <Bot className="h-4 w-4 me-1.5" /> {t("askBot")}
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                )}
                 {c.notes && (
-                  <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2">
+                  <div className="mt-3 text-xs text-muted-foreground border-t border-border pt-2 break-words">
                     {c.notes}
                   </div>
                 )}
