@@ -348,6 +348,36 @@ export function PaymentFilesButton({ target, size = "icon" }: { target: PaymentF
   );
 }
 
+/** A payment's files laid out in a page (the payment's read-only view), same rights as the paperclip. */
+export function PaymentFilesPanel({ target }: { target: PaymentFileTarget }) {
+  const t = useT();
+  const { profile } = useAuth();
+  const all = useStore((s) => s.paymentAttachments);
+  const files = useMemo(
+    () =>
+      all.filter((a) =>
+        "paymentId" in target ? a.paymentId === target.paymentId : a.supplierPaymentId === target.supplierPaymentId,
+      ),
+    [all, target],
+  );
+  const canAdd = useCanAttach(target);
+  const canDelete = profile?.role === "partner";
+  return (
+    <AttachmentsPanel
+      files={files}
+      emptyText={t("noPaymentFiles")}
+      onAdd={
+        canAdd
+          ? async (picked) => {
+              for (const f of picked) await addPaymentAttachment(target, f);
+            }
+          : undefined
+      }
+      onDelete={canDelete ? (f) => deletePaymentAttachment(f as PaymentAttachment) : undefined}
+    />
+  );
+}
+
 /** An optional "transfer screenshot" picker for the forms that record a payment. */
 export function ProofPicker({ files, onChange }: { files: File[]; onChange: (f: File[]) => void }) {
   const t = useT();

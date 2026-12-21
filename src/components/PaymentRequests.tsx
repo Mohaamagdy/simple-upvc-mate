@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Eye, X } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
@@ -26,9 +26,12 @@ export function useIsMoneyUser() {
 export function PaymentRequestRow({
   payment,
   showOrder = false,
+  onOpen,
 }: {
   payment: Payment;
   showOrder?: boolean;
+  /** Opens the payment read-only (payments page). */
+  onOpen?: () => void;
 }) {
   const t = useT();
   const canReview = useIsMoneyUser();
@@ -117,6 +120,11 @@ export function PaymentRequestRow({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+        {onOpen && (
+          <Button size="icon" variant="ghost" title={t("pvOpen")} aria-label={t("pvOpen")} onClick={onOpen} data-open-payment>
+            <Eye className="h-4 w-4" />
+          </Button>
+        )}
         <PaymentFilesButton target={{ paymentId: payment.id }} />
         {pending && canReview && mode === "idle" && (
           <div className="flex gap-1.5">

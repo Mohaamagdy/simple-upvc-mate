@@ -2461,3 +2461,66 @@ export async function custodyAccountFor(person: string): Promise<string> {
   await refreshAll();
   return data!.id as string;
 }
+
+/**
+ * Everything that happened to one payment, for its read-only view.
+ * `base` comes from the rows any money user may read (who recorded it, who
+ * confirmed it, its deductions, its files). `audit` (partners only, audit_log)
+ * adds edits and removals. No new table or function: what each role already reads.
+ */
+export type PaymentLogRaw = {
+  row: { created_at: string | null; created_by: string | null; reviewed_at?: string | null; reviewed_by?: string | null; status?: string } | null;
+  allocations: { id: string; target: string; amount: number; date: string; created_at: string | null; created_by: string | null }[];
+  files: { id: string; name: string; uploaded_at: string | null; uploaded_by: string | null }[];
+  audit: { id: number; at: string; actor: string | null; table_name: string; row_id: string | null; action: string; old_row: Record<string, unknown> | null; new_row: Record<string, unknown> | null }[];
+};
+
+export async function fetchPaymentLog(kind: "in" | "out", id: string, withAudit: boolean): Promise<PaymentLogRaw> {
+  const table = kind === "in" ? "payments" : "supplier_payments";
+  const allocTable = kind === "in" ? "payment_allocations" : "supplier_payment_allocations";
+  const targetCol = kind === "in" ? "order_id" : "purchase_id";
+  const fileCol = kind === "in" ? "payment_id" : "supplier_payment_id";
+  const [row, allocs, files, audit] = await Promise.all([
+    supabase
+      .from(table)
+      .select(kind === "in" ? "created_at, created_by, reviewed_at, reviewed_by, status" : "created_at, created_by")
+      .eq("id", id)
+      .maybeSingle(),
+    supabase.from(allocTable).select(`id, ${targetCol}, amount, date, created_at, created_by`).eq("payment_id", id),
+    supabase.from("payment_attachments").select("id, name, uploaded_at, uploaded_by").eq(fileCol, id),
+    withAudit
+      ? supabase
+          .from("audit_log")
+          .select("id, at, actor, table_name, row_id, action, old_row, new_row")
+          .in("table_name", [table, allocTable, "payment_attachments"])
+          .or(
+            [
+              `row_id.eq.${id}`,
+              `new_row->>payment_id.eq.${id}`,
+              `old_row->>payment_id.eq.${id}`,
+              `new_row->>supplier_payment_id.eq.${id}`,
+              `old_row->>supplier_payment_id.eq.${id}`,
+            ].join(","),
+          )
+          .order("at")
+          .limit(500)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  fail(row.error);
+  fail(allocs.error);
+  fail(files.error);
+  // The full log is extra: if it can't be read, the rest still shows.
+  return {
+    row: (row.data as any) ?? null,
+    allocations: ((allocs.data ?? []) as any[]).map((r) => ({
+      id: r.id,
+      target: r[targetCol],
+      amount: Number(r.amount),
+      date: r.date,
+      created_at: r.created_at ?? null,
+      created_by: r.created_by ?? null,
+    })),
+    files: (files.data ?? []) as any[],
+    audit: audit.error ? [] : ((audit.data ?? []) as any[]),
+  };
+}

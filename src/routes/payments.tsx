@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent, type SyntheticEvent } from "react";
 import { ArrowDownLeft, ArrowUpRight, MessageCircle, Plus, Printer, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
@@ -17,6 +17,7 @@ import { isSold } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
+import { PaymentViewDialog, type PaymentViewRef } from "@/components/PaymentView";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +57,20 @@ function Payments() {
   };
   const [collectOpen, setCollectOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  // Pressing a row opens that payment read-only, with its log and files.
+  const [view, setView] = useState<PaymentViewRef | null>(null);
+  const rowProps = (ref: PaymentViewRef) => ({
+    className: "border-t border-border cursor-pointer hover:bg-muted/40",
+    tabIndex: 0,
+    title: t("pvOpen"),
+    "data-payment-row": ref.id,
+    onClick: () => setView(ref),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === "Enter" && e.target === e.currentTarget) setView(ref);
+    },
+  });
+  // The buttons on a row (and the dialogs they open) keep their own job.
+  const stop = (e: SyntheticEvent) => e.stopPropagation();
 
   const customerName = (orderId: string | null, customerId?: string | null) => {
     if (!orderId) {
@@ -153,7 +168,7 @@ function Payments() {
           </h2>
           <ul className="space-y-2">
             {pendingRequests.map((p) => (
-              <PaymentRequestRow key={p.id} payment={p} showOrder />
+              <PaymentRequestRow key={p.id} payment={p} showOrder onOpen={() => setView({ kind: "in", id: p.id })} />
             ))}
           </ul>
         </>
@@ -179,7 +194,7 @@ function Payments() {
             </thead>
             <tbody>
               {collections.map((p) => (
-                <tr key={p.id} className="border-t border-border">
+                <tr key={p.id} {...rowProps({ kind: "in", id: p.id })}>
                   <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
                   <td className="p-3 font-medium">{customerName(p.orderId, p.customerId)}</td>
                   <td className="p-3 text-muted-foreground">
@@ -189,7 +204,7 @@ function Payments() {
                   <td className="p-3 font-semibold text-success">
                     +{fmtMoney(p.amount)}
                   </td>
-                  <td className="p-3">
+                  <td className="p-3" onClick={stop} onKeyDown={stop}>
                     <div className="flex items-center gap-1">
                       {p.receiptNo && (
                         <Button
@@ -244,7 +259,7 @@ function Payments() {
             </thead>
             <tbody>
               {paidOut.map((p) => (
-                <tr key={p.id} className="border-t border-border">
+                <tr key={p.id} {...rowProps({ kind: "out", id: p.id })}>
                   <td className="p-3 text-muted-foreground">{fmtDate(p.date)}</td>
                   <td className="p-3 font-medium">{supplierName(p.purchaseId, p.supplierId)}</td>
                   <td className="p-3 text-muted-foreground">
@@ -254,7 +269,7 @@ function Payments() {
                   <td className="p-3 font-semibold text-destructive">
                     −{fmtMoney(p.amount)}
                   </td>
-                  <td className="p-3 whitespace-nowrap">
+                  <td className="p-3 whitespace-nowrap" onClick={stop} onKeyDown={stop}>
                     {p.voucherNo ? (
                       <Button
                         size="icon"
@@ -290,6 +305,7 @@ function Payments() {
 
       <CollectDialog open={collectOpen} setOpen={setCollectOpen} />
       <PaySupplierDialog open={payOpen} setOpen={setPayOpen} />
+      <PaymentViewDialog target={view} onClose={() => setView(null)} />
     </div>
   );
 }
