@@ -13,6 +13,7 @@ import { dueRows, installmentsLeft, liquidity, obligationCategory, thisMonth } f
 import { LiquidityCard } from "@/components/LiquidityCard";
 import { AccountSelect } from "@/components/AccountSelect";
 import { EmptyState, PageHeader } from "@/components/ui-bits";
+import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -128,7 +129,63 @@ function Obligations() {
           <EmptyState>{tm("o_empty")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface mt-4 overflow-x-auto">
+        <>
+        {/* Phones: one card per commitment. */}
+        <div className="mt-4 flex flex-col gap-2 md:hidden" data-obligation-cards>
+          {all.map((o) => {
+            const r = rowFor(o.id);
+            const n = installmentsLeft(o);
+            const left = n !== null && r && r.left <= 0.005 ? Math.max(0, n - 1) : n;
+            return (
+              <div key={o.id} data-obligation-card={o.name} className={`card-surface flex flex-col gap-2 p-3 ${o.active ? "" : "opacity-50"}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">{o.name}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{tm(`ok_${o.kind}`)}</span>
+                    </div>
+                    {o.notes && <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{o.notes}</div>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-bold" dir="ltr">{fmtMoney(o.amount)}</span>
+                    <RowMenu
+                      items={[
+                        { label: tm("o_edit"), icon: <Pencil className="me-2 h-4 w-4" />, onSelect: () => edit(o) },
+                        ...(profile?.role === "partner"
+                          ? [{ label: tm("o_delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => remove(o.id), destructive: true }]
+                          : []),
+                      ]}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+                  <span>
+                    {tm("o_dueDay")} {o.dueDay}
+                  </span>
+                  <span>{left === null ? "—" : fill(tm("o_nLeft"), { n: left, end: o.endMonth ?? "" })}</span>
+                </div>
+                {r && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">{fill(tm("o_thisMonth"), { month })}</span>
+                    {r.left <= 0.005 ? (
+                      <span className="text-emerald-600">{tm("o_paid")}</span>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {fmtMoney(r.left)} · {fmtDate(r.dueDate)}
+                        </span>
+                        <Button size="sm" variant="outline" className="h-9" onClick={() => setPaying({ id: o.id, amount: r.left, accountId: o.accountId, date: todayISO() })}>
+                          <HandCoins className="me-1 h-4 w-4" /> {tm("o_pay")}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="card-surface mt-4 hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -198,6 +255,7 @@ function Obligations() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>

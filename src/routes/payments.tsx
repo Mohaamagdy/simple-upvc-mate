@@ -19,7 +19,8 @@ import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
 import { PaymentViewDialog, type PaymentViewRef } from "@/components/PaymentView";
 import { PendingSupplierPayments } from "@/components/PendingApprovals";
-import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
+import { PageHeader, StatCard, EmptyState, MobileStats } from "@/components/ui-bits";
+import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -142,7 +143,15 @@ function Payments() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <MobileStats
+        items={[
+          { label: t("totalCollections"), value: fmtMoney(totalIn), tone: "success" },
+          { label: t("supplierPayments"), value: fmtMoney(totalOut), tone: "warning" },
+          { label: t("receivables"), value: fmtMoney(owedByCustomers) },
+          { label: t("payables"), value: fmtMoney(owedToSuppliers), tone: "destructive" },
+        ]}
+      />
+      <div className="hidden md:grid md:grid-cols-4 gap-3">
         <StatCard label={t("totalCollections")} value={fmtMoney(totalIn)} tone="success" />
         <StatCard label={t("supplierPayments")} value={fmtMoney(totalOut)} tone="warning" />
         <StatCard
@@ -185,7 +194,36 @@ function Payments() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
+<>
+        {/* Phones: one card per payment; tap opens it. */}
+        <div className="flex flex-col gap-2 md:hidden" data-payment-cards="in">
+          {collections.map((p) => (
+            <div key={p.id} className="card-surface flex items-center gap-2 p-3">
+              <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setView({ kind: "in", id: p.id })} data-payment-card={p.id}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 font-semibold">{customerName(p.orderId, p.customerId)}</span>
+                  <span className="shrink-0 font-bold text-success">+{fmtMoney(p.amount)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {fmtDate(p.date)} · {accountName(p.accountId)}
+                  {p.note ? ` · ${p.note}` : ""}
+                </div>
+              </button>
+              {p.receiptNo && (
+                <Button size="icon" variant="outline" className="h-11 w-11 shrink-0" aria-label={t("printReceipt")} onClick={() => printReceipt(s, p, (k) => t(k as TKey), lang)}>
+                  <Printer className="h-4 w-4" />
+                </Button>
+              )}
+              <RowMenu
+                items={[
+                  ...(p.receiptNo ? [{ label: "WhatsApp", icon: <MessageCircle className="me-2 h-4 w-4" />, onSelect: () => wa({ doc: "receipt", id: p.id }) }] : []),
+                  { label: t("delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => deletePayment(p.id), destructive: true },
+                ]}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="card-surface hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -242,6 +280,7 @@ function Payments() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       <h2 className="mt-6 mb-3 font-semibold">{t("supplierPayments")}</h2>
@@ -250,7 +289,36 @@ function Payments() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
+<>
+        {/* Phones: one card per payment; tap opens it. */}
+        <div className="flex flex-col gap-2 md:hidden" data-payment-cards="out">
+          {paidOut.map((p) => (
+            <div key={p.id} className="card-surface flex items-center gap-2 p-3">
+              <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setView({ kind: "out", id: p.id })} data-payment-card={p.id}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 font-semibold">{supplierName(p.purchaseId, p.supplierId)}</span>
+                  <span className="shrink-0 font-bold text-destructive">−{fmtMoney(p.amount)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {fmtDate(p.date)} · {accountName(p.accountId)}
+                  {p.note ? ` · ${p.note}` : ""}
+                </div>
+              </button>
+              {p.voucherNo && (
+                <Button size="icon" variant="outline" className="h-11 w-11 shrink-0" aria-label={t("print")} onClick={() => printHtml(supplierVoucherHtml(s, p.voucherNo!, lang))}>
+                  <Printer className="h-4 w-4" />
+                </Button>
+              )}
+              <RowMenu
+                items={[
+                  ...(p.voucherNo ? [{ label: "WhatsApp", icon: <MessageCircle className="me-2 h-4 w-4" />, onSelect: () => wa({ doc: "supplier", id: p.id }) }] : []),
+                  { label: t("delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => deleteSupplierPayment(p.id), destructive: true },
+                ]}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="card-surface hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -306,6 +374,7 @@ function Payments() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       <CollectDialog open={collectOpen} setOpen={setCollectOpen} />

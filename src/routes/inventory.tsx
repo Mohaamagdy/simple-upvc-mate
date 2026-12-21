@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
+  Pencil,
   ClipboardCheck,
   Plus,
   Trash2,
@@ -23,6 +24,7 @@ import { reservedOf } from "@/lib/materials";
 import { profilesOf, quoteConfig } from "@/lib/quote";
 import { BAR, GENERAL, UNITS, barMetres, byCodeName, codeTaken, fmtQty, groupStock, isBar, stockProfiles, suggestCode, unitFor } from "@/lib/stock";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { RowMenu } from "@/components/RowMenu";
 import { useT, useLang } from "@/lib/i18n";
 import * as XLSX from "xlsx";
 import { confirmDialog } from "@/lib/confirm";
@@ -278,22 +280,18 @@ function Inventory() {
                               <div key={i.id} className="border-t border-border p-3 text-sm" data-item={i.name}>
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
-                                    <div className="font-medium">
-                                      {i.name}
-                                      {!i.counted && <NotCounted />}
-                                    </div>
-                                    <div className="text-xs text-muted-foreground" dir="ltr">
-                                      {[i.itemCode, i.brand].filter(Boolean).join(" · ") || "—"}
+                                    <div className="line-clamp-2 font-medium">{i.name}</div>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                      <span dir="ltr">{[i.itemCode, i.brand].filter(Boolean).join(" · ") || "—"}</span>
+                                      {!i.counted && <span className="whitespace-nowrap [&>span]:ms-0"><NotCounted /></span>}
                                     </div>
                                   </div>
-                                  <div className="flex shrink-0 gap-1">
-                                    <Button variant="ghost" size="sm" onClick={() => { setEditing(i); setOpen(true); }}>
-                                      {t("edit")}
-                                    </Button>
-                                    <Button variant="ghost" size="icon" onClick={() => remove(i.id)}>
-                                      <Trash2 className="h-4 w-4 text-destructive" />
-                                    </Button>
-                                  </div>
+                                  <RowMenu
+                                    items={[
+                                      { label: t("edit"), icon: <Pencil className="me-2 h-4 w-4" />, onSelect: () => { setEditing(i); setOpen(true); } },
+                                      { label: t("delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => remove(i.id), destructive: true },
+                                    ]}
+                                  />
                                 </div>
                                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
                                   <div>

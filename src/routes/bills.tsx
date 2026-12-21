@@ -1,14 +1,15 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
-import { FileText, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
+import { FileText, Plus, SlidersHorizontal } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
+import { EmptyState, MobileStats, PageHeader, StatCard } from "@/components/ui-bits";
 import { pendingJobLines } from "@/lib/finance";
 import { PendingBills } from "@/components/PendingApprovals";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 type Kind = "materials" | "service";
 type Status = "open" | "paid";
@@ -86,6 +87,53 @@ function Bills() {
   const monthFrom = ymd(new Date(now.getFullYear(), now.getMonth(), 1));
   const monthTo = ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0));
   const filtered = Object.keys(search).length > 0;
+  // Phones: the filters live in a sheet; its button counts the ones in use.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const activeFilters = [search.supplier, search.kind, search.status, search.from, search.to].filter(Boolean).length;
+  const filterControls = (
+    <>
+      <select className={selectCls} value={search.supplier ?? ""} data-filter="supplier" aria-label={t("allSuppliers")} onChange={(e) => set({ supplier: e.target.value || undefined })}>
+        <option value="">{t("allSuppliers")}</option>
+        {suppliers.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+      <select className={selectCls} value={search.kind ?? ""} data-filter="kind" aria-label={t("allKinds")} onChange={(e) => set({ kind: (e.target.value || undefined) as Kind | undefined })}>
+        <option value="">{t("allKinds")}</option>
+        <option value="materials">{t("kindMaterials")}</option>
+        <option value="service">{t("serviceTag")}</option>
+      </select>
+      <select className={selectCls} value={search.status ?? ""} data-filter="status" aria-label={t("allStatuses")} onChange={(e) => set({ status: (e.target.value || undefined) as Status | undefined })}>
+        <option value="">{t("allStatuses")}</option>
+        <option value="open">{t("billOpen")}</option>
+        <option value="paid">{t("billPaid")}</option>
+      </select>
+      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+        {t("from")}
+        <Input type="date" className="h-9 w-36" value={search.from ?? ""} data-filter="from" onChange={(e) => set({ from: e.target.value || undefined })} />
+      </label>
+      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+        {t("to")}
+        <Input type="date" className="h-9 w-36" value={search.to ?? ""} data-filter="to" onChange={(e) => set({ to: e.target.value || undefined })} />
+      </label>
+      <Button size="sm" variant="outline" data-filter="month" onClick={() => set({ from: monthFrom, to: monthTo })}>
+        {t("thisMonth")}
+      </Button>
+    </>
+  );
+  const waitingButton = (waiting.length > 0 || search.pending) && (
+    <Button
+      size="sm"
+      variant={search.pending ? "default" : "outline"}
+      data-filter="pending"
+      title={t("pendingCostsHint")}
+      onClick={() => set({ pending: search.pending ? undefined : true })}
+    >
+      {t("waitingLink")} ({waiting.length})
+    </Button>
+  );
 
   return (
     <div data-bills-page>
@@ -102,36 +150,8 @@ function Bills() {
 
       <PendingBills />
 
-      <div className="card-surface mb-4 flex flex-wrap items-end gap-2 p-3" data-bills-filters>
-        <select className={selectCls} value={search.supplier ?? ""} data-filter="supplier" onChange={(e) => set({ supplier: e.target.value || undefined })}>
-          <option value="">{t("allSuppliers")}</option>
-          {suppliers.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <select className={selectCls} value={search.kind ?? ""} data-filter="kind" onChange={(e) => set({ kind: (e.target.value || undefined) as Kind | undefined })}>
-          <option value="">{t("allKinds")}</option>
-          <option value="materials">{t("kindMaterials")}</option>
-          <option value="service">{t("serviceTag")}</option>
-        </select>
-        <select className={selectCls} value={search.status ?? ""} data-filter="status" onChange={(e) => set({ status: (e.target.value || undefined) as Status | undefined })}>
-          <option value="">{t("allStatuses")}</option>
-          <option value="open">{t("billOpen")}</option>
-          <option value="paid">{t("billPaid")}</option>
-        </select>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground">
-          {t("from")}
-          <Input type="date" className="h-9 w-36" value={search.from ?? ""} data-filter="from" onChange={(e) => set({ from: e.target.value || undefined })} />
-        </label>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground">
-          {t("to")}
-          <Input type="date" className="h-9 w-36" value={search.to ?? ""} data-filter="to" onChange={(e) => set({ to: e.target.value || undefined })} />
-        </label>
-        <Button size="sm" variant="outline" data-filter="month" onClick={() => set({ from: monthFrom, to: monthTo })}>
-          {t("thisMonth")}
-        </Button>
+      <div className="card-surface mb-4 hidden flex-wrap items-end gap-2 p-3 md:flex" data-bills-filters>
+        {filterControls}
         <Input
           className="h-9 min-w-[10rem] flex-1"
           placeholder={t("searchBills")}
@@ -139,17 +159,7 @@ function Bills() {
           data-filter="q"
           onChange={(e) => set({ q: e.target.value || undefined })}
         />
-        {(waiting.length > 0 || search.pending) && (
-          <Button
-            size="sm"
-            variant={search.pending ? "default" : "outline"}
-            data-filter="pending"
-            title={t("pendingCostsHint")}
-            onClick={() => set({ pending: search.pending ? undefined : true })}
-          >
-            {t("waitingLink")} ({waiting.length})
-          </Button>
-        )}
+        {waitingButton}
         {filtered && (
           <Button size="sm" variant="ghost" data-filter="clear" onClick={() => navigate({ search: {}, replace: true })}>
             {t("clearFilters")}
@@ -157,7 +167,53 @@ function Bills() {
         )}
       </div>
 
-      <div className="mb-4 grid grid-cols-3 gap-3">
+      {/* Phones: search, a filters button that opens a sheet, and the waiting chip. */}
+      <div className="mb-3 flex flex-col gap-2 md:hidden" data-bills-filters-mobile>
+        <div className="flex gap-2">
+          <Input
+            className="h-11 min-w-0 flex-1"
+            placeholder={t("searchBills")}
+            aria-label={t("searchBills")}
+            value={search.q ?? ""}
+            onChange={(e) => set({ q: e.target.value || undefined })}
+          />
+          <Button variant="outline" className="h-11 shrink-0" onClick={() => setSheetOpen(true)} data-open-filters>
+            <SlidersHorizontal className="me-1.5 h-4 w-4" />
+            {t("filter")}
+            {activeFilters > 0 ? ` (${activeFilters})` : ""}
+          </Button>
+        </div>
+        {waitingButton && <div className="flex flex-wrap gap-2">{waitingButton}</div>}
+      </div>
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-2xl md:hidden">
+          <SheetHeader className="flex-row items-center justify-between gap-2 space-y-0 text-start">
+            <SheetTitle>{t("filter")}</SheetTitle>
+          </SheetHeader>
+          <div className="mt-4 flex flex-col gap-3 [&_input]:h-11 [&_input]:w-full [&_label]:flex-col [&_label]:items-stretch [&_select]:h-11 [&_select]:w-full">
+            {filterControls}
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <Button variant="outline" className="h-11" onClick={() => navigate({ search: search.q ? { q: search.q } : {}, replace: true })}>
+              {t("clearFilters")}
+            </Button>
+            <Button className="h-11" onClick={() => setSheetOpen(false)}>
+              {t("done")}
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <div className="mb-3">
+        <MobileStats
+          items={[
+            { label: t("total"), value: fmtMoney(total) },
+            { label: t("paid"), value: fmtMoney(paid), tone: "success" },
+            { label: t("remaining"), value: fmtMoney(total - paid), tone: "warning" },
+          ]}
+        />
+      </div>
+      <div className="mb-4 hidden grid-cols-3 gap-3 md:grid">
         <StatCard label={t("total")} value={fmtMoney(total)} />
         <StatCard label={t("paid")} value={fmtMoney(paid)} tone="success" />
         <StatCard label={t("remaining")} value={fmtMoney(total - paid)} tone="warning" />
@@ -168,7 +224,64 @@ function Bills() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
+        <>
+        {/* Phones: one card per bill; the table stays on wider screens. */}
+        <div className="flex flex-col gap-2 md:hidden" data-bills-cards>
+          {rows.map((p) => {
+            const left = p.total - p.paid;
+            return (
+              <Link
+                key={p.id}
+                to="/bills/$id"
+                params={{ id: p.id }}
+                className="card-surface flex flex-col gap-2 p-3"
+                data-bill-card={p.id}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">{nameOf(p.supplierId)}</span>
+                      {kindOf(p.supplierId) === "service" && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t("serviceTag")}</span>
+                      )}
+                      {waitingBills.has(p.id) && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t("waitingLink")}</span>
+                      )}
+                      {p.isOpening && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t("openingBalanceTag")}</span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {fmtDate(p.date)}
+                      {p.invoiceNo && (
+                        <span dir="auto">
+                          {" · "}
+                          {t("invoiceNoShort")} {p.invoiceNo}
+                        </span>
+                      )}
+                      {(p.attachments ?? []).length > 0 && (
+                        <span className="ms-2 inline-flex items-center gap-0.5 align-middle">
+                          <FileText className="h-3 w-3" /> {(p.attachments ?? []).length}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 font-bold">{fmtMoney(p.total)}</div>
+                </div>
+                <div className="flex justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+                  <span>
+                    {t("paid")} <span className="font-semibold text-success">{fmtMoney(p.paid)}</span>
+                  </span>
+                  <span>
+                    {t("remaining")}{" "}
+                    <span className={`font-semibold ${left > 0.005 ? "text-destructive" : ""}`}>{fmtMoney(left)}</span>
+                  </span>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+        <div className="card-surface hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
@@ -228,6 +341,7 @@ function Bills() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

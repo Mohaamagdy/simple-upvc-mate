@@ -125,3 +125,36 @@ export function Section({ title, hint, action, flush = false, children, ...rest 
     </section>
   );
 }
+
+/**
+ * Phones only: the page's figures in one small card (the StatCards stay on wider screens,
+ * wrap them in `hidden md:grid`).
+ */
+export function MobileStats({
+  items,
+  cols,
+}: {
+  items: { label: string; value: string; tone?: "default" | "success" | "warning" | "destructive" }[];
+  cols?: 2 | 3 | 4;
+}) {
+  const tone: Record<string, string> = {
+    default: "text-foreground",
+    success: "text-success",
+    warning: "text-[color:var(--brand-gold)]",
+    destructive: "text-destructive",
+  };
+  const n = cols ?? (items.length >= 4 ? 2 : (items.length as 2 | 3));
+  const grid = n === 4 ? "grid-cols-4" : n === 3 ? "grid-cols-3" : "grid-cols-2";
+  return (
+    <div className={cn("card-surface grid gap-2 p-3 md:hidden", grid)} data-mobile-stats>
+      {items.map((it) => (
+        <div key={it.label} className="min-w-0">
+          <div className="truncate text-[11px] text-muted-foreground">{it.label}</div>
+          <div className={cn("truncate text-sm font-bold [font-variant-numeric:tabular-nums]", tone[it.tone ?? "default"])}>
+            {it.value}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

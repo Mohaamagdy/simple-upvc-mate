@@ -18,7 +18,8 @@ import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import { AccountSelect } from "@/components/AccountSelect";
-import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
+import { EmptyState, MobileStats, PageHeader, StatCard } from "@/components/ui-bits";
+import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -278,13 +279,21 @@ function Advances() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div className="mb-3">
+        <MobileStats
+          items={[
+            { label: t("advancesOutstanding"), value: fmtMoney(outstanding), tone: "warning" },
+            { label: t("openAdvances"), value: String(openCount) },
+          ]}
+        />
+      </div>
+      <div className="hidden md:grid md:grid-cols-4 gap-3 mb-4">
         <StatCard label={t("advancesOutstanding")} value={fmtMoney(outstanding)} tone="primary" />
         <StatCard label={t("openAdvances")} value={String(openCount)} />
       </div>
 
-      <div className="flex flex-wrap gap-3 items-end mb-4">
-        <div className="w-40">
+      <div className="mb-4 grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
+        <div className="min-w-0 md:w-40">
           <Label>{t("status")}</Label>
           <Select value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
@@ -295,7 +304,7 @@ function Advances() {
             </SelectContent>
           </Select>
         </div>
-        <div className="w-56">
+        <div className="min-w-0 md:w-56">
           <Label>{t("employee")}</Label>
           <Select value={empFilter} onValueChange={setEmpFilter}>
             <SelectTrigger><SelectValue /></SelectTrigger>
@@ -312,7 +321,55 @@ function Advances() {
       {list.length === 0 ? (
         <div className="card-surface"><EmptyState>{t("empty")}</EmptyState></div>
       ) : (
-        <div className="card-surface overflow-x-auto">
+        <>
+        {/* Phones: one card per advance. */}
+        <div className="flex flex-col gap-2 md:hidden" data-advance-cards>
+          {list.map((st) => {
+            const a = st.advance;
+            return (
+              <div key={a.id} className="card-surface flex flex-col gap-2 p-3" data-advance-card={a.advanceNo}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {empName(a.employeeId)}
+                      {a.isOpening && <span className="ms-2 text-xs font-normal text-muted-foreground">({t("openingBalanceTag")})</span>}
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      #{a.advanceNo} · {fmtDate(a.date)} · {methodText(a)}
+                    </div>
+                    {a.reason && <div className="line-clamp-2 text-xs text-muted-foreground">{a.reason}</div>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-bold">{fmtMoney(a.amount)}</span>
+                    <RowMenu
+                      items={[
+                        { label: t("print"), icon: <Printer className="me-2 h-4 w-4" />, onSelect: () => print(a.id) },
+                        { label: t("advanceStatement"), icon: <FileText className="me-2 h-4 w-4" />, onSelect: () => setDetailId(a.id) },
+                        ...(!st.settled ? [{ label: t("recordRepayment"), icon: <Banknote className="me-2 h-4 w-4" />, onSelect: () => openRepay(st) }] : []),
+                        { label: t("edit"), icon: <Pencil className="me-2 h-4 w-4" />, onSelect: () => openEdit(a) },
+                        ...(isPartner ? [{ label: t("delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => remove(st), destructive: true }] : []),
+                      ]}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+                  <span>
+                    {t("paid")} <span className="font-semibold text-success">{fmtMoney(st.cashRepaid + st.salaryRepaid)}</span>
+                  </span>
+                  <span>
+                    {t("remaining")}{" "}
+                    {st.settled ? (
+                      <span className="font-semibold text-success">{t("advanceSettled")}</span>
+                    ) : (
+                      <span className="font-semibold text-destructive">{fmtMoney(st.remaining)}</span>
+                    )}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="card-surface hidden overflow-x-auto md:block">
           <table className="w-full text-sm">
             <thead className="text-xs text-muted-foreground bg-muted/50">
               <tr>
@@ -375,6 +432,7 @@ function Advances() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {/* ---------- new / edit advance ---------- */}

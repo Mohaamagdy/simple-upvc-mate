@@ -18,6 +18,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { AuditLogCard } from "@/components/AuditLog";
+import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -187,7 +188,94 @@ function UsersCard() {
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Phones: one card per user, name first. */}
+      <div className="flex flex-col divide-y divide-border md:hidden" data-user-cards>
+        {users.map((u) => (
+          <div key={u.id} className={`flex flex-col gap-2 py-3 ${u.active ? "" : "opacity-60"}`} data-user-card={u.id}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-medium">
+                  {u.name}
+                  {u.id === profile?.id && <span className="ms-2 text-xs text-muted-foreground">•</span>}
+                </div>
+                <div className="truncate text-xs text-muted-foreground" dir="ltr">{emailToUsername(u.email)}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${
+                    u.active ? "bg-success/15 text-success" : "bg-destructive/10 text-destructive"
+                  }`}
+                >
+                  {t(u.active ? "userActive" : "userInactive")}
+                </span>
+                {isPartner && (
+                  <RowMenu
+                    items={[
+                      {
+                        label: t("resetPassword"),
+                        icon: <KeyRound className="me-2 h-4 w-4" />,
+                        onSelect: () => {
+                          setNewPw("");
+                          setPwFor({ id: u.id, name: u.name });
+                        },
+                      },
+                      ...(u.id !== profile?.id
+                        ? [
+                            {
+                              label: t(u.active ? "deactivateUser" : "reactivateUser"),
+                              icon: u.active ? <UserMinus className="me-2 h-4 w-4" /> : <UserCheck className="me-2 h-4 w-4" />,
+                              onSelect: () => void toggleActive(u.id, !u.active),
+                            },
+                            { label: t("delete"), icon: <Trash2 className="me-2 h-4 w-4" />, onSelect: () => void remove(u.id), destructive: true },
+                          ]
+                        : []),
+                    ]}
+                  />
+                )}
+              </div>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">{t("role")}</span>
+              {isPartner ? (
+                <Select value={u.role} onValueChange={(v) => void changeRole(u.id, v as UserRole)}>
+                  <SelectTrigger className="h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="partner">{t("partnerRole")}</SelectItem>
+                    <SelectItem value="accountant">{t("accountantRole")}</SelectItem>
+                    <SelectItem value="technician">{t("technicianRole")}</SelectItem>
+                    <SelectItem value="sales">{t("salesRole")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="text-sm">
+                  {u.role === "partner"
+                    ? t("partnerRole")
+                    : u.role === "accountant"
+                      ? t("accountantRole")
+                      : u.role === "sales"
+                        ? t("salesRole")
+                        : t("technicianRole")}
+                </span>
+              )}
+            </div>
+            {u.role !== "technician" && (
+              <label className="flex min-h-11 items-center justify-between gap-2 text-sm">
+                {t("artBotAccess")}
+                <Switch
+                  checked={u.aiEnabled}
+                  disabled={!isPartner}
+                  aria-label={t("artBotAccess")}
+                  onCheckedChange={(v) => void toggleAi(u.id, v)}
+                />
+              </label>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full text-sm">
           <thead className="text-xs text-muted-foreground bg-muted/50">
             <tr>

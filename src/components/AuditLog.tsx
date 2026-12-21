@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
@@ -101,6 +101,8 @@ export function AuditLogCard() {
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Closed until asked for, so it doesn't stretch the settings page (and loads nothing till then).
+  const [open, setOpen] = useState(false);
 
   const load = useCallback(
     async (append: boolean) => {
@@ -126,11 +128,11 @@ export function AuditLogCard() {
     [rows.length, table],
   );
 
-  // Reload from the top whenever the table filter changes.
+  // Reload from the top when it opens and whenever the table filter changes.
   useEffect(() => {
-    void load(false);
+    if (open) void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table]);
+  }, [table, open]);
 
   const label = (m: Record<string, { ar: string; en: string }>, k: string) => m[k]?.[lang] ?? k;
   const who = (id: string | null) =>
@@ -182,10 +184,20 @@ export function AuditLogCard() {
   return (
     <div className="card-surface p-4 lg:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">{t("auditLog")}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t("auditHint")}</p>
-        </div>
+        <button
+          type="button"
+          className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 text-start"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          data-audit-toggle
+        >
+          <div className="min-w-0">
+            <h2 className="font-semibold">{t("auditLog")}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t("auditHint")}</p>
+          </div>
+          <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+        {open && (
         <div className="flex items-center gap-2">
           <div className="w-48">
             <Select value={table} onValueChange={setTable}>
@@ -204,7 +216,11 @@ export function AuditLogCard() {
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>
+        )}
       </div>
+
+      {open && (
+      <>
 
       {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
 
@@ -244,6 +260,8 @@ export function AuditLogCard() {
             {t("auditLoadMore")}
           </Button>
         </div>
+      )}
+      </>
       )}
     </div>
   );
