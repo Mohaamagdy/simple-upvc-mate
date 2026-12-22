@@ -15,7 +15,7 @@
  *   (default @cf/openai/whisper-large-v3-turbo).
  * - Both answer in JSON mode with the schema written into the instructions;
  *   the caller checks every field as it does for Gemini.
- * - Photos only (no PDF), at most 3: anything else is "unsupported".
+ * - Photos only (no PDF), at most 4: anything else is "unsupported".
  * - Nothing of the message is logged here.
  */
 
@@ -25,7 +25,7 @@ export type BackupResult = { raw: string; model: string } | { error: Fail };
 type Err = { error: Fail };
 
 const IMAGE = /^image\/(jpeg|png|webp)$/;
-const MAX_IMAGES = 3;
+const MAX_IMAGES = 4;
 
 function bytes(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);

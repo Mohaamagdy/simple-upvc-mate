@@ -14,6 +14,7 @@ import {
   normalizeMobile,
   profileColorsOf,
   readQuoteLines,
+  MAX_BOT_IMAGES,
   shrinkImage,
   clipboardImage,
   pastedImage,
@@ -708,7 +709,7 @@ export function QuoteAiImport({
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
-  const [image, setImage] = useState<{ data: string; mimeType: string; preview: string } | null>(null);
+  const [images, setImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
   const [voice, setVoice] = useState<Voice | null>(null);
   const [heard, setHeard] = useState("");
   const [busy, setBusy] = useState(false);
@@ -719,7 +720,7 @@ export function QuoteAiImport({
 
   const reset = () => {
     setText("");
-    setImage(null);
+    setImages([]);
     setVoice(null);
     setHeard("");
     setDrafts(null);
@@ -733,10 +734,14 @@ export function QuoteAiImport({
     onOpenChange(v);
   };
 
-  const pickFile = async (file?: File | null) => {
-    if (!file) return;
+  /** Pictures of the same order, up to MAX_BOT_IMAGES in one read. */
+  const pickFile = async (...files: (File | null | undefined)[]) => {
+    const all = files.filter((f): f is File => !!f);
+    const room = Math.max(0, MAX_BOT_IMAGES - images.length);
+    if (all.length > room) toast.error(fill(tq("botMaxPhotos"), { n: MAX_BOT_IMAGES }));
     try {
-      setImage(await shrinkImage(file));
+      const pics = await Promise.all(all.slice(0, room).map((f) => shrinkImage(f)));
+      if (pics.length) setImages((xs) => [...xs, ...pics].slice(0, MAX_BOT_IMAGES));
     } catch {
       toast.error(tq("aiErrFailed"));
     }
@@ -749,7 +754,7 @@ export function QuoteAiImport({
   };
 
   const read = async () => {
-    if (!text.trim() && !image && !voice) return toast.error(tq("aiNeedInput"));
+    if (!text.trim() && !images.length && !voice) return toast.error(tq("aiNeedInput"));
     // A customer serial (#101) picks that customer (new quotations) and is not sent.
     const serial = customers ? findSerial(text) : null;
     const sent = serial ? serial.rest : text.trim();
@@ -758,11 +763,11 @@ export function QuoteAiImport({
       if (byNo) setCust({ ...EMPTY_CUSTOMER, existingId: byNo.id });
       else toast.error(fill(tq("botNoSerial"), { no: serial.no }));
     }
-    if (!image && !voice && !hasDigits(sent)) return toast.error(tq("botNoDigits"));
+    if (!images.length && !voice && !hasDigits(sent)) return toast.error(tq("botNoDigits"));
     setBusy(true);
     const res = await readQuoteLines({
       text: sent,
-      image: image ? { data: image.data, mimeType: image.mimeType } : undefined,
+      images: images.map((x) => ({ data: x.data, mimeType: x.mimeType })),
       audio: voice ? { data: voice.data, mimeType: voice.mimeType } : undefined,
       ...aiLists(cfg),
     });
@@ -823,9 +828,10 @@ export function QuoteAiImport({
               ref={fileRef}
               type="file"
               accept="image/*"
+              multiple
               className="hidden"
               onChange={(e) => {
-                void pickFile(e.target.files?.[0]);
+                void pickFile(...Array.from(e.target.files ?? []));
                 e.target.value = "";
               }}
             />
@@ -834,20 +840,25 @@ export function QuoteAiImport({
               {voice && <VoiceChip voice={voice} onRemove={() => setVoice(null)} disabled={busy} />}
             </div>
             {voice && <p className="text-xs text-muted-foreground">{tq("voiceHint")}</p>}
-            {image ? (
-              <div className="relative inline-block">
-                <img src={image.preview} alt="" className="max-h-48 rounded-md border border-border" />
-                <button
-                  type="button"
-                  aria-label={tq("aiRemovePhoto")}
-                  className="absolute end-1 top-1 rounded-full bg-background/90 p-1 shadow"
-                  onClick={() => setImage(null)}
-                  disabled={busy}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+            {images.length > 0 && (
+              <div className="flex flex-wrap gap-2" data-ai-photos>
+                {images.map((x, i) => (
+                  <div key={i} className="relative inline-block">
+                    <img src={x.preview} alt="" className="max-h-32 rounded-md border border-border" />
+                    <button
+                      type="button"
+                      aria-label={tq("aiRemovePhoto")}
+                      className="absolute end-1 top-1 rounded-full bg-background/90 p-1 shadow"
+                      onClick={() => setImages((xs) => xs.filter((_, idx) => idx !== i))}
+                      disabled={busy}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ) : (
+            )}
+            {images.length < MAX_BOT_IMAGES && (
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
                   <Camera className="h-4 w-4 me-1" /> {tq("aiPhoto")}

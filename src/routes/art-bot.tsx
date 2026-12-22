@@ -20,6 +20,7 @@ import {
   readQuoteLines,
   setHandoff,
   shrinkImage,
+  MAX_BOT_IMAGES,
   clipboardImage,
   pastedImage,
   toDrafts,
@@ -78,6 +79,8 @@ type Msg = {
   text: string;
   error?: boolean;
   preview?: string;
+  /** More pictures sent with it (one order on several pages). */
+  previews?: string[];
   /** A follow-up to confirm (sales side). */
   action?: ActionDraft;
   status?: ActionStatus;
@@ -89,7 +92,9 @@ type Msg = {
   /** A failed read that can be sent again (while its message is still kept in memory). */
   retry?: boolean;
 };
-type Shot = { data: string; mimeType: string; preview: string; mode: "sheet" | "opening" };
+type Pic = { data: string; mimeType: string; preview: string };
+/** A photo to send; a sheet can carry up to MAX_BOT_IMAGES − 1 more pictures of the same order. */
+type Shot = Pic & { mode: "sheet" | "opening"; more?: Pic[] };
 /** One message as sent: typed text, a voice note, a measurements-sheet photo, or several of them at once. */
 type Item = { body: string; clip?: Voice; shot?: Shot | null; voiceId: string; voiceLabel: string };
 type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null; batch?: string };
@@ -159,7 +164,7 @@ function ArtBotPage() {
   }, [key, loadedKey]);
   useEffect(() => {
     if (!key || loadedKey !== key) return;
-    const saved: Saved = { msgs: msgs.map(({ preview: _p, ...m }) => m), drafts, cust, header, batch };
+    const saved: Saved = { msgs: msgs.map(({ preview: _p, previews: _ps, ...m }) => m), drafts, cust, header, batch };
     try {
       localStorage.setItem(key, JSON.stringify(saved));
     } catch {
@@ -191,14 +196,39 @@ function ArtBotPage() {
     );
   }
 
-  const pickFile = async (file?: File | null) => {
-    if (!file) return;
+  /**
+   * Sheet pictures add up to MAX_BOT_IMAGES in one message (read together);
+   * an opening photo is one picture on its own.
+   */
+  const pickFile = async (...files: (File | null | undefined)[]) => {
+    const mode = photoMode.current;
+    const all = files.filter((f): f is File => !!f);
+    if (!all.length) return;
+    const keep = mode === "sheet" && image?.mode === "sheet" ? 1 + (image.more?.length ?? 0) : 0;
+    const room = mode === "opening" ? 1 : Math.max(0, MAX_BOT_IMAGES - keep);
+    if (mode === "sheet" && all.length > room) toast.error(fill(tq("botMaxPhotos"), { n: MAX_BOT_IMAGES }));
     try {
-      setImage({ ...(await shrinkImage(file)), mode: photoMode.current });
+      const pics = await Promise.all(all.slice(0, room).map((f) => shrinkImage(f)));
+      if (!pics.length) return;
+      setImage((cur) => {
+        if (mode === "opening") return { ...pics[0], mode };
+        const list = [...(cur?.mode === "sheet" ? [cur, ...(cur.more ?? [])] : []), ...pics].slice(0, MAX_BOT_IMAGES);
+        const [first, ...more] = list.map(({ data, mimeType, preview }) => ({ data, mimeType, preview }));
+        return { ...first, mode, more };
+      });
     } catch {
       toast.error(tq("aiErrFailed"));
     }
   };
+  /** Take one picture off the message (the next one moves up). */
+  const removePic = (i: number) =>
+    setImage((cur) => {
+      if (!cur) return null;
+      const list = [cur, ...(cur.more ?? [])].filter((_, idx) => idx !== i);
+      if (!list.length) return null;
+      const [first, ...more] = list.map(({ data, mimeType, preview }) => ({ data, mimeType, preview }));
+      return { ...first, mode: cur.mode, more };
+    });
   /** A pasted picture is read as a sheet / quotation, not an opening to measure. */
   const pastePicture = async (file?: File | null) => {
     photoMode.current = "sheet";
@@ -336,7 +366,7 @@ function ArtBotPage() {
     const voiceLabel = recorded ? `${tq("voiceMsg")} (${fmtSeconds(recorded.seconds)})` : "";
     const voiceId = newId();
     if (recorded) mine.push({ id: voiceId, from: "me", text: voiceLabel });
-    if (shot) mine.push({ id: newId(), from: "me", text: tq("botPhotoMsg"), preview: shot.preview });
+    if (shot) mine.push({ id: newId(), from: "me", text: tq("botPhotoMsg"), preview: shot.preview, previews: shot.more?.map((x) => x.preview) });
     if (body) mine.push({ id: newId(), from: "me", text: body });
     setMsgs((m) => [...m, ...mine]);
     setText("");
@@ -408,7 +438,7 @@ function ArtBotPage() {
     const res = await withRetry(() =>
       readQuoteLines({
         text: sent,
-        image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
+        images: shot ? [shot, ...(shot.more ?? [])].map((x) => ({ data: x.data, mimeType: x.mimeType })) : [],
         audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
         ...aiLists(cfg),
       }),
@@ -584,7 +614,13 @@ function ArtBotPage() {
           dir="auto"
           className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-ee-sm bg-primary px-3 py-2 text-sm text-primary-foreground shadow-sm"
         >
-          {m.preview && <img src={m.preview} alt="" className="mb-1 max-h-48 rounded-lg" />}
+          {m.preview && (
+            <div className="mb-1 flex flex-wrap gap-1">
+              {[m.preview, ...(m.previews ?? [])].map((p, i) => (
+                <img key={i} src={p} alt="" className={`${m.previews?.length ? "max-h-32" : "max-h-48"} rounded-lg`} />
+              ))}
+            </div>
+          )}
           {m.text}
         </div>
       </div>
@@ -681,19 +717,25 @@ function ArtBotPage() {
       <div className="shrink-0 border-t border-border bg-card px-3 py-2">
         <div className={BOT_COLUMN}>
         {image && (
-          <div className="relative mb-2 inline-block" data-photo-mode={image.mode}>
-            <img src={image.preview} alt="" className="max-h-24 rounded-md border border-border" />
-            <span className="absolute bottom-1 start-1 rounded bg-background/90 px-1.5 text-[10px] shadow">
-              {image.mode === "opening" ? MEASURE_T[lang].pickOpening : MEASURE_T[lang].pickSheet}
-            </span>
-            <button
-              type="button"
-              aria-label={tq("aiRemovePhoto")}
-              className="absolute end-1 top-1 rounded-full bg-background/90 p-0.5 shadow"
-              onClick={() => setImage(null)}
-            >
-              <X className="h-4 w-4" />
-            </button>
+          <div className="mb-2 flex flex-wrap gap-2" data-photo-mode={image.mode} data-photo-count={1 + (image.more?.length ?? 0)}>
+            {[image, ...(image.more ?? [])].map((p, i) => (
+              <div key={i} className="relative inline-block">
+                <img src={p.preview} alt="" className="max-h-24 rounded-md border border-border" />
+                {i === 0 && (
+                  <span className="absolute bottom-1 start-1 rounded bg-background/90 px-1.5 text-[10px] shadow">
+                    {image.mode === "opening" ? MEASURE_T[lang].pickOpening : MEASURE_T[lang].pickSheet}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={tq("aiRemovePhoto")}
+                  className="absolute end-1 top-1 rounded-full bg-background/90 p-0.5 shadow"
+                  onClick={() => removePic(i)}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
         <div className="flex items-end gap-2">
@@ -701,9 +743,10 @@ function ArtBotPage() {
             ref={fileRef}
             type="file"
             accept="image/*"
+            multiple
             className="hidden"
             onChange={(e) => {
-              void pickFile(e.target.files?.[0]);
+              void pickFile(...Array.from(e.target.files ?? []));
               e.target.value = "";
             }}
           />
@@ -735,6 +778,8 @@ function ArtBotPage() {
                     onClick={() => {
                       photoMode.current = mode;
                       setPicking(false);
+                      // Several sheet pictures at once; one opening photo.
+                      if (fileRef.current) fileRef.current.multiple = mode === "sheet";
                       fileRef.current?.click();
                     }}
                   >

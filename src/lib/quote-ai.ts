@@ -322,9 +322,13 @@ export const maskPhones = (text: string) => latinDigits(text).replace(MOBILE_RE,
 export type AiError = "not_signed_in" | "not_allowed" | "bad_input" | "no_key" | "rate_limit" | "busy" | "ai_error" | "network";
 
 /** Ask the edge function to read a message and/or a picture. */
+/** Pictures one bot message can carry (read together, as one order). */
+export const MAX_BOT_IMAGES = 4;
+
 export async function readQuoteLines(input: {
   text: string;
-  image?: { data: string; mimeType: string };
+  /** Up to MAX_BOT_IMAGES pictures of the same order (pages, screenshots). */
+  images?: { data: string; mimeType: string }[];
   audio?: { data: string; mimeType: string };
   types: string[];
   glassColors: string[];
@@ -335,7 +339,10 @@ export async function readQuoteLines(input: {
   | { error: AiError }
 > {
   try {
-    const body = { ...input, text: maskPhones(input.text) };
+    const { images = [], ...rest } = input;
+    const pics = images.slice(0, MAX_BOT_IMAGES);
+    // The first picture also goes as `image`: a bot not updated yet still reads that one.
+    const body = { ...rest, text: maskPhones(input.text), ...(pics.length ? { image: pics[0], images: pics } : {}) };
     const { data, error } = await supabase.functions.invoke("quote-from-text", { body });
     if (error) {
       let code = (data as { error?: AiError } | null)?.error;

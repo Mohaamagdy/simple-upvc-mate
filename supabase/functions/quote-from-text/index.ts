@@ -47,6 +47,8 @@ const json = (body: unknown, status = 200) =>
 
 const MAX_TEXT = 6000;
 const MAX_IMAGE_B64 = 7_000_000; // ~5 MB picture; the app shrinks photos first
+const MAX_IMAGES = 4; // pictures of one order sent in one message (pages, screenshots)
+const MAX_IMAGES_B64 = 16_000_000; // all of them together
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 const AUDIO_TYPES = ["audio/wav"];
 const MAX_AUDIO_B64 = 6_000_000; // two minutes of 16 kHz mono WAV is ~5.1 MB in base64
@@ -198,8 +200,18 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);
-    const image = body.image as { data?: string; mimeType?: string } | undefined;
-    const hasImage = !!image?.data && IMAGE_TYPES.includes(String(image.mimeType)) && image.data.length <= MAX_IMAGE_B64;
+    // Several pictures (images[]), or one (image) from an app not updated yet.
+    const okImage = (x: { data?: string; mimeType?: string } | undefined) =>
+      !!x?.data && IMAGE_TYPES.includes(String(x.mimeType)) && x.data.length <= MAX_IMAGE_B64;
+    const sentImages = (Array.isArray(body.images) ? body.images : body.image ? [body.image] : []) as { data?: string; mimeType?: string }[];
+    const pictures: { data: string; mimeType: string }[] = [];
+    let size = 0;
+    for (const x of sentImages.slice(0, MAX_IMAGES)) {
+      if (!okImage(x) || size + x.data!.length > MAX_IMAGES_B64) continue;
+      size += x.data!.length;
+      pictures.push({ data: x.data!, mimeType: String(x.mimeType) });
+    }
+    const hasImage = pictures.length > 0;
     const audio = body.audio as { data?: string; mimeType?: string } | undefined;
     const hasAudio = !!audio?.data && AUDIO_TYPES.includes(String(audio.mimeType)) && audio.data.length <= MAX_AUDIO_B64;
     if (!text && !hasImage && !hasAudio) return json({ error: "bad_input" }, 400);
@@ -210,7 +222,9 @@ Deno.serve(async (req: Request) => {
 
     const parts: unknown[] = [{ text: prompt(strList(body.types), strList(body.glassColors), strList(body.profiles), strList(body.profileColors)) }];
     if (text) parts.push({ text: `Message:\n${text}` });
-    if (hasImage) parts.push({ inline_data: { mime_type: image!.mimeType, data: image!.data } });
+    if (pictures.length > 1)
+      parts.push({ text: `${pictures.length} photos of the same order (pages or screenshots): read them together as one order, in order, and list a window that shows in two photos only once.` });
+    for (const p of pictures) parts.push({ inline_data: { mime_type: p.mimeType, data: p.data } });
     if (hasAudio) parts.push({ text: "Voice note:" }, { inline_data: { mime_type: audio!.mimeType, data: audio!.data } });
 
     // Reading and copying needs no "thinking": the least the model takes is
@@ -308,7 +322,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "ai_error" }, 502);
     }
     // Timing only — nothing of the message is logged.
-    console.log("read", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage, audio: hasAudio }));
+    console.log("read", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage, images: pictures.length, audio: hasAudio }));
     const top = parsed as { customer?: { name?: unknown; address?: unknown }; profile?: unknown; profileColor?: unknown };
     const c = top.customer ?? {};
     const rawItems = (parsed as { items?: unknown }).items;
