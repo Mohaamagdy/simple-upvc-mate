@@ -1,4 +1,4 @@
-import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
+import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -251,20 +251,23 @@ export const MIN_WINDOW_M2 = 1;
  * Billed m², from a width and height in millimetres: per window, a window
  * under 1 m² counts as 1 m²; over that it is exact. A sash-in-sash line on a
  * quotation without a price list may have its m² per window typed by hand.
- * Lines saved from Dec 2026 (area2dp) are rounded to 2 decimals per window, so
+ * Lines saved from Dec 22 2026 (area3dp) are rounded to 3 decimals per window
+ * (1.452, as on the Excel quotations), then × count. Lines saved earlier in
+ * Dec 2026 (area2dp) are rounded to 2 decimals per window, so
  * m² × price per m² is the line total on paper; older ones keep 3 decimals.
  */
 export const lineArea = (l: QuoteLine) => {
   const typed = Number(l.areaOverride) || 0;
   const one = typed > 0 ? typed : (l.width * l.height) / 1e6;
   const billed = typed > 0 ? typed : one > 0 ? Math.max(MIN_WINDOW_M2, one) : 0;
+  if (l.area3dp) return Math.round(Math.round(billed * 1000) * (l.count || 0)) / 1000;
   if (l.area2dp) return Math.round(Math.round(billed * 100) * (l.count || 0)) / 100;
   return Math.round(billed * (l.count || 0) * 1000) / 1000;
 };
 
 /** m² as printed: 2 decimals, a third only when an older line has one (1.00, 2.016). */
 export const fmtArea = (n: number, lang: "ar" | "en" = "en") =>
-  n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 /**
  * Line sizes are millimetres. Quotations saved before that switch hold metres
@@ -303,10 +306,15 @@ export interface ExtraRow {
   unitPrice: number;
   total: number;
   pozs: number[];
+  /** Index in quote.extraItems when the row is an item no window carries. */
+  item?: number;
 }
 
+/** Unit of a separate item's kind. */
+export const extraUnit = (kind: ExtraKind): ExtraRow["unit"] => (kind === "jumbo" || kind === "superJumbo" ? "piece" : "m2");
+
 /** The quotation's separate items (plissé and مفصلي قلاب by m², handles by piece), in the order they first appear. */
-export function extraRows(lines: QuoteLine[]): ExtraRow[] {
+export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): ExtraRow[] {
   const out: ExtraRow[] = [];
   const add = (kind: ExtraKind, unit: ExtraRow["unit"], qty: number, unitPrice: number, poz: number) => {
     if (!(qty > 0)) return;
@@ -321,6 +329,10 @@ export function extraRows(lines: QuoteLine[]): ExtraRow[] {
     if (isTiltTurnExtra(l)) add("tiltTurn", "m2", lineArea(l), r2(l.tiltTurnM2Price || 0), l.poz);
     if (hasHandle(l.handle)) add(l.handle, "piece", lineHandleCount(l), r2(l.handlePrice || 0), l.poz);
   }
+  items.forEach((it, item) => {
+    const qty = Math.max(0, Number(it.qty) || 0);
+    if (qty > 0) out.push({ kind: it.kind, unit: extraUnit(it.kind), qty, unitPrice: r2(Number(it.unitPrice) || 0), total: 0, pozs: [], item });
+  });
   for (const x of out) {
     x.qty = x.unit === "m2" ? Math.round(x.qty * 1000) / 1000 : x.qty;
     x.total = r2(x.qty * x.unitPrice);
@@ -333,7 +345,8 @@ export const extraPriceKey = (kind: ExtraKind) =>
   kind === "plisse" || kind === "plisse2" ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : "handlePrice";
 
 /** Does a line belong to an extras row (for changing that row's unit price)? */
-export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice">): boolean {
+export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice" | "item">): boolean {
+  if (row.item !== undefined) return false;
   if (row.kind === "plisse" || row.kind === "plisse2")
     return l.mesh === row.kind && l.plisseM2Price !== undefined && r2(l.plisseM2Price) === row.unitPrice;
   if (row.kind === "tiltTurn") return isTiltTurnExtra(l) && r2(l.tiltTurnM2Price || 0) === row.unitPrice;
@@ -369,7 +382,7 @@ export function quoteTotals(q: Quote): QuoteTotals {
   const count = q.lines.reduce((a, l) => a + l.count, 0);
   const linesTotal = r2(q.lines.reduce((a, l) => a + lineTotal(l), 0));
   const turns = r2(q.lines.reduce((a, l) => a + lineTurns(l), 0));
-  const extras = extraRows(q.lines);
+  const extras = extraRows(q.lines, q.extraItems);
   const extrasTotal = r2(extras.reduce((a, x) => a + x.total, 0));
   const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0) + (q.manual ? 0 : turns + extrasTotal));
   const d = Math.max(0, q.discount || 0);
@@ -427,7 +440,7 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     handle: "none",
     handleCount: 1,
     handlePrice: 0,
-    area2dp: true,
+    area3dp: true,
     priceListId: pl?.id ?? "",
     group: 0,
     listPrice: 0,

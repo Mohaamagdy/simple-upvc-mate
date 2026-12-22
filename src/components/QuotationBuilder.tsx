@@ -44,7 +44,7 @@ import {
   quoteTotals,
   totalDiscountPct,
 } from "@/lib/quote";
-import type { Customer, HandleType, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine, TurnType } from "@/lib/types";
+import type { Customer, HandleType, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "@/lib/types";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -125,8 +125,8 @@ function normalize(cfg: QuoteConfig, q: Quote): Quote {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const m = l.mesh as any;
     const mesh: MeshType = m === true ? "fixed" : m === false || m == null ? "none" : m;
-    // Saved again from here, m² is rounded to 2 decimals (confirmed quotations are not edited here).
-    return { ...l, mesh, area2dp: true, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
+    // Saved again from here, m² is rounded to 3 decimals per window (confirmed quotations are not edited here).
+    return { ...l, mesh, area3dp: true, area2dp: undefined, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
   });
   const profile = q.profile ?? (same(lines.map((l) => l.profile)) ? (lines[0]?.profile ?? "") : MIX);
   const profileColor = q.profileColor ?? (same(lines.map((l) => l.profileColor)) ? (lines[0]?.profileColor ?? "") : MIX);
@@ -295,7 +295,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     setCustomerId(handoff?.customerId ?? customers[0]?.id ?? "");
     setDate(today);
     setQuote(blank(today));
-    if (handoff?.drafts.length) addDrafts(handoff.drafts, 0, handoff.header ?? toHeader(null, cfg));
+    if (handoff?.drafts.length) addDrafts(handoff.drafts, 0, handoff.header ?? toHeader(null, cfg), handoff.header?.items ?? []);
     if (handoff) setTimeout(clearHandoff, 0);
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -321,6 +321,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   const patchLine = (i: number, patch: Partial<QuoteLine>) =>
     setQuote((q) => ({ ...q, lines: q.lines.map((l, idx) => (idx === i ? withPatch(l, patch) : l)) }));
+  /** Items no window carries (under the windows): change one, or take it off. */
+  const patchItem = (i: number, patch: Partial<QuoteExtraItem>) =>
+    setQuote((q) => ({ ...q, extraItems: (q.extraItems ?? []).map((x, idx) => (idx === i ? { ...x, ...patch } : x)) }));
+  const removeItem = (i: number) =>
+    setQuote((q) => ({ ...q, extraItems: (q.extraItems ?? []).filter((_, idx) => idx !== i) }));
   const applyAll = (patch: Partial<QuoteLine>) =>
     setQuote((q) => ({ ...q, lines: q.lines.map((l) => withPatch(l, patch)) }));
   /** patch(line) for every line of one group (or all lines, group = null). */
@@ -433,11 +438,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
    * one combination sets the quotation's header, more make a mix with a group
    * for each.
    */
-  const addDrafts = (drafts: DraftLine[], group: number, header?: DraftHeader) => {
-    setQuote((q) => {
+  const addDrafts = (drafts: DraftLine[], group: number, header?: DraftHeader, items: QuoteExtraItem[] = []) => {
+    setQuote((q0) => {
+      // Rows of the message that no window carries (5 jumbo handles) go under the windows as they are.
+      const q = items.length ? { ...q0, extraItems: [...(q0.extraItems ?? []), ...items] } : q0;
       // Prices written in the message: the quotation goes to "no price list"
       // (lines already there keep the prices they have), the read prices in it.
-      const asManual = !!q.manual || drafts.some(draftPriced);
+      const asManual = !!q.manual || (drafts.length > 0 && (drafts.some(draftPriced) || items.some((x) => x.unitPrice > 0)));
       let lines = q.manual || !asManual ? q.lines : q.lines.map((l) => reprice(cfg, l, true));
       const idx = lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
       let at = idx.length ? idx[idx.length - 1] + 1 : lines.length;
@@ -512,7 +519,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     });
   };
   /** "Add" in the read-from-message dialog: the customer first (picked or added), then the lines. */
-  const addFromAi = async (drafts: DraftLine[], group: number, cust: AiCustomerChoice | null) => {
+  const addFromAi = async (drafts: DraftLine[], group: number, cust: AiCustomerChoice | null, items: QuoteExtraItem[] = []) => {
     if (cust) {
       try {
         setCustomerId(await customerFromChoice(cust, customers));
@@ -522,7 +529,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       }
     }
     if (!manual && drafts.some(draftPriced)) toast.info(tq("aiToManual"));
-    addDrafts(drafts, group);
+    addDrafts(drafts, group, undefined, items);
     return true;
   };
   const aiGroups: Opt[] = grouped
@@ -641,11 +648,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   /** Handle choice, and how many per window once it is jumbo / super jumbo. */
   const handleField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) => (
     <div className="flex items-center gap-1">
-      <NSelect data-qhandle={i} className={`${cell} ${h}`} value={l.handle ?? "none"} options={handleOpts} onKeyDown={k} onChange={(v) => patchLine(i, { handle: v as HandleType })} />
+      <NSelect data-qhandle={i} className={`${cell} ${h} flex-1`} value={l.handle ?? "none"} options={handleOpts} onKeyDown={k} onChange={(v) => patchLine(i, { handle: v as HandleType })} />
       {hasHandle(l.handle) && (
         <input
           data-qhandles={i}
-          className={`${cell} ${h} w-11 shrink-0 text-center`}
+          // Not `cell` (w-full): the count stays narrow so the handle's name shows beside it.
+          className={`${h || "h-8"} w-11 shrink-0 rounded-md border border-input bg-field px-1 text-center text-sm focus:bg-card focus:outline-none focus:ring-2 focus:ring-ring`}
+          placeholder="1"
           type="number"
           inputMode="numeric"
           min={1}
@@ -1174,7 +1183,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               <th className={`${th} w-12 text-center`}>{t("georgian")}</th>
               <th className={`${th} w-24`}><ApplyAll label={t("mesh")} options={meshOpts} allLabel={all} onApply={(v) => applyAll({ mesh: v as MeshType })} /></th>
               <th className={`${th} w-20`}><ApplyAll label={tq("turn")} options={turnOpts} allLabel={all} onApply={(v) => applyAll({ turn: v as TurnType })} /></th>
-              <th className={`${th} w-32`}><ApplyAll label={tq("handle")} options={handleOpts} allLabel={all} onApply={(v) => applyAll({ handle: v as HandleType })} /></th>
+              <th className={`${th} w-44`}><ApplyAll label={tq("handle")} options={handleOpts} allLabel={all} onApply={(v) => applyAll({ handle: v as HandleType })} /></th>
               <th className={`${th} w-14`}>{t("count")}</th>
               <th className={`${th} w-14`}>{t("area")}</th>
               <th className={`${th} w-28`}>{t("pricePerM2")}</th>
@@ -1234,13 +1243,40 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             </thead>
             <tbody>
               {totals.extras.map((x, n) => (
-                <tr key={`${x.kind}-${x.unitPrice}`} className="border-t border-border" data-quote-extra={x.kind}>
+                <tr key={x.item !== undefined ? `item-${x.item}` : `${x.kind}-${x.unitPrice}`} className="border-t border-border" data-quote-extra={x.kind}>
                   <td className="p-1">{tq(EXTRA_KEY[x.kind])}</td>
-                  <td className="p-1 tabular-nums">{t("poz")} {x.pozs.join("، ")}</td>
-                  <td className="p-1 tabular-nums">{x.unit === "m2" ? fmtArea(x.qty) : x.qty}</td>
+                  <td className="p-1 tabular-nums">{x.item !== undefined ? "—" : `${t("poz")} ${x.pozs.join("، ")}`}</td>
+                  <td className="p-1 tabular-nums">
+                    {x.item !== undefined ? (
+                      <input
+                        data-qitem-qty={x.item}
+                        className={`${cell} w-20`}
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        value={x.qty || ""}
+                        onChange={(e) => patchItem(x.item!, { qty: num(e.target.value) })}
+                      />
+                    ) : x.unit === "m2" ? (
+                      fmtArea(x.qty)
+                    ) : (
+                      x.qty
+                    )}
+                  </td>
                   <td className="p-1">{tq(x.unit === "m2" ? "unitM2" : "unitPiece")}</td>
                   <td className="p-1">
-                    {manual ? (
+                    {x.item !== undefined ? (
+                      // An item no window carries: its own price, typed or read from the message.
+                      <input
+                        data-qitem-price={x.item}
+                        className={`${cell} w-28 ${x.unitPrice > 0 ? "" : "border-destructive ring-1 ring-destructive"}`}
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        value={x.unitPrice || ""}
+                        onChange={(e) => patchItem(x.item!, { unitPrice: num(e.target.value) })}
+                      />
+                    ) : manual ? (
                       // No price list: the price is typed here and goes on every line of this row.
                       <input
                         data-qextra-price={n}
@@ -1259,7 +1295,22 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                       <span className={`tabular-nums ${x.unitPrice > 0 ? "" : "text-destructive"}`}>{fmtMoney(x.unitPrice)}</span>
                     )}
                   </td>
-                  <td className="p-1 text-end font-semibold tabular-nums">{fmtMoney(x.total)}</td>
+                  <td className="p-1 text-end font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      {fmtMoney(x.total)}
+                      {x.item !== undefined && (
+                        <button
+                          type="button"
+                          data-qitem-remove={x.item}
+                          aria-label={tq("extraItemRemove")}
+                          className="rounded p-0.5 text-destructive hover:bg-destructive/10"
+                          onClick={() => removeItem(x.item!)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>

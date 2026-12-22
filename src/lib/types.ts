@@ -133,7 +133,9 @@ export interface QuoteLine {
   handlePrice?: number;
   /** m² per window typed by hand (sash-in-sash lines on a quotation without a price list); missing = width × height. */
   areaOverride?: number;
-  /** m² rounded to 2 decimals (lines saved from Dec 2026); missing = 3 decimals, as older quotations were priced. */
+  /** m² per window rounded to 3 decimals, × count (lines saved from Dec 22 2026). */
+  area3dp?: boolean;
+  /** m² rounded to 2 decimals (lines saved Dec 2026, before area3dp); missing = 3 decimals on the total, as older quotations were priced. */
   area2dp?: boolean;
   /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
   notes?: string;
@@ -159,6 +161,18 @@ export interface Quote {
   validUntil: string;
   /** Payment split in %: advance, before installation, after installation. */
   split: [number, number, number];
+  /**
+   * Separate items under the windows that no window carries (a priced sheet's
+   * row «عدد 5 أكرة جامبو»): kind, quantity and unit price.
+   */
+  extraItems?: QuoteExtraItem[];
+}
+
+/** A separate item not tied to a window: pieces for handles, m² for plissé / مفصلي قلاب. */
+export interface QuoteExtraItem {
+  kind: "plisse" | "plisse2" | "tiltTurn" | "jumbo" | "superJumbo";
+  qty: number;
+  unitPrice: number;
 }
 
 export interface PricedOption {

@@ -338,7 +338,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     <thead><tr><th>${esc(tq.extraItem)}</th><th>${esc(tq.extraOn)}</th><th>${esc(tq.extraQty)}</th><th>${esc(tq.extraUnit)}</th><th>${esc(tq.extraUnitPrice)}</th><th>${esc(t("total"))}</th></tr></thead>
     <tbody>${tot.extras
       .map(
-        (x) => `<tr><td>${esc(tq[EXTRA_KEY[x.kind]])}</td><td class="n">${esc(x.pozs.join(lang === "ar" ? "، " : ", "))}</td><td class="n">${x.unit === "m2" ? m3(x.qty) : x.qty}</td><td class="n">${esc(x.unit === "m2" ? tq.unitM2 : tq.unitPiece)}</td><td class="n">${esc(money(x.unitPrice, lang))}</td><td class="n">${esc(money(x.total, lang))}</td></tr>`,
+        (x) => `<tr><td>${esc(tq[EXTRA_KEY[x.kind]])}</td><td class="n">${esc(x.pozs.length ? x.pozs.join(lang === "ar" ? "، " : ", ") : "—")}</td><td class="n">${x.unit === "m2" ? m3(x.qty) : x.qty}</td><td class="n">${esc(x.unit === "m2" ? tq.unitM2 : tq.unitPiece)}</td><td class="n">${esc(money(x.unitPrice, lang))}</td><td class="n">${esc(money(x.total, lang))}</td></tr>`,
       )
       .join("")}</tbody>
     <tfoot><tr><td colspan="5">${esc(tq.extrasTotal)}</td><td class="n">${esc(money(tot.extrasTotal, lang))}</td></tr></tfoot>

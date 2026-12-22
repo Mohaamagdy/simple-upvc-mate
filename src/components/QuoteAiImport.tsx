@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, ClipboardPaste, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
-import { HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
+import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, isSashType, isTiltTurnType, profilesOf } from "@/lib/quote";
 import {
   aiLists,
@@ -23,7 +23,7 @@ import {
   type DraftHeader,
   type DraftLine,
 } from "@/lib/quote-ai";
-import type { Customer, HandleType, QuoteConfig } from "@/lib/types";
+import type { Customer, HandleType, QuoteConfig, QuoteExtraItem } from "@/lib/types";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { SizeInput } from "@/components/SizeInput";
 import { ReferrerPicker } from "@/components/ReferrerPicker";
@@ -327,6 +327,7 @@ export function AiHeaderBox({ header, onChange, cfg }: { header: DraftHeader; on
           </select>
         </label>
       </div>
+      <AiItemsBox items={header.items ?? []} onChange={(items) => onChange({ ...header, items })} />
       {(header.transport || header.discount) && (
         <p data-ai-money className="text-xs text-muted-foreground">
           {header.transport ? `${tq("aiTransport")}: ${header.transport}` : ""}
@@ -334,6 +335,36 @@ export function AiHeaderBox({ header, onChange, cfg }: { header: DraftHeader; on
           {header.discount ? `${tq("discount")}: ${header.discount}${header.discountType === "pct" ? "%" : ""}` : ""}
         </p>
       )}
+    </div>
+  );
+}
+
+/** Items no window carries (a sheet's row «عدد 5 أكرة جامبو»): quantity and unit price, or taken off. */
+export function AiItemsBox({ items, onChange }: { items: QuoteExtraItem[]; onChange: (items: QuoteExtraItem[]) => void }) {
+  const lang = useLang();
+  const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
+  if (!items.length) return null;
+  const patch = (i: number, p: Partial<QuoteExtraItem>) => onChange(items.map((x, idx) => (idx === i ? { ...x, ...p } : x)));
+  return (
+    <div data-ai-items className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50/60 p-2 dark:bg-amber-950/20">
+      <div className="text-sm font-semibold">{tq("aiItemsTitle")}</div>
+      {items.map((x, i) => (
+        <div key={i} className="flex items-end gap-2" data-ai-item={x.kind}>
+          <span className="min-w-0 flex-1 pb-2 text-sm">{tq(EXTRA_KEY[x.kind])}</span>
+          <label className="w-20">
+            {label(tq(x.kind === "jumbo" || x.kind === "superJumbo" ? "unitPiece" : "unitM2"))}
+            <input className={box} type="number" inputMode="decimal" min={0} value={x.qty || ""} onChange={(e) => patch(i, { qty: Number(e.target.value) || 0 })} />
+          </label>
+          <label className="w-24">
+            {label(tq("extraUnitPrice"))}
+            <input className={box} type="number" inputMode="decimal" min={0} value={x.unitPrice || ""} onChange={(e) => patch(i, { unitPrice: Number(e.target.value) || 0 })} />
+          </label>
+          <span className="w-20 pb-2 text-end text-sm font-semibold tabular-nums">{Math.round(x.qty * x.unitPrice * 100) / 100}</span>
+          <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-destructive" aria-label={tq("extraItemRemove")} onClick={() => onChange(items.filter((_, idx) => idx !== i))}>
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -670,7 +701,7 @@ export function QuoteAiImport({
    */
   customerChosen?: boolean;
   /** Resolves false to keep the dialog open (e.g. the customer could not be saved). */
-  onAdd: (lines: DraftLine[], group: number, customer: AiCustomerChoice | null) => boolean | Promise<boolean>;
+  onAdd: (lines: DraftLine[], group: number, customer: AiCustomerChoice | null, items: QuoteExtraItem[]) => boolean | Promise<boolean>;
 }) {
   const t = useT();
   const lang = useLang();
@@ -682,6 +713,7 @@ export function QuoteAiImport({
   const [heard, setHeard] = useState("");
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<DraftLine[] | null>(null);
+  const [items, setItems] = useState<QuoteExtraItem[]>([]);
   const [group, setGroup] = useState(String(defaultGroup));
   const [cust, setCust] = useState<CustomerInput>(EMPTY_CUSTOMER);
 
@@ -691,6 +723,7 @@ export function QuoteAiImport({
     setVoice(null);
     setHeard("");
     setDrafts(null);
+    setItems([]);
     setBusy(false);
     setCust(EMPTY_CUSTOMER);
   };
@@ -737,9 +770,10 @@ export function QuoteAiImport({
     if ("error" in res) return toast.error(tq(AI_ERR[res.error] ?? "aiErrFailed"));
     // Lines go into a group that already has its profile: no per-line profile here.
     const d = toDrafts(res.lines, cfg, toHeader(res.header, cfg), res.prices).map((x) => ({ ...x, profile: "", profileColor: "" }));
-    if (!d.length) return toast.error(tq("aiNoLines"));
+    if (!d.length && !res.items.length) return toast.error(tq("aiNoLines"));
     setHeard(res.heard);
     setDrafts(d);
+    setItems(res.items);
     const saidNo = !byNo && res.customer.customerNo ? customers?.find((c) => c.customerNo === res.customer.customerNo) : undefined;
     if (saidNo) setCust({ ...EMPTY_CUSTOMER, existingId: saidNo.id });
     else if (customers && !byNo && !customerChosen)
@@ -749,10 +783,10 @@ export function QuoteAiImport({
   const { choice, problem } = customers ? customerChoice(cust, customers) : { choice: null, problem: null };
 
   const add = async () => {
-    if (!drafts?.length || problem) return;
+    if (!drafts || (!drafts.length && !items.length) || problem) return;
     if (drafts.some(draftMissing)) return toast.error(tq("aiFillMissing"));
     setBusy(true);
-    const ok = await onAdd(drafts, Number(group), choice);
+    const ok = await onAdd(drafts, Number(group), choice, items.filter((x) => x.qty > 0));
     setBusy(false);
     if (!ok) return;
     toast.success(tq("aiAdded"));
@@ -844,6 +878,7 @@ export function QuoteAiImport({
               </p>
             )}
             <AiLinesEditor drafts={drafts} onChange={setDrafts} cfg={cfg} />
+            <AiItemsBox items={items} onChange={setItems} />
             <div className="flex flex-wrap items-end justify-between gap-2">
               {groups.length > 1 ? (
                 <label className="min-w-[180px]">

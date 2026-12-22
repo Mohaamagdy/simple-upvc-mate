@@ -117,7 +117,7 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
             <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
               <span>{totals.count} {t("itemsShort")} · {fmtArea(totals.area)} m²</span>
               {totals.extras.map((x) => (
-                <span key={`${x.kind}-${x.unitPrice}`} data-quote-extra={x.kind}>
+                <span key={x.item !== undefined ? `item-${x.item}` : `${x.kind}-${x.unitPrice}`} data-quote-extra={x.kind}>
                   {tq(EXTRA_KEY[x.kind])} ({x.unit === "m2" ? fmtArea(x.qty) : x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
                 </span>
               ))}

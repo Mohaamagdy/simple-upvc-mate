@@ -443,9 +443,9 @@ function ArtBotPage() {
       const same = spec.profile === draftHeader.profile && spec.profileColor === draftHeader.profileColor;
       return same ? { ...x, profile: "", profileColor: "" } : { ...x, ...spec };
     });
-    // Transport / discount written in any message go with the draft.
-    const money = moneyOf(res.prices);
-    if (!headerRef.current && d.length) {
+    // Transport / discount and rows no window carries (5 jumbo handles) go with the draft.
+    const money = { ...moneyOf(res.prices), ...(res.items.length ? { items: [...(headerRef.current?.items ?? []), ...res.items] } : {}) };
+    if (!headerRef.current && (d.length || res.items.length)) {
       headerRef.current = { ...draftHeader, ...money };
       setHeader(headerRef.current);
     } else if (headerRef.current && Object.keys(money).length) {
@@ -456,8 +456,9 @@ function ArtBotPage() {
     if (clip && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     const parts: string[] = [];
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
+    if (res.items.length) parts.push(fill(tq("botGotItems"), { n: res.items.length }));
     if (d.some(draftPriced)) parts.push(tq("botGotPrices"));
-    else parts.push(tq("aiNoLines"));
+    if (!d.length && !res.items.length) parts.push(tq("aiNoLines"));
     // A serial said in a voice note.
     const saidNo = !pickedNo && res.customer.customerNo ? customers.find((x) => x.customerNo === res.customer.customerNo) : undefined;
     if (saidNo) {

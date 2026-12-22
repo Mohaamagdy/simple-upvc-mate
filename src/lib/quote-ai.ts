@@ -1,6 +1,6 @@
 import { supabase, type Profile } from "./supabase";
 import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, defaultListFor, isSashType, isTiltTurnType, listsFor, profilesOf } from "./quote";
-import type { HandleType, MeshType, QuoteConfig, TurnType } from "./types";
+import type { HandleType, MeshType, QuoteConfig, QuoteExtraItem, TurnType } from "./types";
 
 /**
  * Quotation lines from a WhatsApp message or a photo of a measurements sheet,
@@ -115,6 +115,8 @@ export interface DraftLine {
 export interface DraftHeader {
   profile: string;
   profileColor: string;
+  /** Rows of the message that no window carries («عدد 5 أكرة جامبو»): separate items under the windows. */
+  items?: QuoteExtraItem[];
   transport?: number;
   discount?: number;
   discountType?: "amount" | "pct";
@@ -125,6 +127,27 @@ export const moneyOf = (p: AiPrices): Pick<DraftHeader, "transport" | "discount"
   ...(p.transport > 0 ? { transport: p.transport } : {}),
   ...(p.discountPct > 0 ? { discount: p.discountPct, discountType: "pct" as const } : p.discount > 0 ? { discount: p.discount, discountType: "amount" as const } : {}),
 });
+
+const ITEM_KINDS: QuoteExtraItem["kind"][] = ["jumbo", "superJumbo", "plisse", "plisse2", "tiltTurn"];
+/**
+ * The bot's separate items as the quotation keeps them. A unit price missing
+ * but a total written: the unit price is the total ÷ the quantity, worked out
+ * here, not by the AI.
+ */
+export function toItems(raw: unknown): QuoteExtraItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: QuoteExtraItem[] = [];
+  for (const r of raw.slice(0, 20) as Record<string, unknown>[]) {
+    const kind = String(r?.kind ?? "") as QuoteExtraItem["kind"];
+    const qty = Math.round((Number(r?.qty) || 0) * 1000) / 1000;
+    if (!ITEM_KINDS.includes(kind) || !(qty > 0)) continue;
+    let unitPrice = Math.max(0, Number(r?.unitPrice) || 0);
+    const total = Math.max(0, Number(r?.total) || 0);
+    if (!unitPrice && total) unitPrice = total / qty;
+    out.push({ kind, qty, unitPrice: Math.round(unitPrice * 100) / 100 });
+  }
+  return out;
+}
 
 /** A draft line carries a written price (so the quotation opens with no price list). */
 export const draftPriced = (d: DraftLine) =>
@@ -203,8 +226,8 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     let fromTotal = false;
     const total = Number(a.lineTotal) || 0;
     if (price === undefined && total > 0) {
-      const one = area ?? Math.max(MIN_WINDOW_M2, Math.round((w.mm * h.mm) / 1e4) / 100);
-      const billed = Math.round(Math.round(one * 100) * count) / 100;
+      const one = area ?? Math.max(MIN_WINDOW_M2, Math.round((w.mm * h.mm) / 1e3) / 1000);
+      const billed = Math.round(Math.round(one * 1000) * count) / 1000;
       if (billed > 0) {
         price = Math.round((total / billed) * 100) / 100;
         fromTotal = true;
@@ -308,7 +331,7 @@ export async function readQuoteLines(input: {
   profiles: string[];
   profileColors: string[];
 }): Promise<
-  | { lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string }; prices: AiPrices; heard: string }
+  | { lines: unknown[]; items: QuoteExtraItem[]; customer: AiCustomer; header: { profile: string; profileColor: string }; prices: AiPrices; heard: string }
   | { error: AiError }
 > {
   try {
@@ -331,6 +354,7 @@ export async function readQuoteLines(input: {
     const no = Math.round(Number(c.customerNo) || 0);
     return {
       lines: Array.isArray(data?.lines) ? data.lines : [],
+      items: toItems(data?.items),
       customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim(), customerNo: no > 0 ? no : 0 },
       header: { profile: String(data?.profile ?? "").trim(), profileColor: String(data?.profileColor ?? "").trim() },
       prices: toPrices(data?.prices),

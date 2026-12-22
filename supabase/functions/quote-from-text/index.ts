@@ -95,6 +95,20 @@ const LINE_SCHEMA = {
         required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "turn", "sashInSash", "handle", "handleCount", "priceM2", "lineTotal", "area", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
+    items: {
+      type: "ARRAY",
+      description: "Rows that are not a window: no width/height, only a pricier handle, plissé or مفصلي قلاب (e.g. عدد 5 أكرة جامبو). Empty when none.",
+      items: {
+        type: "OBJECT",
+        properties: {
+          kind: { type: "STRING", enum: ["jumbo", "superJumbo", "plisse", "plisse2", "tiltTurn"] },
+          qty: { type: "NUMBER", description: "Pieces for handles, m² for plissé / مفصلي قلاب, exactly as written" },
+          unitPrice: { type: "NUMBER", description: "Price of one piece (handles) or one m², exactly as written, else 0" },
+          total: { type: "NUMBER", description: "The row's total exactly as written, else 0" },
+        },
+        required: ["kind", "qty", "unitPrice", "total"],
+      },
+    },
     heard: { type: "STRING", description: "For a voice note only: what was said, written in Arabic as spoken, with any phone number replaced by [رقم]; else empty" },
     profile: { type: "STRING", description: "Profile written for the whole order (usually at the top): one of the allowed profiles exactly, else empty" },
     profileColor: { type: "STRING", description: "Profile colour written for the whole order: one of the allowed profile colours exactly, else empty" },
@@ -126,7 +140,7 @@ const LINE_SCHEMA = {
       required: ["name", "address", "customerNo"],
     },
   },
-  required: ["lines", "heard", "profile", "profileColor", "prices", "customer"],
+  required: ["lines", "items", "heard", "profile", "profileColor", "prices", "customer"],
 };
 
 function prompt(types: string[], glassColors: string[], profiles: string[], profileColors: string[]) {
@@ -162,6 +176,7 @@ Rules:
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
 - Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; the مفصلي قلاب extra per m² (زيادة المفصلي قلاب / المفصلي قلاب بند لوحده) → prices.tiltTurn; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
+- A row with NO window size that is only a pricier handle (أوكرة/أكرة جامبو, سوبر جامبو), plissé mesh or مفصلي قلاب (e.g. "عدد 5 اكره جامبو" with 0 width/height, price 150, total 750) is NOT a window: never put it in "lines". Put it in "items": kind (jumbo / superJumbo / plisse 1 handle / plisse2 2 handles / tiltTurn), qty = the count written (pieces for handles, m² for plissé or مفصلي قلاب), unitPrice = its price column (per piece for handles), total = its total; copy numbers as written, never compute. No such row → empty "items".
 - Ignore phone numbers (they are removed as "[رقم]"), greetings and anything else that is not an item, a price or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
 - Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "". "عميل رقم ..."/"كود ..." said for the customer is customer.customerNo (a short number, never a size or a phone).
@@ -296,8 +311,10 @@ Deno.serve(async (req: Request) => {
     console.log("read", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, lines: Array.isArray(parsed.lines) ? parsed.lines.length : 0, image: hasImage, audio: hasAudio }));
     const top = parsed as { customer?: { name?: unknown; address?: unknown }; profile?: unknown; profileColor?: unknown };
     const c = top.customer ?? {};
+    const rawItems = (parsed as { items?: unknown }).items;
     return json({
       lines: Array.isArray(parsed.lines) ? parsed.lines.slice(0, 100) : [],
+      items: Array.isArray(rawItems) ? rawItems.slice(0, 20) : [],
       heard: hasAudio ? String((parsed as { heard?: unknown }).heard ?? "").slice(0, 3000) : "",
       profile: String(top.profile ?? "").slice(0, 80),
       profileColor: String(top.profileColor ?? "").slice(0, 80),
