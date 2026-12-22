@@ -249,6 +249,12 @@ export interface QuoteConfig {
   manualByDefault?: boolean;
   /** Width and height are typed in metres in the quotation (1.80); stored in mm as always. */
   sizesInMetres?: boolean;
+  /**
+   * Manufacturing clearance in mm taken off every item's width and height in
+   * the drawings file only (the window is cut smaller to go in easily). The
+   * quotation and the saved sizes keep the opening size. Missing = 5, 0 = off.
+   */
+  drawClearanceMm?: number;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
 }

@@ -8,6 +8,7 @@ import { renamedProfiles } from "@/lib/stock";
 import { useLang, useT } from "@/lib/i18n";
 import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { MESH_TYPES, SASH_TYPE_NAME, TILT_TURN_TYPE_NAME, TURN_TYPES, profilesOf, quoteConfig } from "@/lib/quote";
+import { drawClearanceOf } from "@/lib/window-shape";
 import type { MeshType, PriceList, PricedOption, QuoteConfig, TurnType, TypeDefaults } from "@/lib/types";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
@@ -207,6 +208,7 @@ function PriceListsPage() {
       validityDays: Math.max(0, Math.round(num(g.validityDays))),
       manualByDefault: g.manualByDefault === "1",
       sizesInMetres: g.sizesInMetres === "1",
+      drawClearanceMm: Math.max(0, Math.min(50, num(g.drawClearanceMm))),
       defaultSplit: split,
       terms: g.terms.trim(),
       notes: g.notes.trim(),
@@ -386,6 +388,10 @@ function PriceListsPage() {
           <div className="grid grid-cols-2 gap-2 content-start">
             {field("maxDiscountPct", t("maxDiscountPct"))}
             {field("validityDays", t("validityDays"))}
+            <div className="col-span-2" data-draw-clearance>
+              {field("drawClearanceMm", tq("drawClearanceMm"))}
+              <p className="mt-1 text-xs text-muted-foreground">{tq("drawClearanceHint")}</p>
+            </div>
             <label className="col-span-2 flex items-center gap-2 text-sm" data-manual-default>
               <input
                 type="checkbox"
@@ -534,6 +540,7 @@ function toForm(c: QuoteConfig) {
     validityDays: String(c.validityDays),
     manualByDefault: c.manualByDefault ? "1" : "",
     sizesInMetres: c.sizesInMetres ? "1" : "",
+    drawClearanceMm: String(drawClearanceOf(c)),
     split0: String(c.defaultSplit[0]),
     split1: String(c.defaultSplit[1]),
     split2: String(c.defaultSplit[2]),

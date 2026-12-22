@@ -9,7 +9,7 @@ import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./t
 import { MIX, fmtArea, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
-import { layoutOf, straightOf } from "./window-shape";
+import { drawClearanceOf, layoutOf, straightOf, withClearance } from "./window-shape";
 import { windowSvg } from "./window-svg";
 import { monthsFor } from "./advances";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
@@ -455,8 +455,11 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const meshText = (m: any) => (!m || m === "none" ? "—" : (tq[MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—"));
   const n = q.lines.length;
+  // Sizes as the workshop cuts them: the clearance comes off width and height here only.
+  const clearance = drawClearanceOf(cfg);
   const pages = q.lines
-    .map((l, i) => {
+    .map((saved, i) => {
+      const l = withClearance(saved, clearance);
       const logo = profileLogo(cfg, l.profile);
       const straight = straightOf(l);
       const turn = l.turn === "fixed" || l.turn === "moving" ? tq[TURN_KEY[l.turn]] : "";

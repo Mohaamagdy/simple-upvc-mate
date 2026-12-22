@@ -402,6 +402,38 @@ export function straightOf(l: LineLike): number | null {
   return l.turn && l.turn !== "none" && s > 0 && s < l.height ? s : null;
 }
 
+/** Clearance when the setting was never saved (Mego, Dec 22: half a cm). */
+export const DEFAULT_DRAW_CLEARANCE_MM = 5;
+
+/** The drawings file's clearance for this company, in mm (0 = none). */
+export function drawClearanceOf(cfg: { drawClearanceMm?: number }): number {
+  const v = cfg.drawClearanceMm;
+  if (v === undefined || v === null || !Number.isFinite(Number(v))) return DEFAULT_DRAW_CLEARANCE_MM;
+  return Math.max(0, Math.min(50, Number(v)));
+}
+
+/**
+ * The line as the workshop cuts it, for the drawings file only: `mm` off the
+ * whole width and the whole height (100 × 100 cm → 99.5 × 99.5 with 5 mm).
+ * Sizes typed inside the window (a fixed pane, the straight height, the small
+ * sash, a side column) keep their values; in a typed split the last part
+ * takes the difference, so the parts still add up.
+ */
+export function withClearance<T extends LineLike>(l: T, mm: number): T {
+  const c = Number(mm) || 0;
+  const W = Number(l.width) || 0, H = Number(l.height) || 0;
+  if (!(c > 0) || W <= c * 2 || H <= c * 2) return l;
+  const sh = shapeOf(l);
+  const lessLast = (a: number[] | undefined) =>
+    a && a.length ? a.map((v, i) => (i === a.length - 1 ? Math.round((Number(v) - c) * 10) / 10 : Number(v))) : a;
+  const shape: WindowShape = { ...sh };
+  if (sh.widths?.length) shape.widths = lessLast(sh.widths);
+  if (sh.heights?.length) shape.heights = lessLast(sh.heights);
+  if (sh.above?.widths?.length) shape.above = { ...sh.above, widths: lessLast(sh.above.widths) };
+  if (sh.below?.widths?.length) shape.below = { ...sh.below, widths: lessLast(sh.below.widths) };
+  return { ...l, width: Math.round((W - c) * 10) / 10, height: Math.round((H - c) * 10) / 10, shape };
+}
+
 /** A shape with nothing in it is stored as no shape. */
 export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined {
   if (!sh) return undefined;
