@@ -6,7 +6,8 @@ import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quot
  *
  *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة,
  *                  its tilt-and-turn price for مفصلي قلاب)
- *                  + glass colour (its single or double price)
+ *                  + glass colour (its single or double price),
+ *                    or for a panel the profile colour's panel price
  *                  + (double glass: georgian) + plissé
  *   دوران        = fixed / moving price per window, × count (not per m²)
  *                  — all from the line's price list (one per profile, 0035)
@@ -97,6 +98,7 @@ const profileOption = (c: any): ProfileOption => ({
   name: String(c?.name ?? ""),
   price: Number(c?.price) || 0,
   sash: Number(c?.sash) || 0,
+  panel: Number(c?.panel) || 0,
 });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const glassOption = (c: any): GlassOption => ({ name: String(c?.name ?? ""), price: Number(c?.price) || 0, double: Number(c?.double) || 0 });
@@ -147,7 +149,8 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
   if (isTiltTurnType(cfg, l.type)) p += pl.tiltTurnPrice;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
-  if (l.glass === "double") {
+  if (l.glass === "panel") p += color?.panel ?? 0;
+  else if (l.glass === "double") {
     p += glass?.double ?? 0;
     if (l.georgian) p += pl.georgianPrice;
   } else p += glass?.price ?? 0;
@@ -170,6 +173,13 @@ export function tiltTurnUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   return !!pl && !pl.tiltTurnPrice;
 }
 
+/** A panel line whose colour has no panel price on its list. */
+export function panelUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
+  if (l.glass !== "panel") return false;
+  const pl = listOf(cfg, l);
+  return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.panel ?? 0);
+}
+
 /** A two-handle plissé line whose list has no two-handle price. */
 export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
   if (l.mesh !== "plisse2") return false;
@@ -178,8 +188,9 @@ export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
 }
 
 /** Why a line's list price is missing a part (its i18n key), or "" when it is complete. */
-export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "tiltTurnUnpriced" | "plisse2Unpriced" {
+export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "tiltTurnUnpriced" | "panelUnpriced" | "plisse2Unpriced" {
   if (sashUnpriced(cfg, l)) return "sashUnpriced";
+  if (panelUnpriced(cfg, l)) return "panelUnpriced";
   if (tiltTurnUnpriced(cfg, l)) return "tiltTurnUnpriced";
   return plisse2Unpriced(cfg, l) ? "plisse2Unpriced" : "";
 }

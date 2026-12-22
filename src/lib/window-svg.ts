@@ -54,6 +54,8 @@ export interface SvgOptions {
   color?: string;
   /** Frosted glass (مصنفر): dotted. */
   frosted?: boolean;
+  /** A solid panel instead of glass (بانل): the profile colour with faint lines across. */
+  panel?: boolean;
   /** Thumbnail: no sizes, no letters. */
   compact?: boolean;
   /** Unique id prefix for clip paths (several drawings on one page). */
@@ -78,7 +80,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
   // Lines stay visible on a black or anthracite frame.
   const line = tone === "deep" ? "#9AA1A8" : tone === "dark" ? "#2b2b2b" : "#4B5563";
   const sw = compact ? 0.6 : 0.9;
-  const glass = o.frosted ? `url(#${o.id}fr)` : `url(#${o.id}gl)`;
+  const glass = o.panel ? `url(#${o.id}pn)` : o.frosted ? `url(#${o.id}fr)` : `url(#${o.id}gl)`;
   const blue = "#2563EB";
   const dash = compact ? `stroke-dasharray="2 1.5"` : `stroke-dasharray="5 3"`;
   const out: string[] = [];
@@ -137,7 +139,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
   };
   /** Georgian bars across a glass: `c` panes across and down, else worked out from the glass's size. */
   const bars = (g: { gx: number; gy: number; gw: number; gh: number }, c?: { across: number; down: number }) => {
-    if (!win.georgian || g.gw <= 0 || g.gh <= 0) return;
+    if (!win.georgian || o.panel || g.gw <= 0 || g.gh <= 0) return;
     const n = c ?? georgianDefault(g.gw / s, g.gh / s);
     const b = Math.max(compact ? 0.6 : 1.6, 20 * s);
     for (let i = 1; i < n.across; i++) rect(g.gx + (g.gw * i) / n.across - b / 2, g.gy, b, g.gh, fill, glassClip);
@@ -400,5 +402,5 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
 
   const totalW = ox + win.W * s + padR;
   const totalH = oy + win.H * s + padB;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${f1(totalW)}" height="${f1(totalH)}" viewBox="0 0 ${f1(totalW)} ${f1(totalH)}" direction="ltr"><defs><linearGradient id="${o.id}gl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3F6FB"/><stop offset="1" stop-color="#C9ECF5"/></linearGradient><pattern id="${o.id}fr" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#EEF1F4"/><circle cx="1.5" cy="1.5" r="0.8" fill="#CBD2D9"/><circle cx="4.5" cy="4.5" r="0.8" fill="#CBD2D9"/></pattern></defs>${out.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${f1(totalW)}" height="${f1(totalH)}" viewBox="0 0 ${f1(totalW)} ${f1(totalH)}" direction="ltr"><defs><linearGradient id="${o.id}gl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3F6FB"/><stop offset="1" stop-color="#C9ECF5"/></linearGradient><pattern id="${o.id}fr" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#EEF1F4"/><circle cx="1.5" cy="1.5" r="0.8" fill="#CBD2D9"/><circle cx="4.5" cy="4.5" r="0.8" fill="#CBD2D9"/></pattern><pattern id="${o.id}pn" width="8" height="${compact ? 6 : 16}" patternUnits="userSpaceOnUse"><rect width="8" height="${compact ? 6 : 16}" fill="${fill}"/><line x1="0" y1="${compact ? 5.6 : 15.5}" x2="8" y2="${compact ? 5.6 : 15.5}" stroke="${line}" stroke-opacity="0.35" stroke-width="${compact ? 0.4 : 0.8}"/></pattern></defs>${out.join("")}</svg>`;
 }

@@ -46,6 +46,7 @@ export function WindowDrawing({ line, compact, boxW, boxH }: { line: QuoteLine; 
         compact,
         color: line.profileColor,
         frosted: isFrosted(line),
+        panel: line.glass === "panel",
         fanWord: QUOTE_T[lang].fanWord,
         customWord: QUOTE_T[lang].customWord,
       }),

@@ -31,7 +31,7 @@ const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? c
 
 /**
  * Editable "name — price — more prices" rows: profile colours (per m², per m²
- * as a sash inside a sash) and glass colours
+ * as a sash inside a sash, extra per m² as a panel instead of glass) and glass colours
  * (single, double).
  */
 function PricedRows<R extends PricedOption>({
@@ -45,7 +45,7 @@ function PricedRows<R extends PricedOption>({
   rows: R[];
   onChange: (rows: R[]) => void;
   tq: (k: QuoteTKey) => string;
-  two: { first: string; more: { field: "double" | "sash"; label: string }[] };
+  two: { first: string; more: { field: "double" | "sash" | "panel"; label: string }[] };
 }) {
   const set = (i: number, patch: Record<string, unknown>) => onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   // Shrink to the card (no sideways scroll, even on a phone): the name takes a
@@ -302,7 +302,7 @@ function PriceListsPage() {
                 rows={pl.profileColors}
                 onChange={(rows) => patchList(pl.id, { profileColors: rows })}
                 tq={tq}
-                two={{ first: tq("perM2"), more: [{ field: "sash", label: tq("sashInSash") }] }}
+                two={{ first: tq("perM2"), more: [{ field: "sash", label: tq("sashInSash") }, { field: "panel", label: tq("panelPrice") }] }}
               />
               <PricedRows
                 label={t("glassColorPrices")}

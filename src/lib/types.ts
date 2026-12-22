@@ -90,7 +90,8 @@ export interface QuoteLine {
   width: number;
   height: number;
   count: number;
-  glass: "single" | "double";
+  /** "panel" = a solid panel instead of glass: priced from the profile colour, no glass colour or georgian. */
+  glass: "single" | "double" | "panel";
   glassColor: string;
   profileColor: string;
   /** Double glass only. */
@@ -139,9 +140,13 @@ export interface PricedOption {
   price: number;
 }
 
-/** A profile colour: `price` per m², `sash` per m² for a sash inside a sash (0 = not priced). */
+/**
+ * A profile colour: `price` per m², `sash` per m² for a sash inside a sash,
+ * `panel` extra per m² for a panel instead of glass (0 = not priced).
+ */
 export interface ProfileOption extends PricedOption {
   sash: number;
+  panel: number;
 }
 
 /** دوران on a window: none, fixed or moving; priced per window, not per m². */

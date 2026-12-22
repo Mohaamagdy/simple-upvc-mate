@@ -214,7 +214,8 @@ export function glassEstimate(s: Pick<AppState, "jobItems">, order: Pick<Order, 
   let unpriced = 0;
   for (const l of order.quote?.lines ?? []) {
     const a = ((l.width * l.height) / 1e6) * (l.count || 1);
-    if (!(a > 0)) continue;
+    // A panel instead of glass: no glass to order.
+    if (!(a > 0) || l.glass === "panel") continue;
     area += a;
     const item = glassItemFor(s.jobItems, l.glassColor || "شفاف", l.glass === "double");
     if (item && item.purchasePrice > 0) cost += a * item.purchasePrice;

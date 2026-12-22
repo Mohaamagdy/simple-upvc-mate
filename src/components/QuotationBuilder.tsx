@@ -69,7 +69,7 @@ const MANUAL = "manual";
 
 /** Re-price a line from its list; without a list only the georgian rule applies. */
 function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
-  if (l.glass === "single") l = { ...l, georgian: false };
+  if (l.glass !== "double") l = { ...l, georgian: false };
   // دوران is priced from the list even without list prices per m².
   l = { ...l, turnPrice: listTurnPrice(cfg, l) };
   if (manual) return { ...l, listPrice: 0 };
@@ -565,6 +565,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const glassOpts: Opt[] = [
     { value: "double", label: t("glassDouble") },
     { value: "single", label: t("glassSingle") },
+    { value: "panel", label: t("glassPanel") },
   ];
   const meshOpts: Opt[] = MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) }));
   const turnOpts: Opt[] = TURN_TYPES.map((m) => ({ value: m, label: tq(TURN_KEY[m]) }));
@@ -605,7 +606,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
         <td className="p-1"><NSelect data-qtype={i} value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
         <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
-        <td className="p-1"><NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} /></td>
+        <td className="p-1">
+          {l.glass === "panel" ? (
+            <span data-qpanel={i} className="block text-center text-muted-foreground">—</span>
+          ) : (
+            <NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} />
+          )}
+        </td>
         <td className="p-1 text-center">
           {l.glass === "double" ? (
             <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
@@ -721,7 +728,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </label>
           <label className="min-w-0">
             <span className={fieldLabel}>{t("glassColor")}</span>
-            <NSelect className={`${cell} h-10`} value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onChange={(v) => patchLine(i, { glassColor: v })} />
+            {l.glass === "panel" ? (
+              <span data-qpanel={i} className={`${cell} flex h-10 items-center text-muted-foreground`}>—</span>
+            ) : (
+              <NSelect className={`${cell} h-10`} value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onChange={(v) => patchLine(i, { glassColor: v })} />
+            )}
           </label>
           <label className="min-w-0">
             <span className={fieldLabel}>{t("mesh")}</span>

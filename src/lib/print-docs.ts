@@ -267,6 +267,9 @@ export function printAdvanceForm(s: AppState, a: EmployeeAdvance, t: T, lang: "a
  */
 export type QuotePrintMode = "lines" | "average";
 
+/** The glass column: سنجل / دبل / بانل. */
+const glassWordOf = (t: T, g: string | undefined) => (g === "panel" ? t("glassPanel") : g === "double" ? t("glassDouble") : t("glassSingle"));
+
 export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): boolean {
   const html = quotationHtml(s, order, t, lang, mode);
   return html ? open(html) : false;
@@ -281,6 +284,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
   const mm = (n: number) => String(Math.round(n));
   const yes = (b: boolean) => (b ? "✓" : "—");
+  const glassWord = (l: { glass?: string }) => glassWordOf(t, l.glass);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const meshText = (m: any) => (m === true ? "✓" : !m || m === "none" ? "—" : QUOTE_T[lang][MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—");
   // Profile and colour are printed once at the top; "mix" prints them above each group (0035).
@@ -301,8 +305,8 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     <td class="n">${mm(l.width)}</td>
     <td class="n">${mm(l.height)}</td>
     <td>${esc(l.type)}</td>
-    <td>${esc(l.glass === "double" ? t("glassDouble") : t("glassSingle"))}</td>
-    <td>${esc(l.glassColor)}</td>
+    <td>${esc(glassWord(l))}</td>
+    <td>${l.glass === "panel" ? "—" : esc(l.glassColor)}</td>
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
     <td class="n">${esc(turnText(l.turn))}</td>
@@ -419,6 +423,7 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
   const cfg = quoteConfig(s.company);
   const c = s.customers.find((x) => x.id === order.customerId);
   const tq = QUOTE_T[lang];
+  const glassWord = (l: { glass?: string }) => glassWordOf(t, l.glass);
   const rtl = lang === "ar";
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const meshText = (m: any) => (!m || m === "none" ? "—" : (tq[MESH_KEY[m as keyof typeof MESH_KEY]] ?? "—"));
@@ -428,13 +433,14 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
       const logo = profileLogo(cfg, l.profile);
       const straight = straightOf(l);
       const turn = l.turn === "fixed" || l.turn === "moving" ? tq[TURN_KEY[l.turn]] : "";
-      const glass = `${l.glass === "double" ? t("glassDouble") : t("glassSingle")} ${l.glassColor ?? ""}`.trim();
+      const glass = l.glass === "panel" ? glassWord(l) : `${glassWord(l)} ${l.glassColor ?? ""}`.trim();
       const svg = windowSvg(layoutOf(l), {
         boxW: 400,
         boxH: 520,
         id: `d${i}`,
         color: l.profileColor,
         frosted: /مصنفر|frost/i.test(l.glassColor ?? ""),
+        panel: l.glass === "panel",
         fanWord: tq.fanWord,
         customWord: tq.customWord,
       });
