@@ -12,8 +12,12 @@ import { confirmDialog } from "@/lib/confirm";
 import { fmtMoney, todayISO } from "@/lib/format";
 import {
   MESH_TYPES,
+  HANDLE_TYPES,
   MIX,
   TURN_TYPES,
+  hasHandle,
+  inExtraRow,
+  lineExtras,
   addDays,
   defaultListFor,
   groupsOf,
@@ -21,6 +25,8 @@ import {
   lineTotal,
   lineTurns,
   listOf,
+  listHandlePrice,
+  listPlissePrice,
   listPricePerM2,
   listTurnPrice,
   unpricedKey,
@@ -33,8 +39,8 @@ import {
   quoteTotals,
   totalDiscountPct,
 } from "@/lib/quote";
-import type { Customer, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine, TurnType } from "@/lib/types";
-import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
+import type { Customer, HandleType, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteLine, TurnType } from "@/lib/types";
+import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,7 +66,7 @@ import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHea
  */
 
 /** Specs that decide the list price: changing one re-prices the line. */
-const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "glass", "glassColor", "georgian", "mesh", "type", "turn"];
+const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "glass", "glassColor", "georgian", "mesh", "type", "turn", "handle"];
 const num = (v: string) => (v === "" ? 0 : Number(v));
 const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
@@ -72,9 +78,21 @@ function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   if (l.glass !== "double") l = { ...l, georgian: false };
   // دوران is priced from the list even without list prices per m².
   l = { ...l, turnPrice: listTurnPrice(cfg, l) };
-  if (manual) return { ...l, listPrice: 0 };
+  // Plissé and jumbo handles are separate items, priced from the list. By hand
+  // (no list) a price already typed stays; a line priced before extras (no
+  // plisseM2Price) keeps its plissé inside its typed price.
+  const plisse = listPlissePrice(cfg, l);
+  const handle = listHandlePrice(cfg, l);
+  if (manual) {
+    return {
+      ...l,
+      listPrice: 0,
+      plisseM2Price: l.plisseM2Price === undefined ? undefined : l.plisseM2Price || plisse,
+      handlePrice: l.handlePrice || handle,
+    };
+  }
   const listPrice = listPricePerM2(cfg, l);
-  return { ...l, listPrice, price: listPrice };
+  return { ...l, listPrice, price: listPrice, plisseM2Price: plisse, handlePrice: handle };
 }
 
 /** Moving a line to another list: keep its colours if that list has them. */
@@ -357,6 +375,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       georgian: prev.georgian,
       mesh: prev.mesh,
       turn: prev.turn,
+      handle: prev.handle,
+      handleCount: prev.handleCount,
+      ...(manual ? { plisseM2Price: prev.plisseM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
       group,
     }, manual);
     return manual ? { ...l, price: prev.price } : l;
@@ -513,7 +534,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const gap = manual ? undefined : quote.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
     const gapKey = gap && unpricedKey(cfg, gap);
     if (gap && gapKey) return toast.error(`${tq(gapKey)} (${t("poz")} ${gap.poz})`);
-    if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal) return toast.error(tq("discountOverLines"));
+    // A separate item (plissé, jumbo handle) with no price: missing from the list, or not typed yet.
+    const noExtra = totals.extras.find((x) => !(x.unitPrice > 0));
+    if (noExtra) return toast.error(`${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])} (${t("poz")} ${noExtra.pozs.join("، ")}) — ${tq("extraZeroHint")}`);
+    if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal + totals.extrasTotal) return toast.error(tq("discountOverLines"));
     // Sales: lower prices per m² and the quotation discount together stay within the cap.
     if (!isPartner && !manual && totalDiscountPct(totals) > cfg.maxDiscountPct + 0.01)
       return toast.error(`${tq("discountTooBig")} (${cfg.maxDiscountPct}%)`);
@@ -569,10 +593,38 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   ];
   const meshOpts: Opt[] = MESH_TYPES.map((m) => ({ value: m, label: tq(MESH_KEY[m]) }));
   const turnOpts: Opt[] = TURN_TYPES.map((m) => ({ value: m, label: tq(TURN_KEY[m]) }));
+  const handleOpts: Opt[] = HANDLE_TYPES.map((m) => ({ value: m, label: tq(HANDLE_KEY[m]) }));
+  /** Handle choice, and how many per window once it is jumbo / super jumbo. */
+  const handleField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) => (
+    <div className="flex items-center gap-1">
+      <NSelect data-qhandle={i} className={`${cell} ${h}`} value={l.handle ?? "none"} options={handleOpts} onKeyDown={k} onChange={(v) => patchLine(i, { handle: v as HandleType })} />
+      {hasHandle(l.handle) && (
+        <input
+          data-qhandles={i}
+          className={`${cell} ${h} w-11 shrink-0 text-center`}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          title={tq("handlesPerWindow")}
+          aria-label={tq("handlesPerWindow")}
+          value={l.handleCount || ""}
+          onKeyDown={k}
+          onChange={(e) => patchLine(i, { handleCount: num(e.target.value) })}
+        />
+      )}
+    </div>
+  );
+  /** Under a line's total: what it adds as separate items (plissé, handles). */
+  const extrasNote = (l: QuoteLine, i: number) =>
+    lineExtras(l) > 0 && (
+      <div data-qextras={i} className="text-[11px] font-normal text-amber-700">
+        {tq("lineExtras")} {fmtMoney(lineExtras(l))}
+      </div>
+    );
   const typeOpts = opts(cfg.types);
   const all = tq("applyToAll");
   const th = "p-1 text-start align-bottom font-medium";
-  const COLS = 15;
+  const COLS = 16;
   const manualOpt: Opt = { value: MANUAL, label: tq("manual") };
 
   /** Lines are ruled: every second one (counted within its group) has a light shade. */
@@ -622,6 +674,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </td>
         <td className="p-1"><NSelect data-qmesh={i} value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
         <td className="p-1"><NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} /></td>
+        <td className="p-1">{handleField(l, i, "", k)}</td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
         <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
         <td className="p-1">
@@ -650,6 +703,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
             </div>
           )}
+          {extrasNote(l, i)}
         </td>
         <td className="p-1">
           <div className="flex justify-end">
@@ -742,6 +796,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <span className={fieldLabel}>{tq("turn")}</span>
             <NSelect data-qturn={i} className={`${cell} h-10`} value={l.turn ?? "none"} options={turnOpts} onChange={(v) => patchLine(i, { turn: v as TurnType })} />
           </label>
+          <div className="min-w-0">
+            <span className={fieldLabel}>{tq("handle")}</span>
+            {handleField(l, i, "h-10")}
+          </div>
         </div>
         {noSash && (
           <p data-qsash-unpriced={i} className="text-xs text-destructive">
@@ -781,6 +839,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
               </div>
             )}
+            {extrasNote(l, i)}
           </div>
         </div>
       </div>
@@ -1041,6 +1100,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               <th className={`${th} w-12 text-center`}>{t("georgian")}</th>
               <th className={`${th} w-24`}><ApplyAll label={t("mesh")} options={meshOpts} allLabel={all} onApply={(v) => applyAll({ mesh: v as MeshType })} /></th>
               <th className={`${th} w-20`}><ApplyAll label={tq("turn")} options={turnOpts} allLabel={all} onApply={(v) => applyAll({ turn: v as TurnType })} /></th>
+              <th className={`${th} w-32`}><ApplyAll label={tq("handle")} options={handleOpts} allLabel={all} onApply={(v) => applyAll({ handle: v as HandleType })} /></th>
               <th className={`${th} w-14`}>{t("count")}</th>
               <th className={`${th} w-14`}>{t("area")}</th>
               <th className={`${th} w-28`}>{t("pricePerM2")}</th>
@@ -1061,7 +1121,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-border font-semibold">
-              <td colSpan={10} className="p-1">
+              <td colSpan={11} className="p-1">
                 {grouped ? (
                   <Button type="button" variant="outline" size="sm" onClick={addGroup}>
                     <Layers className="h-4 w-4 me-1" /> {tq("newGroup")}
@@ -1082,6 +1142,61 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </table>
         <p className="mt-2 text-xs text-muted-foreground">{tq("keysHint")}</p>
       </div>
+      )}
+
+      {totals.extras.length > 0 && (
+        <div className="card-surface mt-4 overflow-x-auto p-4" data-quote-extras>
+          <h3 className="mb-2 text-sm font-semibold text-amber-700">{tq("extrasTitle")}</h3>
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                <th className="p-1 text-start">{tq("extraItem")}</th>
+                <th className="p-1 text-start">{tq("extraOn")}</th>
+                <th className="p-1 text-start">{tq("extraQty")}</th>
+                <th className="p-1 text-start">{tq("extraUnit")}</th>
+                <th className="p-1 text-start">{tq("extraUnitPrice")}</th>
+                <th className="p-1 text-end">{t("total")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {totals.extras.map((x, n) => (
+                <tr key={`${x.kind}-${x.unitPrice}`} className="border-t border-border" data-quote-extra={x.kind}>
+                  <td className="p-1">{tq(EXTRA_KEY[x.kind])}</td>
+                  <td className="p-1 tabular-nums">{t("poz")} {x.pozs.join("، ")}</td>
+                  <td className="p-1 tabular-nums">{x.qty}</td>
+                  <td className="p-1">{tq(x.unit === "m2" ? "unitM2" : "unitPiece")}</td>
+                  <td className="p-1">
+                    {manual ? (
+                      // No price list: the price is typed here and goes on every line of this row.
+                      <input
+                        data-qextra-price={n}
+                        className={`${cell} w-28 ${x.unitPrice > 0 ? "" : "border-destructive ring-1 ring-destructive"}`}
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        value={x.unitPrice || ""}
+                        onChange={(e) => {
+                          const v = num(e.target.value);
+                          const key = x.unit === "m2" ? "plisseM2Price" : "handlePrice";
+                          setQuote((q) => ({ ...q, lines: q.lines.map((l) => (inExtraRow(l, x) ? { ...l, [key]: v } : l)) }));
+                        }}
+                      />
+                    ) : (
+                      <span className={`tabular-nums ${x.unitPrice > 0 ? "" : "text-destructive"}`}>{fmtMoney(x.unitPrice)}</span>
+                    )}
+                  </td>
+                  <td className="p-1 text-end font-semibold tabular-nums">{fmtMoney(x.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-border font-semibold">
+                <td colSpan={5} className="p-1">{tq("extrasTotal")}</td>
+                <td className="p-1 text-end tabular-nums">{fmtMoney(totals.extrasTotal)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_auto]">
@@ -1120,7 +1235,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <div className="card-surface min-w-[260px] space-y-1 p-4 text-sm">
           <div className="flex justify-between gap-6"><span>{t("totalArea")}</span><b className="tabular-nums">{totals.area} {t("sqm")}</b></div>
           <div className="flex justify-between gap-6"><span>{t("count")}</span><b className="tabular-nums">{totals.count}</b></div>
-          <div className="flex justify-between gap-6"><span>{t("unitsTotal")}</span><b className="tabular-nums">{fmtMoney(totals.linesTotal)}</b></div>
+          <div className="flex justify-between gap-6"><span>{totals.extrasTotal > 0 ? tq("windowsTotal") : t("unitsTotal")}</span><b className="tabular-nums">{fmtMoney(totals.linesTotal)}</b></div>
+          {totals.extrasTotal > 0 && (
+            <div className="flex justify-between gap-6 text-amber-700"><span>{tq("extrasShort")}</span><b className="tabular-nums">{fmtMoney(totals.extrasTotal)}</b></div>
+          )}
           {totals.discount > 0 && (
             <div className="flex justify-between gap-6 text-destructive">
               <span>{tq("discount")}{quote.discountType !== "amount" ? ` ${quote.discount}%` : ""}</span>

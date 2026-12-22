@@ -6,8 +6,8 @@
  */
 import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./types";
-import { MIX, groupsOf, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
-import { MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
+import { MIX, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
 import { layoutOf, straightOf } from "./window-shape";
 import { windowSvg } from "./window-svg";
@@ -294,7 +294,10 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   const mixP = profile === MIX;
   const grouped = mixP || profileColor === MIX;
   const avg = mode === "average";
-  const COLS = avg ? 12 : 14;
+  const COLS = avg ? 13 : 15;
+  // A jumbo / super jumbo handle, × how many per window when more than one.
+  const handleText = (l: (typeof q.lines)[number]) =>
+    hasHandle(l.handle) ? `${QUOTE_T[lang][HANDLE_KEY[l.handle]]}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}` : "—";
   const turnText = (x: unknown) => (x === "fixed" || x === "moving" ? QUOTE_T[lang][TURN_KEY[x]] : "—");
   const tq = QUOTE_T[lang];
 
@@ -310,6 +313,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
     <td class="n">${esc(turnText(l.turn))}</td>
+    <td class="n">${esc(handleText(l))}</td>
     <td class="n">${l.count}</td>
     <td class="n">${m3(lineArea(l))}</td>
     ${avg ? "" : `<td class="n">${esc(money(l.price, lang))}</td>
@@ -325,6 +329,18 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
         .join("")
     : q.lines.map((l, n) => row(l, n)).join("");
 
+  // Plissé and jumbo handles: their own table under the windows, so the price per m² does not carry them.
+  const extras = tot.extras.length
+    ? `<div class="extras"><h3>${esc(tq.extrasTitle)}</h3><table>
+    <thead><tr><th>${esc(tq.extraItem)}</th><th>${esc(tq.extraOn)}</th><th>${esc(tq.extraQty)}</th><th>${esc(tq.extraUnit)}</th><th>${esc(tq.extraUnitPrice)}</th><th>${esc(t("total"))}</th></tr></thead>
+    <tbody>${tot.extras
+      .map(
+        (x) => `<tr><td>${esc(tq[EXTRA_KEY[x.kind]])}</td><td class="n">${esc(x.pozs.join(lang === "ar" ? "، " : ", "))}</td><td class="n">${x.unit === "m2" ? m3(x.qty) : x.qty}</td><td class="n">${esc(x.unit === "m2" ? tq.unitM2 : tq.unitPiece)}</td><td class="n">${esc(money(x.unitPrice, lang))}</td><td class="n">${esc(money(x.total, lang))}</td></tr>`,
+      )
+      .join("")}</tbody>
+    <tfoot><tr><td colspan="5">${esc(tq.extrasTotal)}</td><td class="n">${esc(money(tot.extrasTotal, lang))}</td></tr></tfoot>
+  </table></div>`
+    : "";
   const lines = (text: string) => text.split("\n").map((x) => x.trim()).filter(Boolean);
   const terms = lines(cfg.terms).map((x) => `<li>${esc(x)}</li>`).join("");
   const notes = lines(cfg.notes).map((x) => `<li>${esc(x)}</li>`).join("");
@@ -355,6 +371,11 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     .q .logos .profn { font-size: 14px; }
     .q .valid { color: #B91C1C; font-weight: 700; margin-top: 6px; }
     .q tr.grp td { background: #FBEFD5; font-weight: 700; }
+    .q .extras { margin-top: 8px; }
+    .q .extras h3 { font-size: 12px; margin: 0 0 4px; color: #B45309; }
+    .q .extras table { width: auto; min-width: 60%; }
+    .q .extras thead th { background: #FBEFD5; }
+    .q tr.ex td { color: #B45309; font-weight: 700; }
   </style>
   %%HEADER%%
   <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
@@ -373,22 +394,24 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
+      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th><th>${esc(tq.handle)}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
-      <td colspan="10">${esc(t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
+      <td colspan="11">${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
       ${avg ? "" : `<td></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
   </table>
+  ${extras}
   <div class="totals">
     <div class="summary" style="flex:1">${pays}</div>
     <table>
       ${avg ? `<tr><td>${esc(t("totalArea"))}</td><td class="n">${m3(tot.area)} ${esc(t("sqm"))}</td></tr>
       <tr><td>${esc(tq.avgPerM2)}</td><td class="n">${esc(money(tot.avgPerM2, lang))}</td></tr>
       ${tot.turns > 0 ? `<tr><td>${esc(tq.turn)}</td><td class="n">${esc(money(tot.turns, lang))}</td></tr>` : ""}` : ""}
-      <tr><td>${esc(t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
+      <tr><td>${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
+      ${tot.extrasTotal > 0 ? `<tr class="ex"><td>${esc(tq.extrasShort)}</td><td class="n">${esc(money(tot.extrasTotal, lang))}</td></tr>` : ""}
       ${tot.discount > 0 ? `<tr><td>${esc(tq.discount)}${q.discountType !== "amount" ? ` (${q.discount}%)` : ""}</td><td class="n">− ${esc(money(tot.discount, lang))}</td></tr>` : ""}
       <tr><td>${esc(t("transportInstall"))}</td><td class="n">${esc(money(q.transport || 0, lang))}</td></tr>
       <tr><td><b>${esc(t("grandTotal"))}</b></td><td class="n"><b>${esc(money(tot.grandTotal, lang))}</b></td></tr>
@@ -467,6 +490,7 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
           <dt>${esc(tq.sheetGlass)}</dt><dd>${esc(glass)}</dd>
           <dt>${esc(tq.sheetMesh)}</dt><dd>${esc(meshText(l.mesh))}</dd>
           ${turn ? `<dt>${esc(tq.turn)}</dt><dd>${esc(turn)}</dd>` : ""}
+          ${hasHandle(l.handle) ? `<dt>${esc(tq.handle)}</dt><dd>${esc(tq[HANDLE_KEY[l.handle]])}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}</dd>` : ""}
         </dl>
         ${l.notes ? `<div class="lnote">${esc(l.notes)}</div>` : ""}
       </div>

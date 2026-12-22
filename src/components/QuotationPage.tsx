@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
-import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
+import { EXTRA_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { lineArea, lineTotal, quoteInMm, quoteTotals } from "@/lib/quote";
 import { useStore } from "@/lib/store";
 import type { Order } from "@/lib/types";
@@ -116,6 +116,11 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
             </div>
             <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
               <span>{totals.count} {t("itemsShort")} · {totals.area} m²</span>
+              {totals.extras.map((x) => (
+                <span key={`${x.kind}-${x.unitPrice}`} data-quote-extra={x.kind}>
+                  {tq(EXTRA_KEY[x.kind])} ({x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
+                </span>
+              ))}
               {totals.discount > 0 && <span>{t("discount")}: {fmtMoney(totals.discount)}</span>}
               {(quote.transport || 0) > 0 && <span>{t("transportInstall")}: {fmtMoney(quote.transport)}</span>}
               <span className="font-bold">{t("total")}: {fmtMoney(totals.grandTotal)}</span>

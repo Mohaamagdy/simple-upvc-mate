@@ -165,6 +165,8 @@ function PriceListsPage() {
         tiltTurnPrice: base?.tiltTurnPrice ?? 0,
         plissePrice: base?.plissePrice ?? 0,
         plisse2Price: base?.plisse2Price ?? 0,
+        jumboPrice: base?.jumboPrice ?? 0,
+        superJumboPrice: base?.superJumboPrice ?? 0,
         turnFixedPrice: base?.turnFixedPrice ?? 0,
         turnMovingPrice: base?.turnMovingPrice ?? 0,
       },
@@ -320,6 +322,14 @@ function PriceListsPage() {
               <div>
                 <Label>{tq("plisse2Price")}</Label>
                 <Input data-p="plisse2" type="number" min={0} value={pl.plisse2Price || ""} onChange={(e) => patchList(pl.id, { plisse2Price: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("jumboPrice")}</Label>
+                <Input data-p="jumbo" type="number" min={0} value={pl.jumboPrice || ""} onChange={(e) => patchList(pl.id, { jumboPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("superJumboPrice")}</Label>
+                <Input data-p="superJumbo" type="number" min={0} value={pl.superJumboPrice || ""} onChange={(e) => patchList(pl.id, { superJumboPrice: num(e.target.value) })} />
               </div>
               <div>
                 <Label>{tq("turnFixedPrice")}</Label>

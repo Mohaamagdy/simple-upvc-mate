@@ -1,4 +1,4 @@
-import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
+import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteLine, TurnType } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -8,11 +8,15 @@ import type { CompanyInfo, GlassOption, MeshType, PriceList, ProfileOption, Quot
  *                  its tilt-and-turn price for مفصلي قلاب)
  *                  + glass colour (its single or double price),
  *                    or for a panel the profile colour's panel price
- *                  + (double glass: georgian) + plissé
+ *                  + (double glass: georgian)
  *   دوران        = fixed / moving price per window, × count (not per m²)
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count + دوران × count   (mm)
- *   grand total  = Σ lines − discount + transport
+ *   extras       = plissé (per m² of the window) and jumbo / super jumbo
+ *                  handles (per piece): separate items under the windows, so
+ *                  the price per m² does not carry them. Lines priced before
+ *                  that (no plisseM2Price) keep their plissé inside the price.
+ *   grand total  = Σ lines + Σ extras − discount + transport
  */
 
 /** A header choice meaning "the lines differ": they are shown in groups. */
@@ -20,6 +24,7 @@ export const MIX = "*";
 
 export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse", "plisse2"];
 export const TURN_TYPES: TurnType[] = ["none", "fixed", "moving"];
+export const HANDLE_TYPES: HandleType[] = ["none", "jumbo", "superJumbo"];
 
 export const DEFAULT_QUOTE_CONFIG: QuoteConfig = {
   // No prices in the code: price lists live only in company_settings
@@ -72,6 +77,8 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         tiltTurnPrice: 0,
         plissePrice: 0,
         plisse2Price: 0,
+        jumboPrice: 0,
+        superJumboPrice: 0,
         turnFixedPrice: 0,
         turnMovingPrice: 0,
       },
@@ -87,6 +94,8 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     tiltTurnPrice: Number(l.tiltTurnPrice) || 0,
     plissePrice: Number(l.plissePrice) || 0,
     plisse2Price: Number(l.plisse2Price) || 0,
+    jumboPrice: Number(l.jumboPrice) || 0,
+    superJumboPrice: Number(l.superJumboPrice) || 0,
     turnFixedPrice: Number(l.turnFixedPrice) || 0,
     turnMovingPrice: Number(l.turnMovingPrice) || 0,
   }));
@@ -141,7 +150,7 @@ export function isTiltTurnType(cfg: QuoteConfig, type: string): boolean {
   return !isSashType(cfg, type) && (cfg.typeDefaults?.[type]?.tiltTurn ?? TILT_TURN_TYPE_NAME.test(type));
 }
 
-/** Price per m² straight from the line's price list. */
+/** Price per m² straight from the line's price list (plissé and handles are extras, not in it). */
 export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
@@ -154,9 +163,26 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
     p += glass?.double ?? 0;
     if (l.georgian) p += pl.georgianPrice;
   } else p += glass?.price ?? 0;
-  if (l.mesh === "plisse") p += pl.plissePrice;
-  else if (l.mesh === "plisse2") p += pl.plisse2Price;
   return r2(p);
+}
+
+export const isPlisse = (mesh: unknown) => mesh === "plisse" || mesh === "plisse2";
+export const hasHandle = (h: unknown): h is "jumbo" | "superJumbo" => h === "jumbo" || h === "superJumbo";
+
+/** Plissé price per m² from the line's list (0 = no plissé or not priced). */
+export function listPlissePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "mesh">): number {
+  if (!isPlisse(l.mesh)) return 0;
+  const pl = listOf(cfg, l);
+  if (!pl) return 0;
+  return l.mesh === "plisse2" ? pl.plisse2Price : pl.plissePrice;
+}
+
+/** Price of one handle from the line's list (0 = normal handle or not priced). */
+export function listHandlePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "handle">): number {
+  if (!hasHandle(l.handle)) return 0;
+  const pl = listOf(cfg, l);
+  if (!pl) return 0;
+  return l.handle === "jumbo" ? pl.jumboPrice : pl.superJumboPrice;
 }
 
 /** A sash-in-sash line whose colour has no sash price on its list (it would be priced too low). */
@@ -242,6 +268,55 @@ export function quoteInMm(q: Quote): Quote {
 export const lineTurns = (l: QuoteLine) => (l.turn && l.turn !== "none" ? r2((l.turnPrice || 0) * l.count) : 0);
 export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l) + lineTurns(l));
 
+/** Plissé billed apart: its price per m² × the line's billed m² (0 for lines priced before extras). */
+export const linePlisse = (l: QuoteLine) => (isPlisse(l.mesh) && l.plisseM2Price !== undefined ? r2(l.plisseM2Price * lineArea(l)) : 0);
+/** Handles on a line: per window × count. */
+export const lineHandleCount = (l: QuoteLine) => (hasHandle(l.handle) ? Math.max(1, Math.round(l.handleCount || 1)) * (l.count || 0) : 0);
+export const lineHandles = (l: QuoteLine) => r2(lineHandleCount(l) * (l.handlePrice || 0));
+/** Everything a line adds below the windows (plissé + handles). */
+export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineHandles(l));
+
+export type ExtraKind = "plisse" | "plisse2" | "jumbo" | "superJumbo";
+/** One separate item under the windows: lines with the same kind and unit price together. */
+export interface ExtraRow {
+  kind: ExtraKind;
+  /** "m2" for plissé, "piece" for handles. */
+  unit: "m2" | "piece";
+  qty: number;
+  unitPrice: number;
+  total: number;
+  pozs: number[];
+}
+
+/** The quotation's separate items (plissé by m², handles by piece), in the order they first appear. */
+export function extraRows(lines: QuoteLine[]): ExtraRow[] {
+  const out: ExtraRow[] = [];
+  const add = (kind: ExtraKind, unit: ExtraRow["unit"], qty: number, unitPrice: number, poz: number) => {
+    if (!(qty > 0)) return;
+    const row = out.find((x) => x.kind === kind && x.unitPrice === unitPrice);
+    if (row) {
+      row.qty += qty;
+      if (!row.pozs.includes(poz)) row.pozs.push(poz);
+    } else out.push({ kind, unit, qty, unitPrice, total: 0, pozs: [poz] });
+  };
+  for (const l of lines) {
+    if (isPlisse(l.mesh) && l.plisseM2Price !== undefined) add(l.mesh as ExtraKind, "m2", lineArea(l), r2(l.plisseM2Price), l.poz);
+    if (hasHandle(l.handle)) add(l.handle, "piece", lineHandleCount(l), r2(l.handlePrice || 0), l.poz);
+  }
+  for (const x of out) {
+    x.qty = x.unit === "m2" ? Math.round(x.qty * 1000) / 1000 : x.qty;
+    x.total = r2(x.qty * x.unitPrice);
+  }
+  return out;
+}
+
+/** Does a line belong to an extras row (for changing that row's unit price)? */
+export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice">): boolean {
+  if (row.kind === "plisse" || row.kind === "plisse2")
+    return l.mesh === row.kind && l.plisseM2Price !== undefined && r2(l.plisseM2Price) === row.unitPrice;
+  return l.handle === row.kind && r2(l.handlePrice || 0) === row.unitPrice;
+}
+
 /** The lowest price per m² a sales user may offer for this list price. */
 export const minPriceFor = (cfg: QuoteConfig, listPrice: number) =>
   r2(listPrice * (1 - Math.max(0, cfg.maxDiscountPct) / 100));
@@ -249,7 +324,11 @@ export const minPriceFor = (cfg: QuoteConfig, listPrice: number) =>
 export interface QuoteTotals {
   area: number;
   count: number;
+  /** Σ windows (with دوران), without the extras. */
   linesTotal: number;
+  /** Separate items under the windows (plissé, handles). */
+  extras: ExtraRow[];
+  extrasTotal: number;
   /** Σ lines at their list prices (0 without a price list). */
   listTotal: number;
   discount: number;
@@ -267,17 +346,22 @@ export function quoteTotals(q: Quote): QuoteTotals {
   const count = q.lines.reduce((a, l) => a + l.count, 0);
   const linesTotal = r2(q.lines.reduce((a, l) => a + lineTotal(l), 0));
   const turns = r2(q.lines.reduce((a, l) => a + lineTurns(l), 0));
-  const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0) + (q.manual ? 0 : turns));
+  const extras = extraRows(q.lines);
+  const extrasTotal = r2(extras.reduce((a, x) => a + x.total, 0));
+  const listTotal = r2(q.lines.reduce((a, l) => a + l.listPrice * lineArea(l), 0) + (q.manual ? 0 : turns + extrasTotal));
   const d = Math.max(0, q.discount || 0);
+  // The discount is on the windows and the extras together (as before extras were apart).
   // A percentage unless the quotation says "amount".
-  const discount = r2(q.discountType === "amount" ? d : (linesTotal * d) / 100);
-  const grandTotal = r2(linesTotal - discount + (q.transport || 0));
+  const discount = r2(q.discountType === "amount" ? d : ((linesTotal + extrasTotal) * d) / 100);
+  const grandTotal = r2(linesTotal + extrasTotal - discount + (q.transport || 0));
   const first = r2((grandTotal * q.split[0]) / 100);
   const second = r2((grandTotal * q.split[1]) / 100);
   return {
     area,
     count,
     linesTotal,
+    extras,
+    extrasTotal,
     listTotal,
     discount,
     grandTotal,
@@ -294,7 +378,7 @@ export function quoteTotals(q: Quote): QuoteTotals {
  */
 export function totalDiscountPct(t: QuoteTotals): number {
   if (!(t.listTotal > 0)) return 0;
-  return ((t.listTotal - (t.linesTotal - t.discount)) / t.listTotal) * 100;
+  return ((t.listTotal - (t.linesTotal + t.extrasTotal - t.discount)) / t.listTotal) * 100;
 }
 
 /** An empty line on the first profile's default list. */
@@ -315,6 +399,10 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     mesh: "none",
     turn: "none",
     turnPrice: 0,
+    plisseM2Price: 0,
+    handle: "none",
+    handleCount: 1,
+    handlePrice: 0,
     priceListId: pl?.id ?? "",
     group: 0,
     listPrice: 0,

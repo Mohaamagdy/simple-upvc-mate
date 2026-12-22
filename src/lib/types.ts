@@ -109,6 +109,18 @@ export interface QuoteLine {
   listPrice: number;
   /** Price per m² actually offered. */
   price: number;
+  /**
+   * Plissé price per m² from the list at the time of quoting: billed as a
+   * separate item under the windows, not in `price`. Missing = a line priced
+   * before that (its plissé is inside `price`).
+   */
+  plisseM2Price?: number;
+  /** A pricier handle, billed as a separate item. Missing = a normal handle. */
+  handle?: HandleType;
+  /** Handles per window (× count); default 1. */
+  handleCount?: number;
+  /** Price per handle from the list at the time of quoting. */
+  handlePrice?: number;
   /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
   notes?: string;
   /** How the window looks, for the drawing sheet (0059). Never priced. */
@@ -161,6 +173,9 @@ export interface GlassOption extends PricedOption {
 /** "plisse" = plissé with one handle (older quotes: plissé), "plisse2" = two handles. */
 export type MeshType = "none" | "fixed" | "sliding" | "plisse" | "plisse2";
 
+/** Handle on a window: normal (in the price per m²), jumbo or super jumbo (a separate item, per piece). */
+export type HandleType = "none" | "jumbo" | "superJumbo";
+
 /** One price list, for one profile; a profile may have several, one the default. */
 export interface PriceList {
   id: string;
@@ -179,6 +194,9 @@ export interface PriceList {
   plissePrice: number;
   /** Plissé, two handles, per m² on top. */
   plisse2Price: number;
+  /** أوكرة جامبو / سوبر جامبو, per piece (0 = not priced). */
+  jumboPrice: number;
+  superJumboPrice: number;
   /** دوران, per window: fixed / moving. */
   turnFixedPrice: number;
   turnMovingPrice: number;
