@@ -3,7 +3,7 @@ import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X 
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
-import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, isSashType, profilesOf } from "@/lib/quote";
+import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, isSashType, isTiltTurnType, profilesOf } from "@/lib/quote";
 import {
   aiLists,
   allGlassColors,
@@ -606,6 +606,12 @@ export function AiLinesEditor({
                   <label className="min-w-0">
                     {label(tq(d.mesh === "plisse" ? "plisseItem" : "plisse2Item"))}
                     {moneyIn(d.plissePrice, (n) => patch(i, { plissePrice: n }), "plisse")}
+                  </label>
+                )}
+                {priced && !!d.type && isTiltTurnType(cfg, d.type) && (
+                  <label className="min-w-0">
+                    {label(tq("tiltTurn"))}
+                    {moneyIn(d.tiltTurnPrice, (n) => patch(i, { tiltTurnPrice: n }), "tiltTurn")}
                   </label>
                 )}
                 {priced && handle !== "none" && (

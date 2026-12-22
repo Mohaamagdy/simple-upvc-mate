@@ -16,7 +16,9 @@ import {
   MIX,
   TURN_TYPES,
   hasHandle,
+  extraPriceKey,
   inExtraRow,
+  isTiltTurnType,
   lineExtras,
   addDays,
   defaultListFor,
@@ -30,6 +32,7 @@ import {
   listHandlePrice,
   listPlissePrice,
   listPricePerM2,
+  listTiltTurnPrice,
   listTurnPrice,
   unpricedKey,
   listsFor,
@@ -84,21 +87,25 @@ function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   // دوران is priced from the list even without list prices per m².
   // By hand (no list) a دوران price read from a message stays until the دوران is changed.
   l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
-  // Plissé and jumbo handles are separate items, priced from the list. By hand
-  // (no list) a price already typed stays; a line priced before extras (no
-  // plisseM2Price) keeps its plissé inside its typed price.
+  // Plissé, مفصلي قلاب and jumbo handles are separate items, priced from the
+  // list. By hand (no list) a price already typed stays; a line priced before
+  // extras (no plisseM2Price / tiltTurnM2Price) keeps its part inside its typed price.
   const plisse = listPlissePrice(cfg, l);
   const handle = listHandlePrice(cfg, l);
+  const tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
+  const tilt = listTiltTurnPrice(cfg, l);
   if (manual) {
     return {
       ...l,
       listPrice: 0,
       plisseM2Price: l.plisseM2Price === undefined ? undefined : l.plisseM2Price || plisse,
+      tiltTurn,
+      tiltTurnM2Price: l.tiltTurnM2Price === undefined ? undefined : l.tiltTurnM2Price || tilt,
       handlePrice: l.handlePrice || handle,
     };
   }
   const listPrice = listPricePerM2(cfg, l);
-  return { ...l, listPrice, price: listPrice, plisseM2Price: plisse, handlePrice: handle };
+  return { ...l, listPrice, price: listPrice, plisseM2Price: plisse, tiltTurn, tiltTurnM2Price: tilt, handlePrice: handle };
 }
 
 /** Moving a line to another list: keep its colours if that list has them. */
@@ -392,7 +399,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       turn: prev.turn,
       handle: prev.handle,
       handleCount: prev.handleCount,
-      ...(manual ? { plisseM2Price: prev.plisseM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
+      ...(manual ? { plisseM2Price: prev.plisseM2Price ?? 0, tiltTurnM2Price: prev.tiltTurnM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
       group,
     }, manual);
     return manual ? { ...l, price: prev.price } : l;
@@ -476,6 +483,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             ...(asManual
               ? {
                   plisseM2Price: d.mesh === "plisse" || d.mesh === "plisse2" ? (d.plissePrice ?? 0) : undefined,
+                  tiltTurnM2Price: d.tiltTurnPrice ?? 0,
                   handlePrice: d.handlePrice ?? 0,
                   ...(d.turnPrice !== undefined && (d.turn ?? "none") !== "none" ? { turnPrice: d.turnPrice, turnTyped: true } : {}),
                   ...(d.area !== undefined ? { areaOverride: d.area } : {}),
@@ -570,7 +578,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const gap = manual ? undefined : quote.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
     const gapKey = gap && unpricedKey(cfg, gap);
     if (gap && gapKey) return toast.error(`${tq(gapKey)} (${t("poz")} ${gap.poz})`);
-    // A separate item (plissé, jumbo handle) with no price: missing from the list, or not typed yet.
+    // A separate item (plissé, مفصلي قلاب, jumbo handle) with no price: missing from the list, or not typed yet.
     const noExtra = totals.extras.find((x) => !(x.unitPrice > 0));
     if (noExtra) return toast.error(`${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])} (${t("poz")} ${noExtra.pozs.join("، ")}) — ${tq("extraZeroHint")}`);
     if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal + totals.extrasTotal) return toast.error(tq("discountOverLines"));
@@ -676,7 +684,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     ) : (
       fmtArea(lineArea(l))
     );
-  /** Under a line's total: what it adds as separate items (plissé, handles). */
+  /** Under a line's total: what it adds as separate items (plissé, مفصلي قلاب, handles). */
   const extrasNote = (l: QuoteLine, i: number) =>
     lineExtras(l) > 0 && (
       <div data-qextras={i} className="text-[11px] font-normal text-amber-700">
@@ -1243,7 +1251,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                         value={x.unitPrice || ""}
                         onChange={(e) => {
                           const v = num(e.target.value);
-                          const key = x.unit === "m2" ? "plisseM2Price" : "handlePrice";
+                          const key = extraPriceKey(x.kind);
                           setQuote((q) => ({ ...q, lines: q.lines.map((l) => (inExtraRow(l, x) ? { ...l, [key]: v } : l)) }));
                         }}
                       />

@@ -1,5 +1,5 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, defaultListFor, isSashType, listsFor, profilesOf } from "./quote";
+import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, defaultListFor, isSashType, isTiltTurnType, listsFor, profilesOf } from "./quote";
 import type { HandleType, MeshType, QuoteConfig, TurnType } from "./types";
 
 /**
@@ -54,11 +54,13 @@ export interface AiPrices {
   superJumbo: number;
   turnFixed: number;
   turnMoving: number;
+  /** مفصلي قلاب extra per m². */
+  tiltTurn: number;
   transport: number;
   discount: number;
   discountPct: number;
 }
-const PRICE_KEYS: (keyof AiPrices)[] = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"];
+const PRICE_KEYS: (keyof AiPrices)[] = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"];
 export const toPrices = (raw: unknown): AiPrices => {
   const p = (raw ?? {}) as Record<string, unknown>;
   return Object.fromEntries(PRICE_KEYS.map((k) => [k, Math.max(0, Number(p[k]) || 0)])) as unknown as AiPrices;
@@ -91,6 +93,8 @@ export interface DraftLine {
    */
   price?: number;
   plissePrice?: number;
+  /** مفصلي قلاب extra per m² (separate item). */
+  tiltTurnPrice?: number;
   handlePrice?: number;
   turnPrice?: number;
   /** m² per window written for a sash-in-sash window (typed by hand on the quotation). */
@@ -124,7 +128,7 @@ export const moneyOf = (p: AiPrices): Pick<DraftHeader, "transport" | "discount"
 
 /** A draft line carries a written price (so the quotation opens with no price list). */
 export const draftPriced = (d: DraftLine) =>
-  d.price !== undefined || d.plissePrice !== undefined || d.handlePrice !== undefined || d.turnPrice !== undefined;
+  d.price !== undefined || d.plissePrice !== undefined || d.tiltTurnPrice !== undefined || d.handlePrice !== undefined || d.turnPrice !== undefined;
 
 /**
  * A size as written → millimetres. With a written unit it is exact; without,
@@ -209,6 +213,7 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     if (price === undefined) price = pos(pr.perM2);
     const plissePrice = mesh === "plisse" ? pos(pr.plisse) : mesh === "plisse2" ? pos(pr.plisse2 || pr.plisse) : undefined;
     const handlePrice = handle === "jumbo" ? pos(pr.jumbo) : handle === "superJumbo" ? pos(pr.superJumbo) : undefined;
+    const tiltTurnPrice = type && isTiltTurnType(cfg, type) ? pos(pr.tiltTurn) : undefined;
     const turnPrice = turn === "fixed" ? pos(pr.turnFixed) : turn === "moving" ? pos(pr.turnMoving) : undefined;
     const missing = !(w.mm > 0 && h.mm > 0) || !type || !glass || (glass !== "panel" && !glassColor);
     const noteText = [String(a.note ?? "").trim(), fromTotal ? "سعر المتر محسوب من إجمالي البند" : ""].filter(Boolean).join(" · ");
@@ -227,6 +232,7 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       ...(handleCount ? { handleCount } : {}),
       ...(price !== undefined ? { price } : {}),
       ...(plissePrice !== undefined ? { plissePrice } : {}),
+      ...(tiltTurnPrice !== undefined ? { tiltTurnPrice } : {}),
       ...(handlePrice !== undefined ? { handlePrice } : {}),
       ...(turnPrice !== undefined ? { turnPrice } : {}),
       ...(area !== undefined ? { area } : {}),

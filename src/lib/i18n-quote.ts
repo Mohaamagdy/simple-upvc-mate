@@ -763,6 +763,7 @@ export const HANDLE_KEY = {
 export const EXTRA_KEY = {
   plisse: "plisseItem",
   plisse2: "plisse2Item",
+  tiltTurn: "tiltTurn",
   jumbo: "handleJumbo",
   superJumbo: "handleSuperJumbo",
 } as const satisfies Record<string, QuoteTKey>;

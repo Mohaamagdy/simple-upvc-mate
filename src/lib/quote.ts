@@ -4,18 +4,18 @@ import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, Profile
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة,
- *                  its tilt-and-turn price for مفصلي قلاب)
+ *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة)
  *                  + glass colour (its single or double price),
  *                    or for a panel the profile colour's panel price
  *                  + (double glass: georgian)
  *   دوران        = fixed / moving price per window, × count (not per m²)
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count + دوران × count   (mm)
- *   extras       = plissé (per m² of the window) and jumbo / super jumbo
- *                  handles (per piece): separate items under the windows, so
- *                  the price per m² does not carry them. Lines priced before
- *                  that (no plisseM2Price) keep their plissé inside the price.
+ *   extras       = plissé and مفصلي قلاب (per m² of the window) and jumbo /
+ *                  super jumbo handles (per piece): separate items under the
+ *                  windows, so the price per m² does not carry them. Lines
+ *                  priced before that (no plisseM2Price / tiltTurnM2Price)
+ *                  keep theirs inside the price.
  *   grand total  = Σ lines + Σ extras − discount + transport
  */
 
@@ -150,13 +150,12 @@ export function isTiltTurnType(cfg: QuoteConfig, type: string): boolean {
   return !isSashType(cfg, type) && (cfg.typeDefaults?.[type]?.tiltTurn ?? TILT_TURN_TYPE_NAME.test(type));
 }
 
-/** Price per m² straight from the line's price list (plissé and handles are extras, not in it). */
+/** Price per m² straight from the line's price list (plissé, tilt-and-turn and handles are extras, not in it). */
 export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   const color = pl.profileColors.find((o) => o.name === l.profileColor);
   let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
-  if (isTiltTurnType(cfg, l.type)) p += pl.tiltTurnPrice;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "panel") p += color?.panel ?? 0;
   else if (l.glass === "double") {
@@ -175,6 +174,12 @@ export function listPlissePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListI
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   return l.mesh === "plisse2" ? pl.plisse2Price : pl.plissePrice;
+}
+
+/** Tilt-and-turn extra per m² from the line's list (0 = not tilt-and-turn or not priced). */
+export function listTiltTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "type">): number {
+  if (!isTiltTurnType(cfg, l.type)) return 0;
+  return listOf(cfg, l)?.tiltTurnPrice ?? 0;
 }
 
 /** Price of one handle from the line's list (0 = normal handle or not priced). */
@@ -279,17 +284,20 @@ export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l) + lineTurns(
 
 /** Plissé billed apart: its price per m² × the line's billed m² (0 for lines priced before extras). */
 export const linePlisse = (l: QuoteLine) => (isPlisse(l.mesh) && l.plisseM2Price !== undefined ? r2(l.plisseM2Price * lineArea(l)) : 0);
+/** Tilt-and-turn billed apart: its extra per m² × the line's billed m² (0 for lines priced before that). */
+export const isTiltTurnExtra = (l: QuoteLine) => !!l.tiltTurn && l.tiltTurnM2Price !== undefined;
+export const lineTiltTurn = (l: QuoteLine) => (isTiltTurnExtra(l) ? r2((l.tiltTurnM2Price || 0) * lineArea(l)) : 0);
 /** Handles on a line: per window × count. */
 export const lineHandleCount = (l: QuoteLine) => (hasHandle(l.handle) ? Math.max(1, Math.round(l.handleCount || 1)) * (l.count || 0) : 0);
 export const lineHandles = (l: QuoteLine) => r2(lineHandleCount(l) * (l.handlePrice || 0));
-/** Everything a line adds below the windows (plissé + handles). */
-export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineHandles(l));
+/** Everything a line adds below the windows (plissé + مفصلي قلاب + handles). */
+export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineTiltTurn(l) + lineHandles(l));
 
-export type ExtraKind = "plisse" | "plisse2" | "jumbo" | "superJumbo";
+export type ExtraKind = "plisse" | "plisse2" | "tiltTurn" | "jumbo" | "superJumbo";
 /** One separate item under the windows: lines with the same kind and unit price together. */
 export interface ExtraRow {
   kind: ExtraKind;
-  /** "m2" for plissé, "piece" for handles. */
+  /** "m2" for plissé and مفصلي قلاب, "piece" for handles. */
   unit: "m2" | "piece";
   qty: number;
   unitPrice: number;
@@ -297,7 +305,7 @@ export interface ExtraRow {
   pozs: number[];
 }
 
-/** The quotation's separate items (plissé by m², handles by piece), in the order they first appear. */
+/** The quotation's separate items (plissé and مفصلي قلاب by m², handles by piece), in the order they first appear. */
 export function extraRows(lines: QuoteLine[]): ExtraRow[] {
   const out: ExtraRow[] = [];
   const add = (kind: ExtraKind, unit: ExtraRow["unit"], qty: number, unitPrice: number, poz: number) => {
@@ -310,6 +318,7 @@ export function extraRows(lines: QuoteLine[]): ExtraRow[] {
   };
   for (const l of lines) {
     if (isPlisse(l.mesh) && l.plisseM2Price !== undefined) add(l.mesh as ExtraKind, "m2", lineArea(l), r2(l.plisseM2Price), l.poz);
+    if (isTiltTurnExtra(l)) add("tiltTurn", "m2", lineArea(l), r2(l.tiltTurnM2Price || 0), l.poz);
     if (hasHandle(l.handle)) add(l.handle, "piece", lineHandleCount(l), r2(l.handlePrice || 0), l.poz);
   }
   for (const x of out) {
@@ -319,10 +328,15 @@ export function extraRows(lines: QuoteLine[]): ExtraRow[] {
   return out;
 }
 
+/** The line field an extras row's unit price is kept in. */
+export const extraPriceKey = (kind: ExtraKind) =>
+  kind === "plisse" || kind === "plisse2" ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : "handlePrice";
+
 /** Does a line belong to an extras row (for changing that row's unit price)? */
 export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice">): boolean {
   if (row.kind === "plisse" || row.kind === "plisse2")
     return l.mesh === row.kind && l.plisseM2Price !== undefined && r2(l.plisseM2Price) === row.unitPrice;
+  if (row.kind === "tiltTurn") return isTiltTurnExtra(l) && r2(l.tiltTurnM2Price || 0) === row.unitPrice;
   return l.handle === row.kind && r2(l.handlePrice || 0) === row.unitPrice;
 }
 
@@ -409,6 +423,7 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     turn: "none",
     turnPrice: 0,
     plisseM2Price: 0,
+    tiltTurnM2Price: 0,
     handle: "none",
     handleCount: 1,
     handlePrice: 0,
@@ -420,6 +435,8 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
   };
   l.listPrice = listPricePerM2(cfg, l);
   l.price = l.listPrice;
+  l.tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
+  l.tiltTurnM2Price = listTiltTurnPrice(cfg, l);
   return l;
 }
 

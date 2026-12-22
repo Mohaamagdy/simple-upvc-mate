@@ -117,6 +117,14 @@ export interface QuoteLine {
    * before that (its plissé is inside `price`).
    */
   plisseM2Price?: number;
+  /** Priced as مفصلي قلاب when priced (the type is ticked as tilt-and-turn); missing on lines priced before that. */
+  tiltTurn?: boolean;
+  /**
+   * Tilt-and-turn extra per m² from the list at the time of quoting: billed
+   * as a separate item under the windows, not in `price`. Missing = a line
+   * priced before that (its extra is inside `price`).
+   */
+  tiltTurnM2Price?: number;
   /** A pricier handle, billed as a separate item. Missing = a normal handle. */
   handle?: HandleType;
   /** Handles per window (× count); default 1. */

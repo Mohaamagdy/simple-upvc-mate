@@ -51,7 +51,7 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "ima
 const AUDIO_TYPES = ["audio/wav"];
 const MAX_AUDIO_B64 = 6_000_000; // two minutes of 16 kHz mono WAV is ~5.1 MB in base64
 
-const PRICE_KEYS = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"] as const;
+const PRICE_KEYS = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"] as const;
 /** Order-wide prices as numbers (0 = not written). */
 const cleanPrices = (v: unknown) => {
   const p = (v ?? {}) as Record<string, unknown>;
@@ -109,11 +109,12 @@ const LINE_SCHEMA = {
         superJumbo: { type: "NUMBER", description: "Super jumbo handle price per piece, else 0" },
         turnFixed: { type: "NUMBER", description: "Fixed دوران price per window, else 0" },
         turnMoving: { type: "NUMBER", description: "Moving دوران price per window, else 0" },
+        tiltTurn: { type: "NUMBER", description: "مفصلي قلاب extra price per m² (added to the window), else 0" },
         transport: { type: "NUMBER", description: "Transport (نقل) amount, else 0" },
         discount: { type: "NUMBER", description: "Discount as an amount of money, else 0" },
         discountPct: { type: "NUMBER", description: "Discount as a percent (خصم 5%), else 0" },
       },
-      required: ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"],
+      required: ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"],
     },
     customer: {
       type: "OBJECT",
@@ -160,7 +161,7 @@ Rules:
 - sashInSash: "ضلفة داخل ضلفة" / "ضلفه جوه ضلفه" written for that item → "yes"; not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
-- Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
+- Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; the مفصلي قلاب extra per m² (زيادة المفصلي قلاب / المفصلي قلاب بند لوحده) → prices.tiltTurn; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
 - Ignore phone numbers (they are removed as "[رقم]"), greetings and anything else that is not an item, a price or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
 - Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "". "عميل رقم ..."/"كود ..." said for the customer is customer.customerNo (a short number, never a size or a phone).
