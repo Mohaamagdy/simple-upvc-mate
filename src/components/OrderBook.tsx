@@ -12,6 +12,8 @@ import { JobCloseBox } from "@/components/JobCloseCard";
 import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
+import { NO_FILTERS, hasDates, hasFilters, listTotals, matchesFilters, monthRange, orderItemCount, type ListFilters } from "@/lib/order-filters";
+import { referrerLabel } from "@/lib/referrers";
 import { sameNameCustomers, sameNameList } from "@/lib/crm";
 import {
   addOrder,
@@ -177,6 +179,22 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   // Quotations whose customer asked for a change in the drawings (0067).
   const shares = useStore((s) => s.drawingShares);
   const [onlyChanges, setOnlyChanges] = useState(false);
+  // Dates, search, office and owner (status stays above, on its own).
+  const [lf, setLf] = useState<ListFilters>(NO_FILTERS);
+  const setF = (patch: Partial<ListFilters>) => setLf((cur) => ({ ...cur, ...patch }));
+  const referrers = useStore((s) => s.referrers);
+  const users = useStore((s) => s.users);
+  const officeOptions = useMemo(() => {
+    const used = new Set(customers.map((c) => c.referrerId).filter(Boolean));
+    return referrers
+      .filter((r) => r.active || used.has(r.id))
+      .map((r) => ({ id: r.id, label: referrerLabel(r, lang) }))
+      .sort((a, b) => a.label.localeCompare(b.label, "ar"));
+  }, [referrers, customers, lang]);
+  const ownerOptions = useMemo(() => {
+    const used = new Set(customers.map((c) => c.assignedTo).filter(Boolean));
+    return users.filter((u) => u.active || used.has(u.id)).sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  }, [users, customers]);
   const changesCount = useMemo(
     () => (quotes ? orders.filter((o) => approvalState(o, shares) === "changes").length : 0),
     [orders, shares, quotes],
@@ -193,6 +211,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       orders
         .filter((o) => statuses.includes(o.status))
         .filter((o) => (onlyChanges ? approvalState(o, shares) === "changes" : filter === "all" || o.status === filter))
+        .filter((o) => !hasFilters(lf) || matchesFilters(o, customers.find((c) => c.id === o.customerId), lf))
         .sort((a, b) => {
           if (quotes) return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
           const ua = orderUrgency(a);
@@ -202,8 +221,11 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
             return a.expectedDate.localeCompare(b.expectedDate);
           return b.createdAt.localeCompare(a.createdAt);
         }),
-    [orders, filter, statuses, quotes, onlyChanges, shares],
+    [orders, filter, statuses, quotes, onlyChanges, shares, lf, customers],
   );
+  // The totals line shows once a date range is set, over what the filters left.
+  const totals = useMemo(() => (hasDates(lf) ? listTotals(sortedOrders) : null), [lf, sortedOrders]);
+  const filtered = hasFilters(lf) || onlyChanges || filter !== (quotes ? "quotation" : "all");
   const customerName = (customerId: string) =>
     customers.find((customer) => customer.id === customerId)?.name ?? "—";
 
@@ -282,6 +304,72 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       )}
       </div>
 
+      <div className="mb-4 flex flex-wrap items-end gap-2" data-list-filters>
+        <Input
+          className="w-full sm:w-72"
+          value={lf.search}
+          onChange={(e) => setF({ search: e.target.value })}
+          placeholder={QUOTE_T[lang].listSearch}
+          data-list-search
+        />
+        <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          {QUOTE_T[lang].listFrom}
+          <Input type="date" className="w-36" value={lf.from} max={lf.to || undefined} onChange={(e) => setF({ from: e.target.value })} data-list-from />
+        </label>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          {QUOTE_T[lang].listTo}
+          <Input type="date" className="w-36" value={lf.to} min={lf.from || undefined} onChange={(e) => setF({ to: e.target.value })} data-list-to />
+        </label>
+        <Button size="sm" variant="outline" onClick={() => setF(monthRange(todayISO(), 0))} data-list-this-month>
+          {QUOTE_T[lang].listThisMonth}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setF(monthRange(todayISO(), 1))} data-list-last-month>
+          {QUOTE_T[lang].listLastMonth}
+        </Button>
+        <div className="w-52">
+          <Select value={lf.referrer || "all"} onValueChange={(v) => setF({ referrer: v === "all" ? "" : v })}>
+            <SelectTrigger data-list-office>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{QUOTE_T[lang].listAllOffices}</SelectItem>
+              <SelectItem value="none">{QUOTE_T[lang].listNoOffice}</SelectItem>
+              {officeOptions.map((r) => (
+                <SelectItem key={r.id} value={r.id}>{r.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {!isSales && ownerOptions.length > 1 && (
+          <div className="w-44">
+            <Select value={lf.owner || "all"} onValueChange={(v) => setF({ owner: v === "all" ? "" : v })}>
+              <SelectTrigger data-list-owner>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{QUOTE_T[lang].listAllOwners}</SelectItem>
+                {ownerOptions.map((u) => (
+                  <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        {(hasFilters(lf) || onlyChanges) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setLf(NO_FILTERS);
+              setOnlyChanges(false);
+            }}
+            data-list-clear
+          >
+            <X className="h-4 w-4 me-1" /> {QUOTE_T[lang].listClear}
+          </Button>
+        )}
+      </div>
+
       {quotes && customers.length === 0 && (
         <div className="card-surface mb-4 p-3 text-sm text-muted-foreground">
           {t("addCustomerFirst")}
@@ -290,7 +378,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
 
       {sortedOrders.length === 0 ? (
         <div className="card-surface">
-          <EmptyState>{t(quotes ? "noQuotationsYet" : "noOrdersYet")}</EmptyState>
+          <EmptyState>{filtered && orders.some((o) => statuses.includes(o.status)) ? QUOTE_T[lang].listNoMatch : t(quotes ? "noQuotationsYet" : "noOrdersYet")}</EmptyState>
         </div>
       ) : (
         <>
@@ -341,6 +429,19 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
               </div>
             );
           })}
+          {totals && (
+            <div className="card-surface grid grid-cols-2 gap-x-3 gap-y-1 bg-muted/40 p-3 text-sm" data-list-totals-card>
+              <div className="col-span-2 font-semibold">{QUOTE_T[lang].listTotal}</div>
+              <div className="text-muted-foreground">{QUOTE_T[lang].listCount}</div>
+              <div className="text-end tabular-nums">{totals.count}</div>
+              <div className="text-muted-foreground">{t("items")}</div>
+              <div className="text-end tabular-nums">{totals.items}</div>
+              <div className="text-muted-foreground">{t("area")}</div>
+              <div className="text-end tabular-nums">{totals.area} m²</div>
+              <div className="text-muted-foreground">{t("amount")}</div>
+              <div className="text-end font-semibold tabular-nums">{fmtMoney(totals.amount)}</div>
+            </div>
+          )}
         </div>
         <div className="card-surface hidden overflow-x-auto sm:block">
           <table className="w-full text-sm">
@@ -394,7 +495,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                         {order.status === "quotation" ? (age === 0 ? t("todayShort") : `${age} ${t("daysShort")}`) : "—"}
                       </td>
                     )}
-                    <td className="p-3">{order.itemCount ?? order.items.reduce((count, item) => count + item.quantity, 0)}</td>
+                    <td className="p-3">{orderItemCount(order)}</td>
                     <td className="p-3">{order.totalArea ?? 0} m²</td>
                     <td className="p-3 font-medium">{fmtMoney(order.total)}</td>
                     <td className="p-3">
@@ -420,6 +521,19 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                 );
               })}
             </tbody>
+            {totals && (
+              <tfoot data-list-totals>
+                <tr className="border-t-2 bg-muted/50 font-semibold">
+                  <td className="p-3" colSpan={quotes ? 5 : 4}>
+                    {QUOTE_T[lang].listTotal} <span className="ms-2 text-xs font-normal text-muted-foreground">{QUOTE_T[lang].listCount}: {totals.count}</span>
+                  </td>
+                  <td className="p-3 tabular-nums">{totals.items}</td>
+                  <td className="p-3 tabular-nums">{totals.area} m²</td>
+                  <td className="p-3 tabular-nums">{fmtMoney(totals.amount)}</td>
+                  <td className="p-3" colSpan={2} />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
         </>
