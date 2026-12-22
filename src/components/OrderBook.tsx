@@ -334,7 +334,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                     <Eye className="h-4 w-4 me-1" /> {t("view")}
                   </Button>
                   <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="short" />
-                  {!isSales && order.status === "quotation" && (
+                  {order.status === "quotation" && (
                     <Button size="sm" onClick={() => approve(order)}>{t("approveOrder")}</Button>
                   )}
                 </div>
@@ -409,7 +409,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                           <Eye className="h-4 w-4 me-1" /> {t("view")}
                         </Button>
                         <QuoteDocButtons order={order} onDrawings={() => setDrawingsId(order.id)} look="icon" />
-                        {!isSales && order.status === "quotation" && (
+                        {order.status === "quotation" && (
                           <Button size="sm" onClick={() => approve(order)}>
                             {t("approveOrder")}
                           </Button>
@@ -1326,8 +1326,8 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
           {/* ---- next step ---- */}
           {(order.status === "quotation" || order.status === "rejected" || (!isSales && NEXT_STATUS[order.status].length > 0)) && (
             <div className="flex flex-wrap gap-2" data-card-steps>
-              {/* Sales cannot move stages (advance_order_stage refuses them). */}
-              {!isSales && NEXT_STATUS[order.status].map((step) => (
+              {/* Sales may only approve a quotation (0077); every later stage is refused to them. */}
+              {NEXT_STATUS[order.status].filter((step) => !isSales || step.to === "approved").map((step) => (
                 <Button key={step.to} size="sm" variant={step.to === "cancelled" ? "outline" : "default"} onClick={() => moveTo(step.to)}>
                   {t(step.key)}
                 </Button>

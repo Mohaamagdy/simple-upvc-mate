@@ -58,8 +58,10 @@ function Customers() {
   const aiOn = canUseAi(profile);
   const isPartner = profile?.role === "partner";
   const isMoneyUser = isPartner || profile?.role === "accountant";
+  const isSales = profile?.role === "sales";
   const customers = useStore((s) => s.customers);
   const orders = useStore((s) => s.orders);
+  const payments = useStore((s) => s.payments);
   const users = useStore((s) => s.users);
   const referrers = useStore((s) => s.referrers);
   const search = Route.useSearch();
@@ -104,6 +106,17 @@ function Customers() {
     const m = money.get(id) ?? { lines: 0, debit: 0, credit: 0, balance: 0 };
     return { count, lines: m.lines, total: m.debit, paid: m.credit, remaining: m.balance };
   };
+
+  // Sales delete only their own customer with nothing on it: no order or quotation
+  // in any status and no payment. The database checks the same (0077), including
+  // advances sales cannot see.
+  const canDelete = (c: Customer) =>
+    isPartner ||
+    (isSales &&
+      !!profile &&
+      c.assignedTo === profile.id &&
+      !orders.some((o) => o.customerId === c.id) &&
+      !payments.some((p) => p.customerId === c.id));
 
   const remove = async (id: string) => {
     if (!(await confirmDialog(t("areYouSure")))) return;
@@ -233,7 +246,7 @@ function Customers() {
                         >
                           <Edit2 className="h-4 w-4 me-2" /> {t("edit")}
                         </DropdownMenuItem>
-                        {isPartner && (
+                        {canDelete(c) && (
                           <DropdownMenuItem className="min-h-11 text-destructive" onSelect={() => remove(c.id)}>
                             <Trash2 className="h-4 w-4 me-2" /> {t("delete")}
                           </DropdownMenuItem>
@@ -266,7 +279,7 @@ function Customers() {
                     >
                       <Edit2 className="h-4 w-4" />
                     </Button>
-                    {isPartner && (
+                    {canDelete(c) && (
                       <Button variant="ghost" size="icon" onClick={() => remove(c.id)}>
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>

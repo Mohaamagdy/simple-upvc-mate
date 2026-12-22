@@ -937,9 +937,15 @@ export async function deleteReferrer(id: string) {
   await refreshAll();
 }
 
+/**
+ * Partners delete any customer; sales only their own customer with no order or
+ * quotation (any status) and no payment (0077). The database decides: when it
+ * refuses, RLS deletes nothing without an error, so an empty result is a refusal.
+ */
 export async function deleteCustomer(id: string) {
-  const { error } = await supabase.from("customers").delete().eq("id", id);
+  const { data, error } = await supabase.from("customers").delete().eq("id", id).select("id");
   fail(error);
+  if (!data || data.length === 0) throw new Error(translateDbError("CUSTOMER_NOT_EMPTY"));
   await refreshAll();
 }
 
