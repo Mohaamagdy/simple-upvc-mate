@@ -1,5 +1,12 @@
 import { getState } from "./store";
 
+/** Whole pounds, no piasters: for the dashboard, where a glance matters more than the last 50 piasters. */
+export function fmtMoneyWhole(n: number): string {
+  const cur = getState().company.currency || "";
+  const v = Math.round(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+  return `${v} ${cur}`.trim();
+}
+
 export function fmtMoney(n: number): string {
   const cur = getState().company.currency || "";
   const v = (n || 0).toLocaleString("en-US", {

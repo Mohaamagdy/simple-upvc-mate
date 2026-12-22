@@ -2,9 +2,11 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { receivablesAging } from "@/lib/aging";
 import { useMemo } from "react";
 import { useStore } from "@/lib/store";
-import { useT } from "@/lib/i18n";
-import { fmtDate, fmtMoney, startOfMonth } from "@/lib/format";
-import { cashForecast, equitySnapshot, inPeriod, pendingJobLines, profitAndLoss } from "@/lib/finance";
+import { useLang, useT } from "@/lib/i18n";
+import { DASH_T } from "@/lib/i18n-dash";
+import { moneyPicture } from "@/lib/dashboard-money";
+import { Bell } from "lucide-react";
+import { fmtDate, fmtMoney, fmtMoneyWhole, startOfMonth } from "@/lib/format";
 import { isDelayed } from "@/lib/production";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -33,23 +35,16 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
     () => ({ start: startOfMonth(), end: new Date() }),
     [],
   );
-  const pl = useMemo(() => profitAndLoss(s, period), [s, period]);
-  const eq = useMemo(() => equitySnapshot(s), [s]);
-  const fc = useMemo(() => cashForecast(s), [s]);
+  const lang = useLang();
+  const d = DASH_T[lang === "en" ? "en" : "ar"];
+  const m = useMemo(() => moneyPicture(s, period), [s, period]);
   const aging = useMemo(() => receivablesAging(s), [s]);
 
   const ordersInProduction = s.orders.filter(
     (o) => o.status === "in_production",
   ).length;
-  const installations = s.orders.filter((o) => o.status === "installing").length;
   // Signed but not started yet: shown under "in production" so 0 there is not a surprise.
   const approvedWaiting = s.orders.filter((o) => o.status === "approved").length;
-  // Bills for a job with no contract linked yet count as cost the day bought.
-  // Same rule as the cost figure above, so the two always agree.
-  const unlinkedCost = useMemo(
-    () => pendingJobLines(s).filter((l) => inPeriod(l.date, period)).reduce((a, l) => a + l.cost, 0),
-    [s, period],
-  );
   const delayedCount = s.orders.filter(isDelayed).length;
 
   const recentOrders = [...s.orders]
@@ -100,60 +95,80 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+      {/* Only what needs someone: nothing here on a quiet day. */}
+      {(m.pendingCollections.count > 0 || m.noCostContracts > 0 || aging.over30 > 0) && (
+        <div className="card-surface mb-4 space-y-1 border-[color:var(--brand-gold)]/50 p-3 text-sm" data-dash-alerts>
+          {m.pendingCollections.count > 0 && (
+            <Link to="/payments" className="flex items-center gap-2 hover:underline">
+              <Bell className="h-4 w-4 shrink-0 text-[color:var(--brand-gold)]" />
+              {d.alertPending(m.pendingCollections.count, fmtMoneyWhole(m.pendingCollections.amount))}
+            </Link>
+          )}
+          {aging.over30 > 0 && (
+            <Link to="/reports" className="flex items-center gap-2 text-destructive hover:underline">
+              <Bell className="h-4 w-4 shrink-0" />
+              {d.alertLate(fmtMoneyWhole(aging.over30))}
+            </Link>
+          )}
+          {m.noCostContracts > 0 && (
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <Bell className="h-4 w-4 shrink-0" />
+              {d.alertNoCost(m.noCostContracts)}
+            </div>
+          )}
+        </div>
+      )}
+
+      <h2 className="mb-2 font-semibold">{d.money}</h2>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3" data-dash-money>
         <StatCard
-          label={t("totalPosition")}
-          value={fmtMoney(eq.cash)}
-          hint={t("treasury")}
-          tone="primary"
+          label={d.cashNow}
+          value={fmtMoneyWhole(m.cashNow)}
+          hint={d.cashNowHint}
+          tone={m.cashNow < 0 ? "destructive" : "success"}
         />
         <StatCard
-          label={t("revenue")}
-          value={fmtMoney(pl.revenue)}
-          hint={`${fmtMoney(pl.contracted)} ${t("contracted")}`}
-          tone="primary"
+          label={d.owedToUs}
+          value={fmtMoneyWhole(m.owedToUs)}
+          hint={d.owedToUsHint(m.owedContracts)}
+          tone="success"
         />
         <StatCard
-          label={t("cogs")}
-          value={fmtMoney(pl.cogs)}
-          hint={unlinkedCost > 0.005 ? `${t("unlinkedBills")}: ${fmtMoney(unlinkedCost)}` : undefined}
-          tone="info"
+          label={d.weOwe}
+          value={fmtMoneyWhole(m.weOwe)}
+          hint={d.weOweHint(fmtMoneyWhole(m.suppliersDue), m.salariesDue > 0.5 ? fmtMoneyWhole(m.salariesDue) : null)}
+          tone={m.weOwe > 0 ? "warning" : "default"}
         />
         <StatCard
-          label={t("delayedJobs")}
+          label={d.willRemain}
+          value={fmtMoneyWhole(m.willRemain)}
+          hint={d.willRemainHint}
+          tone={m.willRemain < 0 ? "destructive" : "success"}
+        />
+      </div>
+
+      <h2 className="mb-2 mt-6 font-semibold">{d.work}</h2>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3" data-dash-work>
+        <StatCard
+          label={d.monthContracts}
+          value={fmtMoneyWhole(m.monthContracts.amount)}
+          hint={d.contracts(m.monthContracts.count)}
+        />
+        <StatCard
+          label={d.inProduction}
+          value={String(ordersInProduction)}
+          hint={d.waiting(approvedWaiting)}
+        />
+        <StatCard
+          label={d.late}
           value={String(delayedCount)}
-          hint={delayedCount > 0 ? t("delayedCloseHint") : undefined}
+          hint={delayedCount > 0 ? d.lateHint : d.allOnTime}
           tone={delayedCount > 0 ? "destructive" : "success"}
         />
         <StatCard
-          label={t("suppliersDue")}
-          value={fmtMoney(eq.payables)}
-          tone={eq.payables > 0 ? "warning" : "default"}
-        />
-        <StatCard
-          label={t("projectedCash")}
-          value={fmtMoney(fc.projectedCash)}
-          hint={fc.unbudgetedCount > 0 ? `${t("forecastAfterDues")} · ${fc.unbudgetedCount} ${t("noCostJobs")}` : t("forecastAfterDues")}
-          tone="info"
-        />
-        <StatCard
-          label={t("receivablesDelivered")}
-          value={fmtMoney(eq.receivables)}
-          hint={eq.customerAdvances > 0 ? `${fmtMoney(eq.customerAdvances)} ${t("customerAdvances")}` : undefined}
-          tone="warning"
-        />
-        <Link to="/reports" className="block" data-late-card>
-          <StatCard
-            label={t("lateOver30")}
-            value={fmtMoney(aging.over30)}
-            hint={aging.over30Customers > 0 ? `${aging.over30Customers} ${t("lateCustomers")}` : t("noLateReceivables")}
-            tone={aging.over30 > 0 ? "destructive" : "success"}
-          />
-        </Link>
-        <StatCard
-          label={t("ordersInProduction")}
-          value={String(ordersInProduction)}
-          hint={`${installations} ${t("installationsInProgress")}${approvedWaiting > 0 ? ` · ${approvedWaiting} ${t("approvedWaiting")}` : ""}`}
+          label={d.openQuotes}
+          value={fmtMoneyWhole(m.openQuotes.amount)}
+          hint={d.quotes(m.openQuotes.count)}
         />
       </div>
 
