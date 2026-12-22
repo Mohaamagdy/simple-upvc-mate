@@ -430,7 +430,7 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
 // ---------------------------------------------------------------------------
 
 /** Words in notes that talk about the shape. */
-const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:من\s*|في\s*)?(?:ال)?(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح|(?:جمب|جنب)\s*بعض/;
+const SHAPE_WORDS = /شفاط|مفصل|عدل|ثابت\s*(?:من\s*|في\s*)?(?:ال)?(?:فوق|تحت)|(?:فوق|تحت)\S*\s*ثابت|ضلف|يفتح|بيفتح|(?:جمب|جنب)\s*بعض|فاصل\s*(?:ال)?زجاج|عرضي[ةه]|جورجي\S*\s*\d/;
 
 /** Words people put between the thing and its size: «العدل للدوران 180», «ثابت تحت ارتفاع 60». */
 const FILLER = String.raw`(?:\s+(?:لل?دوران|للقوس|(?:تحت|بتاع)\s*(?:ال)?دوران|ارتفاع\S*|بارتفاع\S*|طول\S*|بطول\S*|مقاس\S*|بمقاس\S*))*`;
@@ -490,10 +490,25 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
   for (const m of t.matchAll(FIXED_RE)) {
     const where = m[1] ?? m[3];
     const p: FixedPanel = { h: mmOf(Number(m[2] ?? m[4])) };
+    // «ثابت فوق 50 مقسوم 3»: split side by side into 2–3 panes.
+    const rest = t.slice((m.index ?? 0) + m[0].length).split(/[،,.؛\n]/)[0];
+    const split = Number(rest.match(/(?:مقسوم|متقسم|مقسم|قسم\S*)\s*(?:على\s*|ل\s*)?(\d)/)?.[1] ?? 0);
+    if (split >= 2 && split <= 3) p.split = split;
     if (where === "فوق" && !out.above) out.above = p;
     if (where === "تحت" && !out.below) out.below = p;
   }
   if (/(?:يفتح|بيفتح|فتح)\s*(?:ل|لل)?(?:بر|برا|بره|برة|خارج)/.test(t)) out.opensOut = true;
+  // Sliding: «فاصل زجاج 40» / «عرضية 40» = a glazing bar in every sash, the top part's height.
+  if (familyOf(type) === "sliding") {
+    const bar = t.match(/(?:فاصل\s*(?:ال)?زجاج|عرضي[ةه])\s*(?:على\s*|ارتفاع\S*\s*)?(\d+(?:\.\d+)?)/);
+    if (bar) {
+      const v = mmOf(Number(bar[1]));
+      if (v > 0 && (!height || v < height)) out.bar = v;
+    }
+  }
+  // «جورجيا 3 في 2» / «جورجيان 3×2»: panes across and down in every sash's glass.
+  const geo = t.match(/جورجي\S*\s*(\d)\s*(?:في|x|×|\*)\s*(\d)/);
+  if (geo) out.georgian = { across: Number(geo[1]), down: Number(geo[2]) };
   const words: Record<string, number> = { ضلفتين: 2, "2 ضلف": 2, "3 ضلف": 3, "4 ضلف": 4, "تلات ضلف": 3, "ثلاث ضلف": 3, "اربع ضلف": 4, "اربعه ضلف": 4 };
   for (const [w, n] of Object.entries(words)) if (t.includes(w)) out.sashes = n;
   // Tilt sashes: «جمب بعض» (side by side); «فوق بعض» is the usual.

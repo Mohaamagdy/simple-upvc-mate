@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
-import { MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
-import { MESH_TYPES, TURN_TYPES, profilesOf } from "@/lib/quote";
+import { HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
+import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, isSashType, profilesOf } from "@/lib/quote";
 import {
   aiLists,
   allGlassColors,
+  draftPriced,
   draftSpec,
   findSerial,
   hasDigits,
@@ -20,8 +21,9 @@ import {
   type DraftHeader,
   type DraftLine,
 } from "@/lib/quote-ai";
-import type { Customer, QuoteConfig } from "@/lib/types";
+import type { Customer, HandleType, QuoteConfig } from "@/lib/types";
 import { CustomerPicker } from "@/components/CustomerPicker";
+import { SizeInput } from "@/components/SizeInput";
 import { ReferrerPicker } from "@/components/ReferrerPicker";
 import { addCustomer, setCustomerReferrer } from "@/lib/db";
 import { sameNameCustomers, sameNameList } from "@/lib/crm";
@@ -302,7 +304,7 @@ export function AiHeaderBox({ header, onChange, cfg }: { header: DraftHeader; on
             onChange={(e) => {
               const profile = e.target.value;
               const cs = profileColorsOf(cfg, profile);
-              onChange({ profile, profileColor: cs.includes(header.profileColor) ? header.profileColor : (cs[0] ?? "") });
+              onChange({ ...header, profile, profileColor: cs.includes(header.profileColor) ? header.profileColor : (cs[0] ?? "") });
             }}
           >
             {profilesOf(cfg).map((x) => (
@@ -323,12 +325,20 @@ export function AiHeaderBox({ header, onChange, cfg }: { header: DraftHeader; on
           </select>
         </label>
       </div>
+      {(header.transport || header.discount) && (
+        <p data-ai-money className="text-xs text-muted-foreground">
+          {header.transport ? `${tq("aiTransport")}: ${header.transport}` : ""}
+          {header.transport && header.discount ? " · " : ""}
+          {header.discount ? `${tq("discount")}: ${header.discount}${header.discountType === "pct" ? "%" : ""}` : ""}
+        </p>
+      )}
     </div>
   );
 }
 
-/** A line is complete when it has sizes, a type, the glass and its colour. */
-export const draftMissing = (d: DraftLine) => !(d.width > 0 && d.height > 0) || !d.type || !d.glass || !d.glassColor;
+/** A line is complete when it has sizes, a type, the glass and its colour (a panel has none). */
+export const draftMissing = (d: DraftLine) =>
+  !(d.width > 0 && d.height > 0) || !d.type || !d.glass || (d.glass !== "panel" && !d.glassColor);
 
 /**
  * Editable draft lines: yellow = needs checking. Usual specs are already
@@ -350,12 +360,14 @@ export function AiLinesEditor({
   const lang = useLang();
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const glassColors = allGlassColors(cfg);
+  const metres = !!cfg.sizesInMetres;
   const patch = (i: number, p: Partial<DraftLine>) =>
     onChange(
       drafts.map((d, idx) => {
         if (idx !== i) return d;
         const n = { ...d, ...p };
-        if (n.glass === "single") n.georgian = false;
+        if (n.glass === "single" || n.glass === "panel") n.georgian = false;
+        if (n.glass === "panel") n.glassColor = "";
         // Filled in by hand: no longer needs checking once complete.
         if (d.unsure && !draftMissing(n) && ("type" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
         return n;
@@ -369,7 +381,9 @@ export function AiLinesEditor({
     patch(i, {
       type,
       glass,
-      glassColor: d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
+      glassColor: glass === "panel" ? "" : d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
+      // m² by hand only on a sash-in-sash window.
+      area: isSashType(cfg, type) ? d.area : undefined,
       mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
       turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
     });
@@ -399,10 +413,26 @@ export function AiLinesEditor({
       onChange={(e) => on(e.target.value === "" ? 0 : Number(e.target.value))}
     />
   );
+  // Prices written in a message: each line shows its price per m² (empty = still to type).
+  const priced = drafts.some(draftPriced);
+  const moneyIn = (value: number | undefined, on: (n: number | undefined) => void, attr: string) => (
+    <input
+      className={`${box} ${priced && attr === "price" && !(Number(value) > 0) ? "border-amber-500 ring-1 ring-amber-500" : ""}`}
+      data-ai-money-in={attr}
+      type="number"
+      inputMode="decimal"
+      step="any"
+      min={0}
+      value={value ?? ""}
+      onChange={(e) => on(e.target.value === "" ? undefined : Number(e.target.value))}
+    />
+  );
   return (
     <>
       {drafts.map((d, i) => {
         const own = !!(header && (d.profile || d.profileColor));
+        const handle = d.handle ?? "none";
+        const sash = !!d.type && isSashType(cfg, d.type);
         const spec = header ? draftSpec(d, header) : null;
         return (
           <div
@@ -427,12 +457,12 @@ export function AiLinesEditor({
             </div>
             <div className="grid grid-cols-3 gap-2">
               <label className="min-w-0">
-                {label(t("widthM"))}
-                {numIn(d.width, (n) => patch(i, { width: n }))}
+                {label(metres ? tq("widthMetres") : t("widthM"))}
+                <SizeInput className={box} mm={d.width} metres={metres} onMm={(n) => patch(i, { width: n })} />
               </label>
               <label className="min-w-0">
-                {label(t("heightM"))}
-                {numIn(d.height, (n) => patch(i, { height: n }))}
+                {label(metres ? tq("heightMetres") : t("heightM"))}
+                <SizeInput className={box} mm={d.height} metres={metres} onMm={(n) => patch(i, { height: n })} />
               </label>
               <label className="min-w-0">
                 {label(t("count"))}
@@ -462,13 +492,18 @@ export function AiLinesEditor({
                   [
                     { value: "double", label: t("glassDouble") },
                     { value: "single", label: t("glassSingle") },
+                    { value: "panel", label: t("glassPanel") },
                   ],
                   (v) => patch(i, { glass: v as DraftLine["glass"] }),
                 )}
               </label>
               <label className="min-w-0">
                 {label(t("glassColor"))}
-                {sel(d.glassColor, glassColors.map((x) => ({ value: x, label: x })), (v) => patch(i, { glassColor: v }))}
+                {d.glass === "panel" ? (
+                  <span className={`${box} flex items-center text-muted-foreground`}>—</span>
+                ) : (
+                  sel(d.glassColor, glassColors.map((x) => ({ value: x, label: x })), (v) => patch(i, { glassColor: v }))
+                )}
               </label>
               <label className="min-w-0">
                 {label(t("mesh"))}
@@ -488,7 +523,22 @@ export function AiLinesEditor({
                   false,
                 )}
               </label>
-              {d.glass !== "single" && (
+              <label className="min-w-0" data-ai-handle>
+                {label(tq("handle"))}
+                {sel(
+                  handle,
+                  HANDLE_TYPES.map((m) => ({ value: m, label: tq(HANDLE_KEY[m]) })),
+                  (v) => patch(i, { handle: v as HandleType, handleCount: v === "none" ? undefined : (d.handleCount ?? 1) }),
+                  false,
+                )}
+              </label>
+              {handle !== "none" && (
+                <label className="min-w-0" data-ai-handle-count>
+                  {label(tq("handlesPerWindow"))}
+                  {numIn(d.handleCount ?? 1, (n) => patch(i, { handleCount: Math.max(1, n) }), 1)}
+                </label>
+              )}
+              {d.glass !== "single" && d.glass !== "panel" && (
                 <label className="min-w-0" data-ai-georgian>
                   {label(t("georgian"))}
                   {sel(
@@ -535,6 +585,40 @@ export function AiLinesEditor({
                       false,
                     )}
                   </div>
+                )}
+              </div>
+            )}
+            {priced && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-ai-prices>
+                {(
+                  <label className="min-w-0">
+                    {label(t("pricePerM2"))}
+                    {moneyIn(d.price, (n) => patch(i, { price: n }), "price")}
+                  </label>
+                )}
+                {sash && (
+                  <label className="min-w-0">
+                    {label(tq("aiAreaByHand"))}
+                    {moneyIn(d.area, (n) => patch(i, { area: n && n > 0 ? n : undefined }), "area")}
+                  </label>
+                )}
+                {priced && (d.mesh === "plisse" || d.mesh === "plisse2") && (
+                  <label className="min-w-0">
+                    {label(tq(d.mesh === "plisse" ? "plisseItem" : "plisse2Item"))}
+                    {moneyIn(d.plissePrice, (n) => patch(i, { plissePrice: n }), "plisse")}
+                  </label>
+                )}
+                {priced && handle !== "none" && (
+                  <label className="min-w-0">
+                    {label(tq(HANDLE_KEY[handle]))}
+                    {moneyIn(d.handlePrice, (n) => patch(i, { handlePrice: n }), "handle")}
+                  </label>
+                )}
+                {priced && d.turn !== "none" && (
+                  <label className="min-w-0">
+                    {label(tq("turn"))}
+                    {moneyIn(d.turnPrice, (n) => patch(i, { turnPrice: n }), "turn")}
+                  </label>
                 )}
               </div>
             )}
@@ -638,7 +722,7 @@ export function QuoteAiImport({
     setBusy(false);
     if ("error" in res) return toast.error(tq(AI_ERR[res.error] ?? "aiErrFailed"));
     // Lines go into a group that already has its profile: no per-line profile here.
-    const d = toDrafts(res.lines, cfg, toHeader(res.header, cfg)).map((x) => ({ ...x, profile: "", profileColor: "" }));
+    const d = toDrafts(res.lines, cfg, toHeader(res.header, cfg), res.prices).map((x) => ({ ...x, profile: "", profileColor: "" }));
     if (!d.length) return toast.error(tq("aiNoLines"));
     setHeard(res.heard);
     setDrafts(d);

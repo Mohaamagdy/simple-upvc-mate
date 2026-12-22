@@ -101,6 +101,8 @@ export interface QuoteLine {
   turn?: TurnType;
   /** دوران price per window from the list at the time of quoting (× count). */
   turnPrice?: number;
+  /** No price list: turnPrice was read from a message, kept until the دوران is changed. */
+  turnTyped?: boolean;
   /** The price list this line was priced from. */
   priceListId: string;
   /** Lines with the same group share profile, colour and price list (mix mode). */
@@ -223,6 +225,8 @@ export interface QuoteConfig {
   typeDefaults: Record<string, TypeDefaults>;
   /** New quotations start with no price list (prices typed by hand). */
   manualByDefault?: boolean;
+  /** Width and height are typed in metres in the quotation (1.80); stored in mm as always. */
+  sizesInMetres?: boolean;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
 }

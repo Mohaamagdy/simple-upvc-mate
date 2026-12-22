@@ -206,6 +206,7 @@ function PriceListsPage() {
       maxDiscountPct: num(g.maxDiscountPct),
       validityDays: Math.max(0, Math.round(num(g.validityDays))),
       manualByDefault: g.manualByDefault === "1",
+      sizesInMetres: g.sizesInMetres === "1",
       defaultSplit: split,
       terms: g.terms.trim(),
       notes: g.notes.trim(),
@@ -394,6 +395,15 @@ function PriceListsPage() {
               />
               {tq("manualByDefault")}
             </label>
+            <label className="col-span-2 flex items-center gap-2 text-sm" data-sizes-metres>
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[color:var(--brand-gold)]"
+                checked={g.sizesInMetres === "1"}
+                onChange={(e) => setG({ ...g, sizesInMetres: e.target.checked ? "1" : "" })}
+              />
+              {tq("sizesInMetres")}
+            </label>
           </div>
         </div>
         <div data-type-defaults>
@@ -523,6 +533,7 @@ function toForm(c: QuoteConfig) {
     maxDiscountPct: String(c.maxDiscountPct),
     validityDays: String(c.validityDays),
     manualByDefault: c.manualByDefault ? "1" : "",
+    sizesInMetres: c.sizesInMetres ? "1" : "",
     split0: String(c.defaultSplit[0]),
     split1: String(c.defaultSplit[1]),
     split2: String(c.defaultSplit[2]),

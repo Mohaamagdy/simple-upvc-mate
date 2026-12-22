@@ -1,12 +1,14 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, TURN_TYPES, defaultListFor, isSashType, listsFor, profilesOf } from "./quote";
-import type { MeshType, QuoteConfig, TurnType } from "./types";
+import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, defaultListFor, isSashType, listsFor, profilesOf } from "./quote";
+import type { HandleType, MeshType, QuoteConfig, TurnType } from "./types";
 
 /**
  * Quotation lines from a WhatsApp message or a photo of a measurements sheet,
  * read by the `quote-from-text` edge function. The AI only READS: sizes come
- * back as written and are turned into millimetres here with fixed rules, and
- * every price is still worked out from the price lists by the editor.
+ * back as written and are turned into millimetres here with fixed rules.
+ * Prices come from the price lists, unless the message or photo has them
+ * written: then the quotation opens with no price list (prices typed), and a
+ * row's total is turned into a price per m² here, never by the AI.
  */
 
 export type AiUnit = "mm" | "cm" | "m" | "";
@@ -19,7 +21,7 @@ export interface AiLine {
   height: number;
   unit: AiUnit;
   count: number;
-  glass: "single" | "double" | "unknown";
+  glass: "single" | "double" | "panel" | "unknown";
   glassColor: string;
   mesh: MeshType | "unknown";
   georgian: "yes" | "no" | "unknown";
@@ -27,6 +29,14 @@ export interface AiLine {
   turn?: TurnType | "unknown";
   /** «ضلفة داخل ضلفة» written: the line takes that window type. */
   sashInSash?: "yes" | "no" | "unknown";
+  /** A pricier handle (older function versions send none). */
+  handle?: HandleType | "unknown";
+  handleCount?: number;
+  /** Written prices for this window (0 = not written). */
+  priceM2?: number;
+  lineTotal?: number;
+  /** m² per window written (sash in a sash), 0 = not written. */
+  area?: number;
   /** Only when written next to this window and different from the top of the message. */
   profile: string;
   profileColor: string;
@@ -34,6 +44,25 @@ export interface AiLine {
   unsure: boolean;
   note: string;
 }
+
+/** Prices written for the whole message (0 = not written). */
+export interface AiPrices {
+  perM2: number;
+  plisse: number;
+  plisse2: number;
+  jumbo: number;
+  superJumbo: number;
+  turnFixed: number;
+  turnMoving: number;
+  transport: number;
+  discount: number;
+  discountPct: number;
+}
+const PRICE_KEYS: (keyof AiPrices)[] = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"];
+export const toPrices = (raw: unknown): AiPrices => {
+  const p = (raw ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(PRICE_KEYS.map((k) => [k, Math.max(0, Number(p[k]) || 0)])) as unknown as AiPrices;
+};
 
 /**
  * A line under review, with the workshop's usual specs already filled in
@@ -46,11 +75,26 @@ export interface DraftLine {
   width: number;
   height: number;
   count: number;
-  glass: "single" | "double" | "";
+  /** "panel" = a solid panel instead of glass (no glass colour). */
+  glass: "single" | "double" | "panel" | "";
   glassColor: string;
   mesh: MeshType;
   georgian: boolean;
   turn: TurnType;
+  /** Missing (drafts saved before) = none. */
+  handle?: HandleType;
+  /** Handles per window (default 1). */
+  handleCount?: number;
+  /**
+   * Prices written in the message / photo (missing = not written). Any of
+   * them makes the quotation open with no price list, these prices in it.
+   */
+  price?: number;
+  plissePrice?: number;
+  handlePrice?: number;
+  turnPrice?: number;
+  /** m² per window written for a sash-in-sash window (typed by hand on the quotation). */
+  area?: number;
   /** "" = the header's (DraftHeader). */
   profile: string;
   profileColor: string;
@@ -63,11 +107,24 @@ export interface DraftLine {
   written?: string;
 }
 
-/** Profile and colour for the whole message (written once at its top). */
+/** Profile and colour for the whole message (written once at its top), and its transport / discount if written. */
 export interface DraftHeader {
   profile: string;
   profileColor: string;
+  transport?: number;
+  discount?: number;
+  discountType?: "amount" | "pct";
 }
+
+/** Transport and discount written in a message (only what was written). */
+export const moneyOf = (p: AiPrices): Pick<DraftHeader, "transport" | "discount" | "discountType"> => ({
+  ...(p.transport > 0 ? { transport: p.transport } : {}),
+  ...(p.discountPct > 0 ? { discount: p.discountPct, discountType: "pct" as const } : p.discount > 0 ? { discount: p.discount, discountType: "amount" as const } : {}),
+});
+
+/** A draft line carries a written price (so the quotation opens with no price list). */
+export const draftPriced = (d: DraftLine) =>
+  d.price !== undefined || d.plissePrice !== undefined || d.handlePrice !== undefined || d.turnPrice !== undefined;
 
 /**
  * A size as written → millimetres. With a written unit it is exact; without,
@@ -109,8 +166,10 @@ export function toHeader(raw: unknown, cfg: QuoteConfig): DraftHeader {
 }
 
 /** Check what the AI returned against our own lists, fill the usual specs and convert the sizes. */
-export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader): DraftLine[] {
+export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader, prices?: AiPrices): DraftLine[] {
   const glassColors = allGlassColors(cfg);
+  const pr = prices ?? toPrices(null);
+  const pos = (n: unknown) => (Number(n) > 0 ? Math.round(Number(n) * 100) / 100 : undefined);
   return lines.map((raw) => {
     const a = (raw ?? {}) as Partial<AiLine>;
     const unit = (["mm", "cm", "m"] as const).find((u) => u === a.unit) ?? "";
@@ -119,10 +178,10 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const sashType = a.sashInSash === "yes" ? cfg.types.find((t) => isSashType(cfg, t)) : undefined;
     const type = sashType ?? pick(a.type, cfg.types);
     const rule = (type && cfg.typeDefaults[type]) || {};
-    const saidGlass = a.glass === "single" || a.glass === "double" ? a.glass : "";
+    const saidGlass = a.glass === "single" || a.glass === "double" || a.glass === "panel" ? a.glass : "";
     const glass = saidGlass || rule.glass || "";
     const saidColor = pick(a.glassColor, glassColors);
-    const glassColor = saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
+    const glassColor = glass === "panel" ? "" : saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
     const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? (rule.mesh || "none");
     const turn = TURN_TYPES.find((m) => m === a.turn) ?? (rule.turn || "none");
     // A different profile/colour only when written next to this window.
@@ -131,7 +190,28 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const color = pick(a.profileColor, profileColorsOf(cfg, lineProfile || header.profile)) || "";
     const lineColor = color && (lineProfile || color !== header.profileColor) ? color : "";
     const count = Math.max(1, Math.round(Number(a.count) || 1));
-    const missing = !(w.mm > 0 && h.mm > 0) || !type || !glass || !glassColor;
+    const handle: HandleType = a.handle === "jumbo" || a.handle === "superJumbo" ? a.handle : "none";
+    const handleCount = handle !== "none" ? Math.max(1, Math.round(Number(a.handleCount) || 1)) : undefined;
+    // Written prices. A row's total becomes a price per m² on the billed m²
+    // (at least 1 m² per window, 2 decimals), worked out here, not by the AI.
+    const area = type && isSashType(cfg, type) ? pos(a.area) : undefined;
+    let price = pos(a.priceM2);
+    let fromTotal = false;
+    const total = Number(a.lineTotal) || 0;
+    if (price === undefined && total > 0) {
+      const one = area ?? Math.max(MIN_WINDOW_M2, Math.round((w.mm * h.mm) / 1e4) / 100);
+      const billed = Math.round(Math.round(one * 100) * count) / 100;
+      if (billed > 0) {
+        price = Math.round((total / billed) * 100) / 100;
+        fromTotal = true;
+      }
+    }
+    if (price === undefined) price = pos(pr.perM2);
+    const plissePrice = mesh === "plisse" ? pos(pr.plisse) : mesh === "plisse2" ? pos(pr.plisse2 || pr.plisse) : undefined;
+    const handlePrice = handle === "jumbo" ? pos(pr.jumbo) : handle === "superJumbo" ? pos(pr.superJumbo) : undefined;
+    const turnPrice = turn === "fixed" ? pos(pr.turnFixed) : turn === "moving" ? pos(pr.turnMoving) : undefined;
+    const missing = !(w.mm > 0 && h.mm > 0) || !type || !glass || (glass !== "panel" && !glassColor);
+    const noteText = [String(a.note ?? "").trim(), fromTotal ? "سعر المتر محسوب من إجمالي البند" : ""].filter(Boolean).join(" · ");
     return {
       location: String(a.location ?? "").trim(),
       type: type ?? "",
@@ -141,13 +221,20 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       glass,
       glassColor,
       mesh,
-      georgian: a.georgian === "yes" && glass !== "single",
+      georgian: a.georgian === "yes" && glass !== "single" && glass !== "panel",
       turn,
+      handle,
+      ...(handleCount ? { handleCount } : {}),
+      ...(price !== undefined ? { price } : {}),
+      ...(plissePrice !== undefined ? { plissePrice } : {}),
+      ...(handlePrice !== undefined ? { handlePrice } : {}),
+      ...(turnPrice !== undefined ? { turnPrice } : {}),
+      ...(area !== undefined ? { area } : {}),
       profile: lineProfile,
       profileColor: lineColor,
       notes: String(a.notes ?? "").trim(),
       unsure: !!a.unsure || missing || w.doubtful || h.doubtful || type === null || saidColor === null,
-      note: String(a.note ?? "").trim(),
+      note: noteText,
       written: w.converted || h.converted ? `${fmt(Number(a.width) || 0)}×${fmt(Number(a.height) || 0)}` : undefined,
     };
   });
@@ -215,7 +302,8 @@ export async function readQuoteLines(input: {
   profiles: string[];
   profileColors: string[];
 }): Promise<
-  { lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string }; heard: string } | { error: AiError }
+  | { lines: unknown[]; customer: AiCustomer; header: { profile: string; profileColor: string }; prices: AiPrices; heard: string }
+  | { error: AiError }
 > {
   try {
     const body = { ...input, text: maskPhones(input.text) };
@@ -239,6 +327,7 @@ export async function readQuoteLines(input: {
       lines: Array.isArray(data?.lines) ? data.lines : [],
       customer: { name: String(c.name ?? "").trim(), address: String(c.address ?? "").trim(), customerNo: no > 0 ? no : 0 },
       header: { profile: String(data?.profile ?? "").trim(), profileColor: String(data?.profileColor ?? "").trim() },
+      prices: toPrices(data?.prices),
       // What was understood from a voice note (a phone number said aloud is hidden here too).
       heard: maskPhones(String(data?.heard ?? "").trim()),
     };

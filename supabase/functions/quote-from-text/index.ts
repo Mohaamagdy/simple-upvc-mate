@@ -7,8 +7,9 @@ import { backupJson, type AiPart } from "../_shared/backup-ai.ts";
  * measurements sheet or a sales person's voice note (16 kHz WAV, two minutes
  * at most; not stored) and returns the windows/doors in it as draft quotation
  * lines, plus the customer's name and address if written. The app shows them
- * for review; nothing is saved from here and no prices come from the AI (the
- * app prices every line from its price list). Phone numbers are removed by the
+ * for review; nothing is saved from here. Prices come from the price lists,
+ * unless the message or photo has them written (then copied, never worked
+ * out). Phone numbers are removed by the
  * app before the text is sent; the sales person types the customer's mobile.
  *
  * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
@@ -19,6 +20,9 @@ import { backupJson, type AiPart } from "../_shared/backup-ai.ts";
  *   gateway, as for admin-users; checked below).
  * - Sizes come back AS WRITTEN with the unit if one was written; the app
  *   converts them to millimetres with fixed rules, so the AI does no maths.
+ * - Prices come back only when written (a sales person's message or a photo
+ *   of a priced quotation), as written: the app then opens the quotation with
+ *   no price list, and works out a price per m² from a row total itself.
  * - GEMINI_MODEL (optional secret) picks the model; default gemini-flash-latest.
  *
  * Mesh, glass and glass colour are returned only when written: the app fills
@@ -47,6 +51,13 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "ima
 const AUDIO_TYPES = ["audio/wav"];
 const MAX_AUDIO_B64 = 6_000_000; // two minutes of 16 kHz mono WAV is ~5.1 MB in base64
 
+const PRICE_KEYS = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"] as const;
+/** Order-wide prices as numbers (0 = not written). */
+const cleanPrices = (v: unknown) => {
+  const p = (v ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(PRICE_KEYS.map((k) => [k, Math.max(0, Math.min(10_000_000, Number(p[k]) || 0))]));
+};
+
 const strList = (v: unknown, max = 60) =>
   Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, max) : [];
 
@@ -64,24 +75,46 @@ const LINE_SCHEMA = {
           height: { type: "NUMBER", description: "Height exactly as written (0 if missing)" },
           unit: { type: "STRING", enum: ["mm", "cm", "m", "unknown"], description: "Unit only if written next to the sizes" },
           count: { type: "INTEGER", description: "How many of this item (default 1)" },
-          glass: { type: "STRING", enum: ["single", "double", "unknown"] },
+          glass: { type: "STRING", enum: ["single", "double", "panel", "unknown"] },
           glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
           mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "plisse2", "unknown"] },
           georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
           turn: { type: "STRING", enum: ["none", "fixed", "moving", "unknown"] },
           sashInSash: { type: "STRING", enum: ["yes", "no", "unknown"] },
+          handle: { type: "STRING", enum: ["none", "jumbo", "superJumbo", "unknown"], description: "Pricier handle only if written for this item" },
+          handleCount: { type: "INTEGER", description: "Handles per window if a number is written with the handle, else 0" },
+          priceM2: { type: "NUMBER", description: "Price per m² written for this item exactly as written, else 0" },
+          lineTotal: { type: "NUMBER", description: "Total price written for this item (its row's total) exactly as written, else 0" },
+          area: { type: "NUMBER", description: "m² per window written for this item (المسطح / الأمتار), else 0" },
           profile: { type: "STRING", description: "Only if a different profile is written next to this item: one of the allowed profiles exactly, else empty" },
           profileColor: { type: "STRING", description: "Only if a different profile colour is written next to this item: one of the allowed profile colours exactly, else empty" },
           notes: { type: "STRING", description: "Shape details for this item in the standard phrases (e.g. شفاط مربع 25 فوق شمال، مفصلات يمين، ثابت تحت 60), plus anything else that fits no other field, in Arabic, else empty" },
           unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
           note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
         },
-        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "turn", "sashInSash", "profile", "profileColor", "notes", "unsure", "note"],
+        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "turn", "sashInSash", "handle", "handleCount", "priceM2", "lineTotal", "area", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
     heard: { type: "STRING", description: "For a voice note only: what was said, written in Arabic as spoken, with any phone number replaced by [رقم]; else empty" },
     profile: { type: "STRING", description: "Profile written for the whole order (usually at the top): one of the allowed profiles exactly, else empty" },
     profileColor: { type: "STRING", description: "Profile colour written for the whole order: one of the allowed profile colours exactly, else empty" },
+    prices: {
+      type: "OBJECT",
+      description: "Prices written for the whole order, exactly as written (0 when not written). Never work a price out.",
+      properties: {
+        perM2: { type: "NUMBER", description: "One price per m² for all the windows (سعر المتر ...), else 0" },
+        plisse: { type: "NUMBER", description: "Plissé mesh price per m² (one handle, or plissé with no handle count), else 0" },
+        plisse2: { type: "NUMBER", description: "Plissé mesh with two handles, price per m², else 0" },
+        jumbo: { type: "NUMBER", description: "Jumbo handle price per piece, else 0" },
+        superJumbo: { type: "NUMBER", description: "Super jumbo handle price per piece, else 0" },
+        turnFixed: { type: "NUMBER", description: "Fixed دوران price per window, else 0" },
+        turnMoving: { type: "NUMBER", description: "Moving دوران price per window, else 0" },
+        transport: { type: "NUMBER", description: "Transport (نقل) amount, else 0" },
+        discount: { type: "NUMBER", description: "Discount as an amount of money, else 0" },
+        discountPct: { type: "NUMBER", description: "Discount as a percent (خصم 5%), else 0" },
+      },
+      required: ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "transport", "discount", "discountPct"],
+    },
     customer: {
       type: "OBJECT",
       properties: {
@@ -92,11 +125,11 @@ const LINE_SCHEMA = {
       required: ["name", "address", "customerNo"],
     },
   },
-  required: ["lines", "heard", "profile", "profileColor", "customer"],
+  required: ["lines", "heard", "profile", "profileColor", "prices", "customer"],
 };
 
 function prompt(types: string[], glassColors: string[], profiles: string[], profileColors: string[]) {
-  return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English), a photo of a hand-written measurements sheet, or a voice note in which a sales person reads out the order.
+  return `You read orders for a uPVC windows workshop in Egypt. The input is a customer's WhatsApp message (Egyptian Arabic, maybe mixed with English), a photo of a hand-written measurements sheet or of a quotation that is already priced (مقايسة متسعرة), or a voice note in which a sales person reads out the order.
 Return every window/door it lists, in order, as JSON lines.
 
 Rules:
@@ -105,7 +138,7 @@ Rules:
 - count: "٢ شباك", "عدد ٣", "×2", "x3" after the sizes → that count. Default 1. Several items with the same specs and size → one line with a count.
 - type: choose the closest of these exactly: ${JSON.stringify(types)}. If none fits or it is not said, "".
 - Only report what is WRITTEN. Never infer glass, glass colour or mesh from the window type: the workshop fills its usual specs itself.
-- glass: دبل/double → "double", سنجل/سينجل/single → "single", not said → "unknown".
+- glass: دبل/double → "double", سنجل/سينجل/single → "single", a solid panel instead of glass (بانل/بانوه/بانيه/صاج/حشو) → "panel" (then glassColor ""), not said → "unknown".
 - glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس، مصنفر...), else "".
 - mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه 1 يد/يد واحدة → "plisse", بليسيه 2 يد/يدين/اتنين يد → "plisse2", بدون سلك → "none"; "بليسيه" alone without the number of handles → "plisse" with unsure=true and an Arabic note asking 1 يد ولا 2 يد. Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
 - profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
@@ -118,13 +151,17 @@ Rules:
   • sash in a sash (ضلفة داخل ضلفة): the small sash's height → "الضلفة الصغيرة <cm>".
   • straight height with a دوران: "ارتفاع العدل <cm>" (also when written الطول العدل / العدل / العدل للدوران / العدل تحت الدوران).
   • opening out: "بيفتح لبره".
+  • a fixed pane split into parts: add "مقسوم <2|3>" right after its phrase (e.g. "ثابت فوق 50 مقسوم 3").
+  • sliding window with a glazing bar inside each sash (فاصل زجاج / عرضية): "فاصل زجاج <cm>" = the top part's height.
   Write only what was said; never add a side, position or size that was not said. If a fan, hinge or fixed pane is mentioned but its side, position or size is missing, still write the phrase without it and set unsure=true with a short Arabic note naming what is missing (e.g. "الشفاط فوق ولا تحت؟ يمين ولا شمال؟", "المفصلات يمين ولا شمال؟", "الثابت ارتفاعه كام؟"). Other details that fit no field (تقسيمة...) go after them, short, in Arabic. Nothing → "".
-- georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown".
+- georgian (جورجيا/جورجيان): "yes"/"no", not said → "unknown". If its panes are given (جورجيا 3 في 2 / 3×2), also add "جورجيا <across> في <down>" to notes.
+- handle (أوكرة/مقبض): ONLY a pricier handle written for that item: جامبو → "jumbo", سوبر جامبو → "superJumbo", أوكرة عادية → "none", not said → "unknown". handleCount: the number written with it (٢ أوكرة جامبو → 2), else 0.
 - turn (دوران): ONLY if written for that item: دوران ثابت → "fixed", دوران متحرك → "moving", بدون دوران → "none"; "دوران" alone → "unknown" with unsure=true and an Arabic note asking ثابت ولا متحرك. Not said → "unknown".
 - sashInSash: "ضلفة داخل ضلفة" / "ضلفه جوه ضلفه" written for that item → "yes"; not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
-- Ignore phone numbers (they are removed as "[رقم]"), prices, greetings and anything else that is not an item or the customer's name/address.
+- Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
+- Ignore phone numbers (they are removed as "[رقم]"), greetings and anything else that is not an item, a price or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
 - Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "". "عميل رقم ..."/"كود ..." said for the customer is customer.customerNo (a short number, never a size or a phone).
 - If there are no items at all, return an empty "lines" list.`;
@@ -263,6 +300,7 @@ Deno.serve(async (req: Request) => {
       heard: hasAudio ? String((parsed as { heard?: unknown }).heard ?? "").slice(0, 3000) : "",
       profile: String(top.profile ?? "").slice(0, 80),
       profileColor: String(top.profileColor ?? "").slice(0, 80),
+      prices: cleanPrices((parsed as { prices?: unknown }).prices),
       customer: {
         name: String(c.name ?? "").slice(0, 120),
         address: String(c.address ?? "").slice(0, 300),

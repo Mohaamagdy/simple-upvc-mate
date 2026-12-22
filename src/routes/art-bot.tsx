@@ -14,7 +14,9 @@ import {
   findSerial,
   hasDigits,
   latinDigits,
+  draftPriced,
   maskPhones,
+  moneyOf,
   readQuoteLines,
   setHandoff,
   shrinkImage,
@@ -421,20 +423,26 @@ function ArtBotPage() {
     const said = toHeader(res.header, cfg);
     const draftHeader = headerRef.current ?? said;
     const own = !!res.header.profile || !!res.header.profileColor;
-    const d = toDrafts(res.lines, cfg, said).map((x) => {
+    const d = toDrafts(res.lines, cfg, said, res.prices).map((x) => {
       const spec = { profile: x.profile || said.profile, profileColor: x.profileColor || said.profileColor };
       if (!x.profile && !x.profileColor && !own) return x;
       const same = spec.profile === draftHeader.profile && spec.profileColor === draftHeader.profileColor;
       return same ? { ...x, profile: "", profileColor: "" } : { ...x, ...spec };
     });
+    // Transport / discount written in any message go with the draft.
+    const money = moneyOf(res.prices);
     if (!headerRef.current && d.length) {
-      headerRef.current = draftHeader;
-      setHeader(draftHeader);
+      headerRef.current = { ...draftHeader, ...money };
+      setHeader(headerRef.current);
+    } else if (headerRef.current && Object.keys(money).length) {
+      headerRef.current = { ...headerRef.current, ...money };
+      setHeader(headerRef.current);
     }
     // Show under the voice note what was understood from it.
     if (clip && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
     const parts: string[] = [];
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
+    if (d.some(draftPriced)) parts.push(tq("botGotPrices"));
     else parts.push(tq("aiNoLines"));
     // A serial said in a voice note.
     const saidNo = !pickedNo && res.customer.customerNo ? customers.find((x) => x.customerNo === res.customer.customerNo) : undefined;

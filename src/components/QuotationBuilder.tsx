@@ -52,7 +52,8 @@ import { ReferrerPicker } from "@/components/ReferrerPicker";
 import { QuoteAiImport, customerFromChoice, type AiCustomerChoice } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { WindowShapeDialog, WindowThumb } from "@/components/WindowShapeDialog";
-import { canUseAi, clearHandoff, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
+import { SizeInput } from "@/components/SizeInput";
+import { canUseAi, clearHandoff, draftPriced, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -81,7 +82,8 @@ function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   // m² typed by hand only on a sash-in-sash line of a quotation without a price list.
   if (l.areaOverride !== undefined && !(manual && isSashType(cfg, l.type))) l = { ...l, areaOverride: undefined };
   // دوران is priced from the list even without list prices per m².
-  l = { ...l, turnPrice: listTurnPrice(cfg, l) };
+  // By hand (no list) a دوران price read from a message stays until the دوران is changed.
+  l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
   // Plissé and jumbo handles are separate items, priced from the list. By hand
   // (no list) a price already typed stays; a line priced before extras (no
   // plisseM2Price) keeps its plissé inside its typed price.
@@ -300,8 +302,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   const renumber = (lines: QuoteLine[]) => lines.map((l, i) => ({ ...l, poz: i + 1 }));
   const manual = !!quote.manual;
+  /** Price lists page: sizes typed in metres (stored in mm). */
+  const metres = !!cfg.sizesInMetres;
+  const widthLabel = metres ? tq("widthMetres") : t("widthM");
+  const heightLabel = metres ? tq("heightMetres") : t("heightM");
   const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
     const next = { ...l, ...patch };
+    if ("turn" in patch) next.turnTyped = undefined;
     return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
   };
 
@@ -421,7 +428,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
    */
   const addDrafts = (drafts: DraftLine[], group: number, header?: DraftHeader) => {
     setQuote((q) => {
-      let lines = q.lines;
+      // Prices written in the message: the quotation goes to "no price list"
+      // (lines already there keep the prices they have), the read prices in it.
+      const asManual = !!q.manual || drafts.some(draftPriced);
+      let lines = q.manual || !asManual ? q.lines : q.lines.map((l) => reprice(cfg, l, true));
       const idx = lines.map((l, i) => (l.group === group ? i : -1)).filter((i) => i >= 0);
       let at = idx.length ? idx[idx.length - 1] + 1 : lines.length;
       let prev: QuoteLine | undefined = lines[at - 1];
@@ -444,7 +454,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           if (prev) Object.assign(base, { profile: prev.profile, priceListId: prev.priceListId, profileColor: prev.profileColor });
         }
         const pl = listOf(cfg, base);
-        return reprice(
+        const handle = d.handle ?? "none";
+        const line = reprice(
           cfg,
           {
             ...base,
@@ -459,20 +470,36 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             mesh: d.mesh,
             georgian: d.georgian,
             turn: d.turn ?? "none",
+            handle: handle === "none" ? undefined : handle,
+            handleCount: handle === "none" ? undefined : Math.max(1, Math.round(d.handleCount ?? 1)),
+            // By hand: the read prices, else the list's for the separate items (0 to type).
+            ...(asManual
+              ? {
+                  plisseM2Price: d.mesh === "plisse" || d.mesh === "plisse2" ? (d.plissePrice ?? 0) : undefined,
+                  handlePrice: d.handlePrice ?? 0,
+                  ...(d.turnPrice !== undefined && (d.turn ?? "none") !== "none" ? { turnPrice: d.turnPrice, turnTyped: true } : {}),
+                  ...(d.area !== undefined ? { areaOverride: d.area } : {}),
+                }
+              : {}),
           },
-          manual,
+          asManual,
         );
+        // No price list: the price per m² is the one read, else empty (typed by hand).
+        return asManual ? { ...line, price: d.price ?? 0 } : line;
       });
       const all = renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]);
-      if (!header || !added.length) return { ...q, lines: all };
+      const next: Quote = { ...q, lines: all, ...(asManual ? { manual: true } : {}) };
+      if (!header || !added.length) return next;
       const profiles = uniq(added.map((l) => l.profile));
       const first = added[0];
       return {
-        ...q,
-        lines: all,
+        ...next,
         profile: profiles.length > 1 ? MIX : first.profile,
         profileColor: combos.length > 1 ? MIX : first.profileColor,
         priceListId: first.priceListId,
+        // Transport / discount written in the messages.
+        ...(header.transport ? { transport: header.transport } : {}),
+        ...(header.discount ? { discount: header.discount, discountType: header.discountType ?? "amount" } : {}),
       };
     });
   };
@@ -486,6 +513,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         return false;
       }
     }
+    if (!manual && drafts.some(draftPriced)) toast.info(tq("aiToManual"));
     addDrafts(drafts, group);
     return true;
   };
@@ -688,8 +716,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
           />
         </td>
-        <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.width || ""} onKeyDown={k} onChange={(e) => patchLine(i, { width: num(e.target.value) })} /></td>
-        <td className="p-1"><input className={cell} type="number" inputMode="numeric" step="1" min={0} value={l.height || ""} onKeyDown={k} onChange={(e) => patchLine(i, { height: num(e.target.value) })} /></td>
+        <td className="p-1"><SizeInput className={cell} mm={l.width} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { width: n })} /></td>
+        <td className="p-1"><SizeInput className={cell} mm={l.height} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { height: n })} /></td>
         <td className="p-1"><NSelect data-qtype={i} value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
         <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
         <td className="p-1">
@@ -763,6 +791,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const num3 = (key: "width" | "height" | "count", label: string) => (
       <label className="min-w-0">
         <span className={fieldLabel}>{label}</span>
+        {key !== "count" ? (
+          <SizeInput className={`${cell} h-10 text-base`} mm={l[key]} metres={metres} onMm={(n) => patchLine(i, { [key]: n })} />
+        ) : (
         <input
           className={`${cell} h-10 text-base`}
           type="number"
@@ -772,6 +803,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           value={l[key] || ""}
           onChange={(e) => patchLine(i, { [key]: num(e.target.value) })}
         />
+        )}
       </label>
     );
     return (
@@ -801,8 +833,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
         />
         <div className="grid grid-cols-3 gap-2">
-          {num3("width", t("widthM"))}
-          {num3("height", t("heightM"))}
+          {num3("width", widthLabel)}
+          {num3("height", heightLabel)}
           {num3("count", t("count"))}
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -1126,8 +1158,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             <tr>
               <th className={`${th} w-7`}>{t("poz")}</th>
               <th className={`${th} min-w-[120px]`}>{t("location")}</th>
-              <th className={`${th} w-[72px]`}>{t("widthM")}</th>
-              <th className={`${th} w-[72px]`}>{t("heightM")}</th>
+              <th className={`${th} w-[72px]`}>{widthLabel}</th>
+              <th className={`${th} w-[72px]`}>{heightLabel}</th>
               <th className={`${th} w-32`}><ApplyAll label={t("windowType")} options={typeOpts} allLabel={all} onApply={(v) => applyAll({ type: v })} /></th>
               <th className={`${th} w-24`}><ApplyAll label={t("glass")} options={glassOpts} allLabel={all} onApply={(v) => applyAll({ glass: v as QuoteLine["glass"] })} /></th>
               <th className={`${th} w-32`}><ApplyAll label={t("glassColor")} options={allGlassColors} allLabel={all} onApply={(v) => applyAll({ glassColor: v })} /></th>
