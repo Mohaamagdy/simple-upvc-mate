@@ -56,6 +56,7 @@ import { QuoteAiImport, customerFromChoice, type AiCustomerChoice } from "@/comp
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { WindowShapeDialog, WindowThumb } from "@/components/WindowShapeDialog";
 import { SizeInput } from "@/components/SizeInput";
+import { AreaInput } from "@/components/AreaInput";
 import { canUseAi, clearHandoff, draftPriced, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
@@ -673,22 +674,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
    */
   const areaField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) =>
     manual && isSashType(cfg, l.type) ? (
-      <input
+      <AreaInput
         data-qarea={i}
         className={`${cell} ${h} inline-block w-20 text-foreground`}
-        type="number"
-        inputMode="decimal"
-        min={0}
-        step="0.01"
         title={tq("areaByHand")}
         aria-label={tq("areaByHand")}
-        value={l.areaOverride ? lineArea(l) : ""}
+        area={l.areaOverride ? lineArea(l) : 0}
         placeholder={fmtArea(lineArea({ ...l, areaOverride: undefined }))}
         onKeyDown={k}
-        onChange={(e) => {
-          const v = num(e.target.value);
-          patchLine(i, { areaOverride: v > 0 && l.count > 0 ? v / l.count : undefined });
-        }}
+        onArea={(v) => patchLine(i, { areaOverride: v > 0 && l.count > 0 ? v / l.count : undefined })}
       />
     ) : (
       fmtArea(lineArea(l))
