@@ -18,14 +18,32 @@ import { georgianDefault, type Pane, type WindowLayout } from "./window-shape";
  * as many panes as the line says (or worked out from the glass's size).
  */
 
-/** Frame colour from the profile colour's name. */
+/** Spelling-proof colour name: إ/أ/آ → ا, ى → ي, ة → ه, lower case. */
+const normColor = (c: string) =>
+  c.trim().toLowerCase().replace(/[إأآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+
+/**
+ * Profile colours the drawing knows, first match wins (golden oak before
+ * wood, anthracite before grey). `tone` sets the line colour on top.
+ */
+const PROFILE_FILLS: { re: RegExp; fill: string; tone: "light" | "dark" | "deep" }[] = [
+  { re: /اوف|off|كريم|cream|ivory|بيج|beige/, fill: "#E9DFC6", tone: "light" },
+  { re: /جولدن|golden/, fill: "#A8682E", tone: "dark" },
+  { re: /ماهوجن|mahogany/, fill: "#6A3424", tone: "dark" },
+  { re: /بني|خشب|جوز|بلوط|oak|brown|wood|walnut/, fill: "#7A5536", tone: "dark" },
+  { re: /انثراسيت|انتراسيت|anthracite/, fill: "#41464B", tone: "deep" },
+  { re: /جراي|رمادي|رصاصي|فضي|grey|gray|silver/, fill: "#8A9096", tone: "dark" },
+  { re: /اسود|black/, fill: "#262626", tone: "deep" },
+];
+
+function profileTone(color: string): { fill: string; tone: "light" | "dark" | "deep" } {
+  const c = normColor(color);
+  return PROFILE_FILLS.find((p) => p.re.test(c)) ?? { fill: "#FFFFFF", tone: "light" };
+}
+
+/** Frame colour from the profile colour's name (white when unknown). */
 export function profileFill(color: string): string {
-  const c = color.trim();
-  if (/اوف|أوف|off|كريم|cream|ivory/i.test(c)) return "#F4EFE2";
-  if (/بني|خشب|جوز|بلوط|ماهوجن|golden|oak|brown|wood/i.test(c)) return "#7A5536";
-  if (/جراي|رمادي|رصاصي|انثراسيت|أنثراسيت|grey|gray|anthracite/i.test(c)) return "#80868D";
-  if (/أسود|اسود|black/i.test(c)) return "#2F2F2F";
-  return "#FFFFFF";
+  return profileTone(color).fill;
 }
 
 export interface SvgOptions {
@@ -56,9 +74,9 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
   const X = (mm: number) => ox + mm * s, Y = (mm: number) => oy + mm * s;
   const minF = compact ? 1.6 : 5;
   const F = Math.max(minF, 62 * s), S = Math.max(compact ? 1.4 : 4, 52 * s), M = Math.max(minF, 70 * s);
-  const fill = profileFill(o.color ?? "");
-  const dark = fill === "#7A5536" || fill === "#80868D" || fill === "#2F2F2F";
-  const line = dark ? "#2b2b2b" : "#4B5563";
+  const { fill, tone } = profileTone(o.color ?? "");
+  // Lines stay visible on a black or anthracite frame.
+  const line = tone === "deep" ? "#9AA1A8" : tone === "dark" ? "#2b2b2b" : "#4B5563";
   const sw = compact ? 0.6 : 0.9;
   const glass = o.frosted ? `url(#${o.id}fr)` : `url(#${o.id}gl)`;
   const blue = "#2563EB";
