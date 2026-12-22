@@ -244,13 +244,22 @@ export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[]
 export const MIN_WINDOW_M2 = 1;
 /**
  * Billed m², from a width and height in millimetres: per window, a window
- * under 1 m² counts as 1 m²; over that it is exact.
+ * under 1 m² counts as 1 m²; over that it is exact. A sash-in-sash line on a
+ * quotation without a price list may have its m² per window typed by hand.
+ * Lines saved from Dec 2026 (area2dp) are rounded to 2 decimals per window, so
+ * m² × price per m² is the line total on paper; older ones keep 3 decimals.
  */
 export const lineArea = (l: QuoteLine) => {
-  const one = (l.width * l.height) / 1e6;
-  const billed = one > 0 ? Math.max(MIN_WINDOW_M2, one) : 0;
+  const typed = Number(l.areaOverride) || 0;
+  const one = typed > 0 ? typed : (l.width * l.height) / 1e6;
+  const billed = typed > 0 ? typed : one > 0 ? Math.max(MIN_WINDOW_M2, one) : 0;
+  if (l.area2dp) return Math.round(Math.round(billed * 100) * (l.count || 0)) / 100;
   return Math.round(billed * (l.count || 0) * 1000) / 1000;
 };
+
+/** m² as printed: 2 decimals, a third only when an older line has one (1.00, 2.016). */
+export const fmtArea = (n: number, lang: "ar" | "en" = "en") =>
+  n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 /**
  * Line sizes are millimetres. Quotations saved before that switch hold metres
@@ -403,6 +412,7 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     handle: "none",
     handleCount: 1,
     handlePrice: 0,
+    area2dp: true,
     priceListId: pl?.id ?? "",
     group: 0,
     listPrice: 0,

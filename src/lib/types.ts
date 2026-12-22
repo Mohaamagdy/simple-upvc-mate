@@ -121,6 +121,10 @@ export interface QuoteLine {
   handleCount?: number;
   /** Price per handle from the list at the time of quoting. */
   handlePrice?: number;
+  /** m² per window typed by hand (sash-in-sash lines on a quotation without a price list); missing = width × height. */
+  areaOverride?: number;
+  /** m² rounded to 2 decimals (lines saved from Dec 2026); missing = 3 decimals, as older quotations were priced. */
+  area2dp?: boolean;
   /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
   notes?: string;
   /** How the window looks, for the drawing sheet (0059). Never priced. */
@@ -217,6 +221,8 @@ export interface QuoteConfig {
    * قلاب → single frosted glass, fixed mesh. "" / missing = no rule.
    */
   typeDefaults: Record<string, TypeDefaults>;
+  /** New quotations start with no price list (prices typed by hand). */
+  manualByDefault?: boolean;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
 }

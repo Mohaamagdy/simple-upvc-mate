@@ -205,6 +205,7 @@ function PriceListsPage() {
       typeDefaults,
       maxDiscountPct: num(g.maxDiscountPct),
       validityDays: Math.max(0, Math.round(num(g.validityDays))),
+      manualByDefault: g.manualByDefault === "1",
       defaultSplit: split,
       terms: g.terms.trim(),
       notes: g.notes.trim(),
@@ -384,6 +385,15 @@ function PriceListsPage() {
           <div className="grid grid-cols-2 gap-2 content-start">
             {field("maxDiscountPct", t("maxDiscountPct"))}
             {field("validityDays", t("validityDays"))}
+            <label className="col-span-2 flex items-center gap-2 text-sm" data-manual-default>
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[color:var(--brand-gold)]"
+                checked={g.manualByDefault === "1"}
+                onChange={(e) => setG({ ...g, manualByDefault: e.target.checked ? "1" : "" })}
+              />
+              {tq("manualByDefault")}
+            </label>
           </div>
         </div>
         <div data-type-defaults>
@@ -512,6 +522,7 @@ function toForm(c: QuoteConfig) {
     types: c.types.join("\n"),
     maxDiscountPct: String(c.maxDiscountPct),
     validityDays: String(c.validityDays),
+    manualByDefault: c.manualByDefault ? "1" : "",
     split0: String(c.defaultSplit[0]),
     split1: String(c.defaultSplit[1]),
     split2: String(c.defaultSplit[2]),

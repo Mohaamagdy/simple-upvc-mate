@@ -6,7 +6,7 @@
  */
 import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./types";
-import { MIX, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { MIX, fmtArea, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
 import { layoutOf, straightOf } from "./window-shape";
@@ -281,8 +281,9 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   const cfg = quoteConfig(s.company);
   const c = s.customers.find((x) => x.id === order.customerId);
   const tot = quoteTotals(q);
-  const m3 = (n: number) => n.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-  const mm = (n: number) => String(Math.round(n));
+  const m3 = (n: number) => fmtArea(n, lang);
+  // Sizes on the quotation are in metres (1.80); they are typed and drawn in mm.
+  const mm = (n: number) => (Math.round(n) / 1000).toFixed(2);
   const yes = (b: boolean) => (b ? "✓" : "—");
   const glassWord = (l: { glass?: string }) => glassWordOf(t, l.glass);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -394,7 +395,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   <table>
     <thead><tr>
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th>
-      <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("windowType"))}</th>
+      <th>${esc(tq.widthMetres)}</th><th>${esc(tq.heightMetres)}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
       <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th>${handles ? `<th>${esc(tq.handle)}</th>` : ""}<th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}

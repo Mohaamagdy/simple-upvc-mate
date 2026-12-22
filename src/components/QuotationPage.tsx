@@ -13,7 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { EXTRA_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { lineArea, lineTotal, quoteInMm, quoteTotals } from "@/lib/quote";
+import { fmtArea, lineArea, lineTotal, quoteInMm, quoteTotals } from "@/lib/quote";
 import { useStore } from "@/lib/store";
 import type { Order } from "@/lib/types";
 
@@ -106,7 +106,7 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
                       <td className="p-2">{l.type}</td>
                       <td className="p-2 tabular-nums" dir="ltr">{l.width}×{l.height}</td>
                       <td className="p-2 tabular-nums">{l.count}</td>
-                      <td className="p-2 tabular-nums">{lineArea(l)}</td>
+                      <td className="p-2 tabular-nums">{fmtArea(lineArea(l))}</td>
                       <td className="p-2 tabular-nums">{fmtMoney(l.price)}</td>
                       <td className="p-2 tabular-nums font-medium">{fmtMoney(lineTotal(l))}</td>
                     </tr>
@@ -115,10 +115,10 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
               </table>
             </div>
             <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
-              <span>{totals.count} {t("itemsShort")} · {totals.area} m²</span>
+              <span>{totals.count} {t("itemsShort")} · {fmtArea(totals.area)} m²</span>
               {totals.extras.map((x) => (
                 <span key={`${x.kind}-${x.unitPrice}`} data-quote-extra={x.kind}>
-                  {tq(EXTRA_KEY[x.kind])} ({x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
+                  {tq(EXTRA_KEY[x.kind])} ({x.unit === "m2" ? fmtArea(x.qty) : x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
                 </span>
               ))}
               {totals.discount > 0 && <span>{t("discount")}: {fmtMoney(totals.discount)}</span>}

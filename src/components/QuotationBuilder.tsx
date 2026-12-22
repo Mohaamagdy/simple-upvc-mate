@@ -20,7 +20,9 @@ import {
   lineExtras,
   addDays,
   defaultListFor,
+  fmtArea,
   groupsOf,
+  isSashType,
   lineArea,
   lineTotal,
   lineTurns,
@@ -76,6 +78,8 @@ const MANUAL = "manual";
 /** Re-price a line from its list; without a list only the georgian rule applies. */
 function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   if (l.glass !== "double") l = { ...l, georgian: false };
+  // m² typed by hand only on a sash-in-sash line of a quotation without a price list.
+  if (l.areaOverride !== undefined && !(manual && isSashType(cfg, l.type))) l = { ...l, areaOverride: undefined };
   // دوران is priced from the list even without list prices per m².
   l = { ...l, turnPrice: listTurnPrice(cfg, l) };
   // Plissé and jumbo handles are separate items, priced from the list. By hand
@@ -112,7 +116,8 @@ function normalize(cfg: QuoteConfig, q: Quote): Quote {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const m = l.mesh as any;
     const mesh: MeshType = m === true ? "fixed" : m === false || m == null ? "none" : m;
-    return { ...l, mesh, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
+    // Saved again from here, m² is rounded to 2 decimals (confirmed quotations are not edited here).
+    return { ...l, mesh, area2dp: true, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
   });
   const profile = q.profile ?? (same(lines.map((l) => l.profile)) ? (lines[0]?.profile ?? "") : MIX);
   const profileColor = q.profileColor ?? (same(lines.map((l) => l.profileColor)) ? (lines[0]?.profileColor ?? "") : MIX);
@@ -246,8 +251,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const openShape = (i: number) => (shapesLocked ? toast.error(t("drawingsLocked")) : setShapeIdx(i));
 
   const blank = (from: string): Quote => {
-    const first = newLine(cfg, 1);
+    const listed = newLine(cfg, 1);
+    // Price lists page: new quotations may start with no list (every price typed by hand).
+    const first = cfg.manualByDefault ? { ...reprice(cfg, listed, true), price: 0 } : listed;
     return {
+      manual: cfg.manualByDefault ? true : undefined,
       lines: [first],
       profile: first.profile,
       profileColor: first.profileColor,
@@ -614,6 +622,32 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       )}
     </div>
   );
+  /**
+   * The line's m²: shown, or on a sash-in-sash line of a quotation without a price
+   * list typed by hand (for all its windows; empty = width × height again).
+   */
+  const areaField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) =>
+    manual && isSashType(cfg, l.type) ? (
+      <input
+        data-qarea={i}
+        className={`${cell} ${h} inline-block w-20 text-foreground`}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step="0.01"
+        title={tq("areaByHand")}
+        aria-label={tq("areaByHand")}
+        value={l.areaOverride ? lineArea(l) : ""}
+        placeholder={fmtArea(lineArea({ ...l, areaOverride: undefined }))}
+        onKeyDown={k}
+        onChange={(e) => {
+          const v = num(e.target.value);
+          patchLine(i, { areaOverride: v > 0 && l.count > 0 ? v / l.count : undefined });
+        }}
+      />
+    ) : (
+      fmtArea(lineArea(l))
+    );
   /** Under a line's total: what it adds as separate items (plissé, handles). */
   const extrasNote = (l: QuoteLine, i: number) =>
     lineExtras(l) > 0 && (
@@ -676,7 +710,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <td className="p-1"><NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} /></td>
         <td className="p-1">{handleField(l, i, "", k)}</td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
-        <td className="p-1 tabular-nums text-muted-foreground">{lineArea(l)}</td>
+        <td className="p-1 tabular-nums text-muted-foreground">{areaField(l, i, "", k)}</td>
         <td className="p-1">
           <div className="flex items-center gap-1">
             <input
@@ -832,7 +866,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             </div>
           </label>
           <div className="pb-2 text-end">
-            <div className="text-[11px] text-muted-foreground">{lineArea(l)} {t("sqm")}</div>
+            <div className="text-[11px] text-muted-foreground">{areaField(l, i, "h-8 w-20")} {t("sqm")}</div>
             <div data-qtotal={i} className="font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</div>
             {lineTurns(l) > 0 && (
               <div data-qturns={i} className="text-[11px] text-muted-foreground">
@@ -901,7 +935,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </>
       )}
       <div className="flex justify-between border-t border-border pt-2 text-sm font-semibold">
-        <span>{totals.count} · {totals.area} {t("sqm")}</span>
+        <span>{totals.count} · {fmtArea(totals.area)} {t("sqm")}</span>
         <span className="tabular-nums">{fmtMoney(totals.linesTotal)}</span>
       </div>
     </div>
@@ -1133,7 +1167,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 )}
               </td>
               <td className="p-1 tabular-nums">{totals.count}</td>
-              <td className="p-1 tabular-nums">{totals.area}</td>
+              <td className="p-1 tabular-nums">{fmtArea(totals.area)}</td>
               <td />
               <td className="p-1 text-end tabular-nums">{fmtMoney(totals.linesTotal)}</td>
               <td />
@@ -1163,7 +1197,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 <tr key={`${x.kind}-${x.unitPrice}`} className="border-t border-border" data-quote-extra={x.kind}>
                   <td className="p-1">{tq(EXTRA_KEY[x.kind])}</td>
                   <td className="p-1 tabular-nums">{t("poz")} {x.pozs.join("، ")}</td>
-                  <td className="p-1 tabular-nums">{x.qty}</td>
+                  <td className="p-1 tabular-nums">{x.unit === "m2" ? fmtArea(x.qty) : x.qty}</td>
                   <td className="p-1">{tq(x.unit === "m2" ? "unitM2" : "unitPiece")}</td>
                   <td className="p-1">
                     {manual ? (
@@ -1233,7 +1267,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <Textarea rows={5} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
         <div className="card-surface min-w-[260px] space-y-1 p-4 text-sm">
-          <div className="flex justify-between gap-6"><span>{t("totalArea")}</span><b className="tabular-nums">{totals.area} {t("sqm")}</b></div>
+          <div className="flex justify-between gap-6"><span>{t("totalArea")}</span><b className="tabular-nums">{fmtArea(totals.area)} {t("sqm")}</b></div>
           <div className="flex justify-between gap-6"><span>{t("count")}</span><b className="tabular-nums">{totals.count}</b></div>
           <div className="flex justify-between gap-6"><span>{totals.extrasTotal > 0 ? tq("windowsTotal") : t("unitsTotal")}</span><b className="tabular-nums">{fmtMoney(totals.linesTotal)}</b></div>
           {totals.extrasTotal > 0 && (
