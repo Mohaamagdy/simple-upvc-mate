@@ -146,7 +146,8 @@ function LangSync() {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   // The customer's drawings approval page (0067) opens with no sign-in and none of the app around it.
-  const isPublic = useRouterState({ select: (st) => st.location.pathname.startsWith("/approve/") });
+  // Its short link (/a/…, 0076) opens the same page.
+  const isPublic = useRouterState({ select: (st) => /^\/(approve|a)\//.test(st.location.pathname) });
   if (isPublic) {
     return (
       <QueryClientProvider client={queryClient}>

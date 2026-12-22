@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { BadgeCheck, MessageSquareWarning, TriangleAlert } from "lucide-react";
 import { getDrawingShare, respondDrawingShare, type PublicDrawingShare } from "@/lib/db";
@@ -8,6 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { fmtDate } from "@/lib/format";
+import { HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "@/lib/i18n-quote";
+import { hasHandle } from "@/lib/quote";
+import type { QuoteLine } from "@/lib/types";
 
 /**
  * The customer's page (0067): the drawings of one job, opened from a link sent
@@ -49,10 +52,30 @@ const T = {
   locked: "اللينك اتقفل بعد محاولات غلط كتير. اطلب لينك جديد من مسؤول المبيعات.",
   notFound: "اللينك ده مش صحيح.",
   failed: "حصلت مشكلة، جرب تاني.",
+  glass: "الزجاج",
+  mesh: "السلك",
+  turn: "الدوران",
+  handle: "الأوكرة",
+  georgian: "جورجيان",
+  glassWord: { single: "سنجل", double: "دبل", panel: "بانل" } as Record<string, string>,
 };
 
-function ApprovePage() {
-  const { token } = Route.useParams();
+/** What the drawing sheet says about a window (glass, mesh, دوران, georgian, handle), with no prices. */
+function specOf(l: QuoteLine): [string, string][] {
+  const q = QUOTE_T.ar;
+  const out: [string, string][] = [];
+  const glass = l.glass === "panel" ? T.glassWord.panel : `${T.glassWord[l.glass] ?? ""} ${l.glassColor ?? ""}`.trim();
+  if (glass) out.push([T.glass, l.glass === "double" && l.georgian ? `${glass} · ${T.georgian}` : glass]);
+  const mesh = l.mesh as string | boolean | undefined;
+  if (mesh && mesh !== "none") out.push([T.mesh, mesh === true ? q.meshFixed : (q[MESH_KEY[mesh as keyof typeof MESH_KEY]] ?? String(mesh))]);
+  if (l.turn === "fixed" || l.turn === "moving") out.push([T.turn, q[TURN_KEY[l.turn]]]);
+  if (hasHandle(l.handle)) out.push([T.handle, `${q[HANDLE_KEY[l.handle]]}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}`]);
+  return out;
+}
+
+export function ApprovePage() {
+  // Read loosely: the same page serves /approve/$token and its short link /a/$token.
+  const { token = "" } = useParams({ strict: false }) as { token?: string };
   const [data, setData] = useState<PublicDrawingShare | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [mode, setMode] = useState<"view" | "approve" | "changes">("view");
@@ -158,6 +181,16 @@ function ApprovePage() {
             <div className="flex justify-center rounded bg-white p-1">
               <WindowDrawing line={l} boxW={260} boxH={260} />
             </div>
+            {specOf(l).length > 0 && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm" data-approve-spec>
+                {specOf(l).map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-muted-foreground">{k}</dt>
+                    <dd className="font-medium">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
             {l.notes && <div className="rounded bg-sky-50 px-1.5 py-1 text-xs text-sky-800">{l.notes}</div>}
           </div>
         ))}

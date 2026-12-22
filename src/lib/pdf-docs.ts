@@ -330,13 +330,19 @@ function texts(lang: Lang): PdfTexts {
   return { preparing: q.pdfPreparing, failed: q.pdfFailed, shareNow: q.pdfShareNow, ready: q.pdfReady, downloadedWa: q.pdfDownloadedWa };
 }
 
+/** File name: the customer's name first, then what it is and the job number (characters files cannot hold removed). */
+function fileNameOf(s: AppState, order: Order, what: string): string {
+  const customer = (s.customers.find((c) => c.id === order.customerId)?.name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim();
+  return `${customer ? `${customer} - ` : ""}${what} ${order.number}.pdf`;
+}
+
 function phoneOf(s: AppState, order: Order): string | null {
   return s.customers.find((c) => c.id === order.customerId)?.mobile || null;
 }
 
 export function quotePdfJob(s: AppState, order: Order, t: T, lang: Lang, mode: QuotePrintMode): PdfJob {
   const q = QUOTE_T[lang];
-  const name = `${q.pdfQuoteName} ${order.number}${mode === "average" ? ` ${q.pdfAverageSuffix}` : ""}.pdf`;
+  const name = fileNameOf(s, order, `${q.pdfQuoteName}${mode === "average" ? ` ${q.pdfAverageSuffix}` : ""}`);
   return {
     kind: "quote",
     html: () => quotationHtml(s, order, t, lang, mode),
@@ -352,7 +358,7 @@ export function drawingsPdfJob(s: AppState, order: Order, t: T, lang: Lang): Pdf
   return {
     kind: "drawings",
     html: () => drawingsHtml(s, order, t, lang),
-    fileName: `${q.pdfDrawingsName} ${order.number}.pdf`,
+    fileName: fileNameOf(s, order, q.pdfDrawingsName),
     message: `${q.pdfDrawingsMsg} ${order.number} - ${brandName(lang)}`,
     phone: phoneOf(s, order),
     texts: texts(lang),

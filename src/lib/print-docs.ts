@@ -427,7 +427,8 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   </div>
   <div class="logos">${[...profileMarks, ...[LOGO_VORNE, LOGO_SAINT_GOBAIN].map((src) => `<img src="${src}" alt="" />`)].join("")}</div>
 </div>`;
-  return page(lang, `${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape");
+  // Saved as PDF from the browser, the title is the file name: the customer's name first.
+  return page(lang, `${c?.name ? `${c.name} - ` : ""}${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape");
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +510,7 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
 <html lang="${lang}" dir="${rtl ? "rtl" : "ltr"}">
 <head>
 <meta charset="utf-8" />
-<title>${esc(tq.drawings)} ${esc(order.number)}</title>
+<title>${c?.name ? `${esc(c.name)} - ` : ""}${esc(tq.drawings)} ${esc(order.number)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
 <style>
 /* A page a little smaller than A4 inside fixed margins: browsers that add

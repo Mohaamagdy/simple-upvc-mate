@@ -225,7 +225,8 @@ export function SendApprovalButton({ order, className, short }: { order: Order; 
     setBusy(true);
     try {
       const token = await createDrawingShare(order.id);
-      const url = `${approvalOrigin()}/approve/${token}`;
+      // Short link (0076): /a/ and a 10-letter code; older /approve/ links still open.
+      const url = `${approvalOrigin()}/a/${token}`;
       const text = tq(toReferrer ? "approvalMessageReferrer" : "approvalMessage")
         .replace("{referrer}", referrer?.name ?? "")
         .replace("{name}", customer?.name ?? "")
