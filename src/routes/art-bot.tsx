@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Bot, Camera, ClipboardList, Ruler, FileText, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { Bot, Camera, ClipboardList, ClipboardPaste, Ruler, FileText, FilePlus2, Loader2, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
@@ -20,6 +20,8 @@ import {
   readQuoteLines,
   setHandoff,
   shrinkImage,
+  clipboardImage,
+  pastedImage,
   toDrafts,
   toHeader,
   type DraftHeader,
@@ -189,13 +191,25 @@ function ArtBotPage() {
     );
   }
 
-  const pickFile = async (file?: File) => {
+  const pickFile = async (file?: File | null) => {
     if (!file) return;
     try {
       setImage({ ...(await shrinkImage(file)), mode: photoMode.current });
     } catch {
       toast.error(tq("aiErrFailed"));
     }
+  };
+  /** A pasted picture is read as a sheet / quotation, not an opening to measure. */
+  const pastePicture = async (file?: File | null) => {
+    photoMode.current = "sheet";
+    await pickFile(file);
+  };
+  const pasteFromClipboard = async () => {
+    setPicking(false);
+    const got = await clipboardImage();
+    if (got === "none") toast.error(tq("pasteNoImage"));
+    else if (got === "blocked") toast.error(tq("pasteBlocked"));
+    else await pastePicture(got);
   };
 
   /** A sales follow-up or an agenda question becomes its card. */
@@ -730,6 +744,18 @@ function ArtBotPage() {
                     </span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  data-pick="paste"
+                  className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-start hover:bg-muted"
+                  onClick={() => void pasteFromClipboard()}
+                >
+                  <ClipboardPaste className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <span>
+                    <span className="block text-sm font-medium">{tq("pastePhoto")}</span>
+                    <span className="block text-[11px] leading-snug text-muted-foreground">{tq("pastePhotoHint")}</span>
+                  </span>
+                </button>
               </div>
             )}
           </div>
@@ -748,6 +774,12 @@ function ArtBotPage() {
             rows={1}
             value={text}
             placeholder={tq("botPlaceholder")}
+            onPaste={(e) => {
+              const file = pastedImage(e.clipboardData);
+              if (!file) return;
+              e.preventDefault();
+              void pastePicture(file);
+            }}
             onChange={(e) => {
               setText(e.target.value);
               gather.touch();

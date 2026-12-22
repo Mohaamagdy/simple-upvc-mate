@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
+import { Camera, ClipboardPaste, Loader2, Mic, Sparkles, Square, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
@@ -15,6 +15,8 @@ import {
   profileColorsOf,
   readQuoteLines,
   shrinkImage,
+  clipboardImage,
+  pastedImage,
   toDrafts,
   toHeader,
   type AiError,
@@ -698,13 +700,19 @@ export function QuoteAiImport({
     onOpenChange(v);
   };
 
-  const pickFile = async (file?: File) => {
+  const pickFile = async (file?: File | null) => {
     if (!file) return;
     try {
       setImage(await shrinkImage(file));
     } catch {
       toast.error(tq("aiErrFailed"));
     }
+  };
+  const pasteFromClipboard = async () => {
+    const got = await clipboardImage();
+    if (got === "none") toast.error(tq("pasteNoImage"));
+    else if (got === "blocked") toast.error(tq("pasteBlocked"));
+    else await pickFile(got);
   };
 
   const read = async () => {
@@ -768,6 +776,12 @@ export function QuoteAiImport({
               dir="auto"
               value={text}
               placeholder={tq("aiTextPh")}
+              onPaste={(e) => {
+                const file = pastedImage(e.clipboardData);
+                if (!file) return;
+                e.preventDefault();
+                void pickFile(file);
+              }}
               onChange={(e) => setText(e.target.value)}
               disabled={busy}
             />
@@ -800,9 +814,14 @@ export function QuoteAiImport({
                 </button>
               </div>
             ) : (
-              <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
-                <Camera className="h-4 w-4 me-1" /> {tq("aiPhoto")}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
+                  <Camera className="h-4 w-4 me-1" /> {tq("aiPhoto")}
+                </Button>
+                <Button type="button" variant="outline" data-paste-photo onClick={() => void pasteFromClipboard()} disabled={busy}>
+                  <ClipboardPaste className="h-4 w-4 me-1" /> {tq("pastePhoto")}
+                </Button>
+              </div>
             )}
             <p className="text-xs text-muted-foreground">{tq("aiPrivacy")}</p>
             <div className="flex justify-end gap-2">

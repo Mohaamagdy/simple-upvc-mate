@@ -365,6 +365,33 @@ export async function shrinkImage(file: File): Promise<{ data: string; mimeType:
   return { data: preview.split(",")[1], mimeType: "image/jpeg", preview };
 }
 
+/** The first picture in a paste (a copied WhatsApp photo or screenshot), else null: text pastes stay text. */
+export function pastedImage(data: DataTransfer | null | undefined): File | null {
+  // Copied text that also carries a picture (from Word, a web page) is pasted as text.
+  if (data?.getData("text/plain").trim()) return null;
+  for (const item of Array.from(data?.items ?? [])) {
+    if (item.kind === "file" && item.type.startsWith("image/")) return item.getAsFile();
+  }
+  return null;
+}
+
+/**
+ * The picture last copied, read on a tap (phones whose keyboard pastes no
+ * pictures). The browser may ask once to allow it.
+ */
+export async function clipboardImage(): Promise<File | "none" | "blocked"> {
+  if (!navigator.clipboard?.read) return "blocked";
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith("image/"));
+      if (type) return new File([await item.getType(type)], "pasted", { type });
+    }
+    return "none";
+  } catch {
+    return "blocked";
+  }
+}
+
 /** Art Bot is for everyone but technicians, unless a partner switched it off for the user (0036). */
 export const canUseAi = (p: Profile | null | undefined) => !!p && p.role !== "technician" && p.ai_enabled !== false;
 
