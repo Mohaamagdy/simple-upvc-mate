@@ -294,10 +294,12 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   const mixP = profile === MIX;
   const grouped = mixP || profileColor === MIX;
   const avg = mode === "average";
-  const COLS = avg ? 13 : 15;
+  // The handle column prints only when some window has a jumbo / super jumbo handle; a normal one stays blank.
+  const handles = q.lines.some((l) => hasHandle(l.handle));
+  const COLS = (avg ? 12 : 14) + (handles ? 1 : 0);
   // A jumbo / super jumbo handle, × how many per window when more than one.
   const handleText = (l: (typeof q.lines)[number]) =>
-    hasHandle(l.handle) ? `${QUOTE_T[lang][HANDLE_KEY[l.handle]]}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}` : "—";
+    hasHandle(l.handle) ? `${QUOTE_T[lang][HANDLE_KEY[l.handle]]}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}` : "";
   const turnText = (x: unknown) => (x === "fixed" || x === "moving" ? QUOTE_T[lang][TURN_KEY[x]] : "—");
   const tq = QUOTE_T[lang];
 
@@ -313,7 +315,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     <td class="n">${l.glass === "double" ? yes(l.georgian) : "—"}</td>
     <td class="n">${esc(meshText(l.mesh))}</td>
     <td class="n">${esc(turnText(l.turn))}</td>
-    <td class="n">${esc(handleText(l))}</td>
+    ${handles ? `<td class="n">${esc(handleText(l))}</td>` : ""}
     <td class="n">${l.count}</td>
     <td class="n">${m3(lineArea(l))}</td>
     ${avg ? "" : `<td class="n">${esc(money(l.price, lang))}</td>
@@ -394,12 +396,12 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th>
       <th>${esc(t("widthM"))}</th><th>${esc(t("heightM"))}</th><th>${esc(t("windowType"))}</th>
       <th>${esc(t("glass"))}</th><th>${esc(t("glassColor"))}</th><th>${esc(t("georgian"))}</th>
-      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th><th>${esc(tq.handle)}</th><th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
+      <th>${esc(t("mesh"))}</th><th>${esc(QUOTE_T[lang].turn)}</th>${handles ? `<th>${esc(tq.handle)}</th>` : ""}<th>${esc(t("count"))}</th><th>${esc(t("area"))}</th>
       ${avg ? "" : `<th>${esc(t("pricePerM2"))}</th><th>${esc(t("lineTotal"))}</th>`}
     </tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr>
-      <td colspan="11">${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
+      <td colspan="${handles ? 11 : 10}">${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
       ${avg ? "" : `<td></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
   </table>
