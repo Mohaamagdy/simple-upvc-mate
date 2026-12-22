@@ -133,8 +133,8 @@ const W = {
   ar: {
     receipt: "إيصال استلام نقدية رقم",
     gotFrom: "استلمنا من",
-    forOrder: "عن طلب",
-    orderLeft: "المتبقي على الطلب",
+    forOrder: "عن تعاقد",
+    orderLeft: "المتبقي على التعاقد",
     supplier: "إذن صرف لمورد رقم",
     paidTo: "دفعنا لـ",
     supplierLeft: "المتبقي لكم بعد الدفعة دي",

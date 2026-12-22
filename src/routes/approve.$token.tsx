@@ -26,7 +26,7 @@ export const Route = createFileRoute("/approve/$token")({
 const T = {
   loading: "جاري التحميل...",
   title: "مراجعة رسومات الشبابيك",
-  job: "طلب رقم",
+  job: "تعاقد رقم",
   hello: "أهلاً",
   intro: "دي رسومات الشبابيك بتاعتك. راجع المقاسات والأشكال كويس، وبعدها وافق عليها أو اطلب تعديل.",
   count: "العدد",

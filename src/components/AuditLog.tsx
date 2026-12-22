@@ -37,7 +37,7 @@ const PAGE = 50;
 const ALL = "__all__";
 
 const TABLES: Record<string, { ar: string; en: string }> = {
-  orders: { ar: "الطلبات", en: "Orders" },
+  orders: { ar: "التعاقدات", en: "Orders" },
   payments: { ar: "تحصيلات العملاء", en: "Customer payments" },
   expenses: { ar: "المصروفات", en: "Expenses" },
   other_income: { ar: "إيرادات أخرى", en: "Other income" },
@@ -67,7 +67,7 @@ const FIELDS: Record<string, { ar: string; en: string }> = {
   note: { ar: "ملاحظة", en: "Note" },
   notes: { ar: "ملاحظات", en: "Notes" },
   name: { ar: "الاسم", en: "Name" },
-  number: { ar: "رقم الطلب", en: "Order #" },
+  number: { ar: "رقم التعاقد", en: "Order #" },
   quantity: { ar: "الكمية", en: "Quantity" },
   account_id: { ar: "الحساب", en: "Account" },
   salary: { ar: "المرتب", en: "Salary" },
