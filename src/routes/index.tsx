@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { receivablesAging } from "@/lib/aging";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useStore } from "@/lib/store";
 import { useLang, useT } from "@/lib/i18n";
 import { DASH_T } from "@/lib/i18n-dash";
@@ -74,8 +74,17 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
     return [...fromLinks, ...fromJobs].filter((x) => !!x.order);
   }, [s.drawingShares, s.orders]);
 
+  // Trial look for this page only: glass cards, buttons and the active menu
+  // item (styles.css, "Dashboard glass"). Leaving the page puts it back.
+  useEffect(() => {
+    document.documentElement.dataset.dashGlass = "1";
+    return () => {
+      delete document.documentElement.dataset.dashGlass;
+    };
+  }, []);
+
   return (
-    <div>
+    <div className="dash-glass">
       <PageHeader title={t("dashboard")} />
 
       {isPartner && staffApprovals.length > 0 && (
@@ -179,7 +188,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <div className="card-surface p-4 lg:col-span-2">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-semibold">{t("recentOrders")}</h2>
-            <Link to="/orders" className="text-xs text-primary">
+            <Link to="/orders" className="text-xs text-primary" data-dash-more>
               {t("view")} →
             </Link>
           </div>
@@ -220,7 +229,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <div className="card-surface p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-semibold">{t("recentPayments")}</h2>
-            <Link to="/treasury" className="text-xs text-primary">
+            <Link to="/treasury" className="text-xs text-primary" data-dash-more>
               {t("treasury")} →
             </Link>
           </div>

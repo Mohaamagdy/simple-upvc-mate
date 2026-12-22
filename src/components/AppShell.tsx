@@ -376,6 +376,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       to={it.to}
                       onClick={() => setOpen(false)}
                       title={small ? t(it.key) : undefined}
+                      data-nav-active={active ? "" : undefined}
                       className={cn(
                         "relative flex items-center gap-3 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
                         small && "lg:justify-center lg:px-0 lg:py-2",
@@ -432,7 +433,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="hidden sm:inline-flex bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5"
                 asChild
               >
-                <Link to="/quotations" hash="new">
+                <Link to="/quotations" hash="new" data-glass-btn="gold">
                   <Plus className="h-4 w-4" />
                   {lang === "ar" ? "عرض سعر جديد" : "New Quotation"}
                 </Link>
