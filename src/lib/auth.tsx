@@ -9,6 +9,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured, needsOwnDatabase, type Profile } from "./supabase";
 import { refreshAll } from "./db";
+import { startAutoRefresh } from "./auto-refresh";
 import { BRAND, BRAND_LOGIN_BG_URL, BRAND_LOGIN_DOMAIN, BRAND_LOGO_URL } from "./brand";
 import defaultLoginBg from "@/assets/login-bg.jpg";
 import defaultLogoFull from "@/assets/logo-full-dark.png";
@@ -111,6 +112,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!session?.user) return;
     refreshAll().catch((e) => console.error("Failed to load data", e));
+    // Then keep it fresh: on coming back to the app and every 2 minutes on screen.
+    return startAutoRefresh(refreshAll);
   }, [session?.user?.id]);
 
   const signOut = async () => {

@@ -608,6 +608,10 @@ export interface Forecast {
   unbudgetedCount: number;
   /** For context: what the workshop currently holds. */
   cashNow: number;
+  /** Unpaid supplier bills: cash that still has to go out. */
+  suppliersDue: number;
+  /** Payroll months not paid yet (net of advance installments). */
+  salariesDue: number;
   projectedCash: number;
 }
 
@@ -651,15 +655,23 @@ export function cashForecast(s: AppState): Forecast {
   const toCollect = rows.reduce((a, r) => a + r.toCollect, 0);
   const materialToSpend = rows.reduce((a, r) => a + r.materialToSpend, 0);
   const cashNow = totalPosition(s, accountBalances(s));
+  // Money already owed out: bills not paid yet and salaries not paid yet.
+  // A bill bought for a job already lowered that job's materialToSpend, and the
+  // cash has not left yet, so taking it here is not counting it twice.
+  const suppliersDue = s.purchases.reduce((a, p) => a + Math.max(0, p.total - p.paid), 0);
+  const salariesDue = s.payroll.filter((r) => !r.paidAt).reduce((a, r) => a + Math.max(0, payrollNet(r)), 0);
+  const netExpected = toCollect - materialToSpend - suppliersDue - salariesDue;
 
   return {
     rows: rows.sort((a, b) => b.netExpected - a.netExpected),
     toCollect,
     materialToSpend,
-    netExpected: toCollect - materialToSpend,
+    netExpected,
     unbudgetedCount: rows.filter((r) => r.unbudgeted).length,
     cashNow,
-    projectedCash: cashNow + toCollect - materialToSpend,
+    suppliersDue,
+    salariesDue,
+    projectedCash: cashNow + netExpected,
   };
 }
 

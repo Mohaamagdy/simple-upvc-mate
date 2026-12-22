@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { fmtDate, fmtMoney, startOfMonth } from "@/lib/format";
-import { cashForecast, equitySnapshot, profitAndLoss } from "@/lib/finance";
+import { cashForecast, equitySnapshot, inPeriod, pendingJobLines, profitAndLoss } from "@/lib/finance";
 import { isDelayed } from "@/lib/production";
 import { PageHeader, StatCard, EmptyState } from "@/components/ui-bits";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -42,6 +42,14 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
     (o) => o.status === "in_production",
   ).length;
   const installations = s.orders.filter((o) => o.status === "installing").length;
+  // Signed but not started yet: shown under "in production" so 0 there is not a surprise.
+  const approvedWaiting = s.orders.filter((o) => o.status === "approved").length;
+  // Bills for a job with no contract linked yet count as cost the day bought.
+  // Same rule as the cost figure above, so the two always agree.
+  const unlinkedCost = useMemo(
+    () => pendingJobLines(s).filter((l) => inPeriod(l.date, period)).reduce((a, l) => a + l.cost, 0),
+    [s, period],
+  );
   const delayedCount = s.orders.filter(isDelayed).length;
 
   const recentOrders = [...s.orders]
@@ -108,6 +116,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <StatCard
           label={t("cogs")}
           value={fmtMoney(pl.cogs)}
+          hint={unlinkedCost > 0.005 ? `${t("unlinkedBills")}: ${fmtMoney(unlinkedCost)}` : undefined}
           tone="info"
         />
         <StatCard
@@ -124,7 +133,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <StatCard
           label={t("projectedCash")}
           value={fmtMoney(fc.projectedCash)}
-          hint={t("forecast")}
+          hint={fc.unbudgetedCount > 0 ? `${t("forecastAfterDues")} · ${fc.unbudgetedCount} ${t("noCostJobs")}` : t("forecastAfterDues")}
           tone="info"
         />
         <StatCard
@@ -144,7 +153,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
         <StatCard
           label={t("ordersInProduction")}
           value={String(ordersInProduction)}
-          hint={`${installations} ${t("installationsInProgress")}`}
+          hint={`${installations} ${t("installationsInProgress")}${approvedWaiting > 0 ? ` · ${approvedWaiting} ${t("approvedWaiting")}` : ""}`}
         />
       </div>
 

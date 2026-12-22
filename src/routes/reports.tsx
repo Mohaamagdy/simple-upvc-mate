@@ -287,6 +287,8 @@ function Reports() {
         [t("cashNow"), fc.cashNow],
         [t("toCollect"), fc.toCollect],
         [t("materialToSpend"), fc.materialToSpend],
+        [t("payables"), fc.suppliersDue],
+        [t("unpaidSalaries"), fc.salariesDue],
         [t("netExpected"), fc.netExpected],
         [t("projectedCash"), fc.projectedCash],
       ],
@@ -930,7 +932,7 @@ function Reports() {
         <>
       {/* ---- Cash forecast from the order book ---- */}
       <h2 className="mt-8 mb-3 font-semibold">{t("forecast")}</h2>
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
         <StatCard label={t("cashNow")} value={fmtMoney(fc.cashNow)} />
         <StatCard label={t("toCollect")} value={fmtMoney(fc.toCollect)} tone="success" />
         <StatCard
@@ -938,6 +940,8 @@ function Reports() {
           value={fmtMoney(fc.materialToSpend)}
           tone="warning"
         />
+        <StatCard label={t("payables")} value={fmtMoney(fc.suppliersDue)} tone="warning" />
+        <StatCard label={t("unpaidSalaries")} value={fmtMoney(fc.salariesDue)} tone="warning" />
         <StatCard
           label={t("netExpected")}
           value={fmtMoney(fc.netExpected)}

@@ -615,6 +615,10 @@ const dict = rebrandStrings({
     materialToSpend: "خامات متبقية للشراء",
     netExpected: "الصافي المتوقع",
     projectedCash: "السيولة المتوقعة",
+    forecastAfterDues: "بعد مستحقات الموردين والمرتبات",
+    noCostJobs: "تعاقد من غير تكلفة متوقعة",
+    approvedWaiting: "معتمد مستني الإنتاج",
+    unlinkedBills: "منها فواتير مش متربطة بتعاقد",
     cashNow: "السيولة الحالية",
     unbudgetedJobs: "تعاقدات بدون تكلفة خامات متوقعة",
     unbudgetedHint:
@@ -1969,6 +1973,10 @@ const dict = rebrandStrings({
     materialToSpend: "Materials still to buy",
     netExpected: "Net expected",
     projectedCash: "Projected cash",
+    forecastAfterDues: "After supplier dues and salaries",
+    noCostJobs: "jobs with no expected cost",
+    approvedWaiting: "approved, waiting for production",
+    unlinkedBills: "of it bills not linked to a job",
     cashNow: "Cash now",
     unbudgetedJobs: "Jobs with no expected material cost",
     unbudgetedHint:
