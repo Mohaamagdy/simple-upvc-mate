@@ -9,17 +9,20 @@ import {
   casementHinges,
   SASH_RANGE,
   cleanShape,
-  defaultInner,
   fanCellWidth,
   familyOf,
   georgianCrossings,
   georgianOf,
   GEORGIAN_MAX,
+  hasShape,
+  innerPartH,
+  innerPartOf,
   layoutOf,
   roundPanelH,
   shapeOf,
   shapeProblems,
   type FixedPanel,
+  type InnerPart,
   type SidePanel,
   type WindowShape,
 } from "@/lib/window-shape";
@@ -71,7 +74,7 @@ export function WindowThumb({ line, onClick, size = 34 }: { line: QuoteLine; onC
       style={{ width: size + 6, height: size + 6 }}
     >
       {line.width > 0 && line.height > 0 ? <WindowDrawing line={line} compact boxW={size} boxH={size} /> : <span className="text-[10px] text-muted-foreground">{QUOTE_T[lang].shapeBtn}</span>}
-      {problems.length > 0 && line.shape && <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-500" />}
+      {problems.length > 0 && hasShape(line) && <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-500" />}
     </button>
   );
 }
@@ -338,7 +341,7 @@ function PanelEditor({
   );
 }
 
-/** Edit one line's shape. `onSave(undefined)` clears it. Read-only shows the drawing only. */
+/** Edit one line's shape. `onSave(undefined)` (or a shape that is not set) clears it. Read-only shows the drawing only. */
 export function WindowShapeDialog({
   line,
   open,
@@ -373,6 +376,7 @@ export function WindowShapeDialog({
   // Tilt sashes one above the other (the usual) share the opening's height.
   const stacked = fam === "tilt" && n > 1 && !sh.sideBySide;
   const openH = layoutOf(draft).rows.filter((r) => r.cols.some((c) => c.pane.kind !== "fixed" && c.pane.kind !== "fan")).reduce((a, r) => a + r.h, 0);
+  const innerPart = innerPartOf(sh, openH);
   const heights = sh.heights?.length === n ? sh.heights : null;
   // Sashes (and a side column) a fixed panel can follow: none when tilt sashes are one above the other.
   const panelSashes = stacked ? 1 : n + (fam === "casement" && sh.side ? 1 : 0);
@@ -531,19 +535,31 @@ export function WindowShapeDialog({
                   </label>
                 )}
                 {fam === "sashInSash" && (
-                  <label className="flex flex-wrap items-center gap-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="w-28">{tq("shapeInner")}</span>
+                    <Seg
+                      name="inner"
+                      value={sh.inner ? ("" as InnerPart) : innerPart}
+                      options={[
+                        { v: "full" as const, label: tq("innerFull") },
+                        { v: "third" as const, label: tq("innerThird") },
+                        { v: "twoThirds" as const, label: tq("innerTwoThirds") },
+                      ]}
+                      onChange={(v) => set({ innerPart: v, inner: undefined })}
+                    />
                     <input
                       data-shape-inner
                       className={numIn}
                       type="number"
                       inputMode="numeric"
                       min={0}
-                      placeholder={String(defaultInner(openH))}
+                      aria-label={tq("shapeInner")}
+                      placeholder={String(innerPartH(innerPart, openH))}
                       value={sh.inner || ""}
-                      onChange={(e) => set({ inner: Number(e.target.value) || undefined })}
+                      onChange={(e) => set({ inner: Number(e.target.value) || undefined, innerPart: undefined })}
                     />
-                  </label>
+                    <span className="basis-full text-xs text-muted-foreground">{tq("shapeInnerHint")}</span>
+                  </div>
                 )}
                 {fam === "casement" && <SideEditor side={sh.side} onChange={(p) => set({ side: p })} tq={tq} />}
                 {fam === "casement" && (
@@ -590,7 +606,7 @@ export function WindowShapeDialog({
         </div>
         {!readOnly && (
           <DialogFooter className="gap-2 border-t px-4 py-3 sm:justify-between sm:px-6">
-            <Button type="button" variant="ghost" onClick={() => onSave(undefined)}>
+            <Button type="button" variant="ghost" onClick={() => onSave(cleanShape({ innerByHeight: line.shape?.innerByHeight }))}>
               {tq("shapeClear")}
             </Button>
             <Button type="button" data-shape-save onClick={() => onSave(cleanShape(sh))}>

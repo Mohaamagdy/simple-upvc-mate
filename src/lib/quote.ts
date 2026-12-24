@@ -1,5 +1,5 @@
 import type { CompanyInfo, GlassOption, HandleType, MeshExtra, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "./types";
-import { georgianCrossings } from "./window-shape";
+import { georgianCrossings, withInnerRule } from "./window-shape";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -662,7 +662,7 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
   l.price = l.listPrice;
   l.tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
   l.tiltTurnM2Price = listTiltTurnPrice(cfg, l);
-  return l;
+  return withInnerRule(l);
 }
 
 export function addDays(iso: string, days: number): string {

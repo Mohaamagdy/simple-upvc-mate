@@ -21,8 +21,20 @@ export interface WindowShape {
   sideBySide?: boolean;
   /** Tilt one above the other: one height per sash, top to bottom; must add up to the opening's height. */
   heights?: number[];
-  /** Sash in a sash: the small sash's height, from the window's top to the middle of its bar. */
+  /** Sash in a sash: the small sash's height typed by hand, from the window's top to the middle of its bar. Wins over innerPart. */
   inner?: number;
+  /** Sash in a sash: how much of the big sash the small one takes. Not set: see innerPartOf. */
+  innerPart?: InnerPart;
+  /**
+   * Sash in a sash: with nothing chosen, the small sash goes by the height (full
+   * up to INNER_FULL_MAX_MM, a third over that). Put on a line when it becomes
+   * one (withInnerRule). Lines saved before Dec 24 2026 don't have it and stay
+   * as they were drawn: two thirds, with only the words their notes were read
+   * for. It sits here because the customer's page is sent `shape` and no other new field.
+   */
+  innerByHeight?: boolean;
+  /** Nothing was saved in the shape editor (the shape only carries innerByHeight): the notes still say the shape. */
+  unset?: boolean;
   /** Casement / tilt-turn / sash-in-sash, one sash: the hinge side. Two sashes hinge on the outer sides. */
   hinge?: "left" | "right";
   /**
@@ -54,6 +66,9 @@ export interface WindowShape {
   /** Old form of a round fan (saved briefly): read as a fixed pane with the fan in it. */
   roundFan?: { size: number; v: "top" | "bottom"; side: "left" | "right" | "center" };
 }
+
+/** The small sash of a sash in a sash: the whole sash, its top third, or its top two thirds. */
+export type InnerPart = "full" | "third" | "twoThirds";
 
 /** Where a round fan hole sits in a pane's glass. */
 export interface RoundFan {
@@ -126,6 +141,8 @@ export interface Pane {
   meets?: boolean;
   /** Sash in a sash: the small sash's height, from the row's top to the middle of its bar (mm). */
   inner?: number;
+  /** Sash in a sash: the small sash takes the whole sash (no bar, no fixed glass under it). */
+  innerFull?: boolean;
   fan?: number;
   /** A round fan hole in this pane's glass. */
   hole?: RoundFan;
@@ -242,8 +259,8 @@ export function shapeProblems(l: LineLike): ShapeProblem[] {
     if (p.widths.length !== pn || Math.abs(p.widths.reduce((a, b) => a + (Number(b) || 0), 0) - l.width) > 1 || p.widths.some((w) => !(Number(w) > 0)))
       if (!out.includes("shapePanelWidthsSum")) out.push("shapePanelWidthsSum");
   }
-  if (!l.shape && l.notes && SHAPE_WORDS.test(l.notes) && !notesFound(l)) out.push("shapeNotesUnread");
-  if (!l.shape && fixedWithoutSize(l.notes, sh)) out.push("shapeFixedNoSize");
+  if (!hasShape(l) && l.notes && (SHAPE_WORDS.test(l.notes) || (fam === "sashInSash" && innerPartIn(l.notes))) && !notesFound(l)) out.push("shapeNotesUnread");
+  if (!hasShape(l) && fixedWithoutSize(l.notes, sh)) out.push("shapeFixedNoSize");
   return out;
 }
 
@@ -259,8 +276,18 @@ export function casementHinges(n: number, sh: WindowShape): ("left" | "right")[]
 /** Families whose sashes hinge on a side. */
 const HINGED: ShapeFamily[] = ["casement", "tiltTurn", "sashInSash"];
 
-/** Sash in a sash: the small sash's height when none is typed (about two thirds, to the nearest 10 mm). */
-export const defaultInner = (h: number) => Math.round((h * 2) / 3 / 10) * 10;
+/** Sash in a sash: up to this height of the opening sash (without fixed panes and دوران) the small sash is as tall as the big one. */
+const INNER_FULL_MAX_MM = 1600;
+
+/** Which part of a big sash of height `h` the small sash takes when no height is typed: the one chosen, else the usual for the height. */
+export const innerPartOf = (sh: WindowShape, h: number): InnerPart =>
+  sh.innerPart ?? (sh.innerByHeight ? (h <= INNER_FULL_MAX_MM ? "full" : "third") : "twoThirds");
+
+/** The small sash's height for a part of `h`, to the nearest 10 mm (full: the sash itself). */
+export const innerPartH = (part: InnerPart, h: number) => (part === "full" ? h : Math.round((h * (part === "third" ? 1 : 2)) / 3 / 10) * 10);
+
+/** A small sash's height typed by hand that fits in a big sash of height `h`. */
+const innerFits = (inner: number | undefined, h: number) => Number(inner) >= 200 && Number(inner) <= h - 150;
 
 /** Split `total` into `n` parts: the given widths when they fit, else equal. */
 function splitWidths(total: number, n: number, widths?: number[]): number[] {
@@ -333,8 +360,10 @@ export function layoutOf(l: LineLike): WindowLayout {
   const n = clampInt(sh.sashes, ...SASH_RANGE[fam], defaultSashes(fam));
   const side = fam === "casement" && sh.side && Number(sh.side.w) > 0 && Number(sh.side.w) <= W - 200 ? sh.side : undefined;
   const widths = splitWidths(W - (side ? Number(side.w) : 0), n, sh.widths);
-  const innerOk = Number(sh.inner) >= 200 && Number(sh.inner) <= mainH - 150;
-  const inner = fam === "sashInSash" ? (innerOk ? Number(sh.inner) : Math.min(defaultInner(mainH), mainH - 150)) : undefined;
+  const typedInner = innerFits(sh.inner, mainH);
+  const part = innerPartOf(sh, mainH);
+  const innerFull = (fam === "sashInSash" && !typedInner && part === "full") || undefined;
+  const inner = fam === "sashInSash" && !innerFull ? (typedInner ? Number(sh.inner) : Math.min(innerPartH(part, mainH), mainH - 150)) : undefined;
   const main: DrawRow =
     fam === "sliding"
       ? {
@@ -358,7 +387,7 @@ export function layoutOf(l: LineLike): WindowLayout {
                 return { w, pane: { kind, hinge, meets: meets || undefined, noHandle: meets || undefined } };
               }
               // A pair of tilt-turn sashes locks with one handle, on the first (left) sash.
-              return { w, pane: { kind, hinge, inner, noHandle: fam === "tiltTurn" && n > 1 && i > 0 ? true : undefined } };
+              return { w, pane: { kind, hinge, inner, innerFull, noHandle: fam === "tiltTurn" && n > 1 && i > 0 ? true : undefined } };
             }
             return { w, pane: { kind: fam === "tilt" ? "tilt" : "fixed" } };
           }),
@@ -437,11 +466,13 @@ function georgianGlasses(win: WindowLayout): GeorgianGlass[] {
       } else if (p.kind === "fixed" || p.kind === "fan") {
         if (p.kind === "fixed" && !p.hole) add({ pane: p, x: x1, y: top, w: x2 - x1, h: bot - top, main });
       } else {
-        const y = top + S;
+        // A small sash as tall as the big one: the only glass is the small sash's.
+        const off = p.innerFull ? 2 * S : S;
+        const y = top + off;
         let covered: [number, number] | undefined;
         if (row.sliding && row.bar) covered = [yAt + row.bar - M * 0.3, yAt + row.bar + M * 0.3];
-        if (p.kind === "sashInSash") covered = [y, Math.max(y + 2 * S, yAt + (p.inner ?? row.h * 0.66) - M / 2) + M];
-        add({ pane: p, x: x1 + S, y, w: x2 - x1 - 2 * S, h: bot - top - 2 * S, main, covered });
+        if (p.kind === "sashInSash" && !p.innerFull) covered = [y, Math.max(y + 2 * S, yAt + (p.inner ?? row.h * 0.66) - M / 2) + M];
+        add({ pane: p, x: x1 + off, y, w: x2 - x1 - 2 * off, h: bot - top - 2 * off, main, covered });
       }
     });
     yAt += row.h;
@@ -482,7 +513,8 @@ export function georgianOf(l: LineLike, win: WindowLayout = layoutOfPlain(l)): {
   const g = shapeOf(l).georgian;
   const mainRow = win.rows.find((r) => r.main) ?? win.rows[0];
   const col = mainRow?.cols.find((c) => c.pane.kind !== "fan") ?? mainRow?.cols[0];
-  const d = georgianDefault(Math.max(1, (col?.w ?? win.W) - GLASS_OFF_W), Math.max(1, (mainRow?.h ?? win.H) - GLASS_OFF_H));
+  const small = col?.pane.innerFull ? 2 * SASH_MM : 0;
+  const d = georgianDefault(Math.max(1, (col?.w ?? win.W) - GLASS_OFF_W - small), Math.max(1, (mainRow?.h ?? win.H) - GLASS_OFF_H - small));
   return {
     across: clampInt(g?.across, 1, GEORGIAN_MAX.across, d.across),
     down: clampInt(g?.down, 1, GEORGIAN_MAX.down, d.down),
@@ -527,12 +559,17 @@ export function withClearance<T extends LineLike>(l: T, mm: number): T {
   if (sh.heights?.length) shape.heights = lessLast(sh.heights);
   if (sh.above?.widths?.length) shape.above = { ...sh.above, widths: lessLast(sh.above.widths) };
   if (sh.below?.widths?.length) shape.below = { ...sh.below, widths: lessLast(sh.below.widths) };
+  // The few mm taken off must not move a small sash from a third to full.
+  if (sh.innerByHeight && !sh.innerPart && familyOf(l.type) === "sashInSash") shape.innerPart = innerPartOf(sh, openingH(l));
   // Decor is priced by the crossings: the few mm taken off must not change them.
   const sold = l.georgianDecor ? { sold: l } : {};
   return { ...l, ...sold, width: Math.round((W - c) * 10) / 10, height: Math.round((H - c) * 10) / 10, shape };
 }
 
-/** A shape with nothing in it is stored as no shape. */
+/** The height of the opening sashes: the window's without its fixed panes and دوران. */
+const openingH = (l: LineLike): number => layoutOfPlain(l).rows.filter((r) => r.main).reduce((a, r) => a + r.h, 0);
+
+/** A shape with nothing in it is stored as no shape (innerByHeight alone: as a shape that is not set). */
 export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined {
   if (!sh) return undefined;
   const out: WindowShape = {};
@@ -541,6 +578,7 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.sideBySide) out.sideBySide = true;
   if (sh.heights?.length) out.heights = sh.heights.map(Number);
   if (Number(sh.inner) > 0) out.inner = Number(sh.inner);
+  else if (sh.innerPart) out.innerPart = sh.innerPart;
   if (sh.hinge) out.hinge = sh.hinge;
   if (sh.hinges?.length) out.hinges = sh.hinges;
   if (Number(sh.bar) > 0) out.bar = Number(sh.bar);
@@ -551,7 +589,31 @@ export function cleanShape(sh: WindowShape | undefined): WindowShape | undefined
   if (sh.side && Number(sh.side.w) > 0) out.side = sh.side;
   const ga = Number(sh.georgian?.across), gd = Number(sh.georgian?.down);
   if (ga > 0 || gd > 0) out.georgian = { ...(ga > 0 ? { across: Math.round(ga) } : {}), ...(gd > 0 ? { down: Math.round(gd) } : {}) };
-  return Object.keys(out).length ? out : undefined;
+  const empty = !Object.keys(out).length;
+  if (sh.innerByHeight) return { ...out, innerByHeight: true, ...(empty ? { unset: true } : {}) };
+  return empty ? undefined : out;
+}
+
+/** An older sash-in-sash line drawn from its notes, whose new notes give its small sash another height. */
+export function newInnerWords(l: LineLike, notes: string | undefined): boolean {
+  if (l.shape || familyOf(l.type) !== "sashInSash") return false;
+  const say = (n: string | undefined) => {
+    const sh = notesShape(n, l.height, l.type);
+    return sh.inner ?? sh.innerPart;
+  };
+  return say(notes) !== undefined && say(notes) !== say(l.notes);
+}
+
+/** Was a shape saved on this line (in the editor or by a correction)? */
+export const hasShape = (l: Pick<LineLike, "shape">) => !!l.shape && !l.shape.unset;
+
+/** For a line that just became a sash in a sash (a new row, another type): its small sash goes by the height. Any other type: without that mark. */
+export function withInnerRule<T extends LineLike>(l: T): T {
+  const on = familyOf(l.type) === "sashInSash";
+  if (on === !!l.shape?.innerByHeight) return l;
+  if (on) return { ...l, shape: l.shape ? { ...l.shape, innerByHeight: true } : { innerByHeight: true, unset: true } };
+  const { innerByHeight: _mark, unset, ...rest } = l.shape!;
+  return { ...l, shape: unset ? undefined : rest };
 }
 
 // ---------------------------------------------------------------------------
@@ -578,8 +640,47 @@ const toLatin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥
 const mmOf = (n: number) => (n > 0 && n < 400 ? n * 10 : n);
 const SIDE = (w?: string) => (w ? (/يمين/.test(w) ? "right" : "left") : undefined);
 
-/** The shape the notes describe (only what they say). */
-export function notesShape(notes: string | undefined, height = 0, type = ""): WindowShape {
+/** Arabic letters (without «،» and the digits). */
+const AR = "\\u0621-\\u064A";
+/** «تلت», «ثلث» (not تلتين, nor «تلت ضلف» = three sashes) and «تلتين», «ثلثين», as whole words. */
+const THIRD = String.raw`(?<![${AR}])[وب]?(?:ال)?(?:تلت|ثلث)(?![${AR}])(?!\s*ضلف)`;
+const TWO_THIRDS = String.raw`(?<![${AR}])[وب]?(?:ال)?(?:تلتين|ثلثين|تلثين)(?![${AR}])`;
+/** «التلت فوق»; not «... فوق ثابت 50», where the word belongs to the fixed pane. */
+const PLACE = String.raw`\s*(?:من\s+|في\s+|يبقى\s+)?(?:ال)?(فوق|تحت)(?![${AR}])(?!\s*(?:فيه\s*|في\s*)?ثابت)`;
+const SMALL_SASH = String.raw`(?:(?:ال)?(?:صغير[ةه]?|داخلي[ةه]|جواني[ةه])|(?:اللي\s*)?(?:جوه|جوا|جوة))`;
+const INNER_FULL_RE = new RegExp(
+  String.raw`ضلف[ةه](?:\s+${SMALL_SASH})?(?:\s+(?:تبقى|تكون|هتبقى))?\s+(?:(?:بال)?(?:طول|ارتفاع)\s+)?(?:(?:ال|بال)?كامل[ةه]?(?![${AR}])|(?:ب|بنفس\s+|نفس\s+|على\s+)(?:طول|ارتفاع)\s+(?:ال)?(?:ضلف[ةه]|شباك)(?![${AR}]))`,
+);
+
+/** «مش تلت وتلتين», «بدل ضلفة كاملة», «سلك ضلفة كاملة»: not what the small sash takes. */
+const NOT_INNER_RE = new RegExp(
+  String.raw`(?:(?<![${AR}])(?:مش|بلاش|بدل|بدون|من\s*غير)|سلك|بليسيه|زجاج|ازاز)\s+(?:على\s+)?(?:(?:ال)?ضلف[ةه](?:\s+${SMALL_SASH})?\s+(?:بال)?كامل\S*|${THIRD}(?:\s*${TWO_THIRDS})?|${TWO_THIRDS}(?:\s*${THIRD})?)`,
+  "g",
+);
+
+/** How much of the big sash the words give the small one: «ضلفة كاملة», «تلت وتلتين» (top to bottom), «التلت فوق». */
+export function innerPartIn(words: string): InnerPart | undefined {
+  const t = toLatin(words)
+    .replace(/[أإآ]/g, "ا")
+    .replace(/(?<![\d/])1\s*\/\s*3(?![\d/])|⅓/g, " تلت ")
+    .replace(/(?<![\d/])2\s*\/\s*3(?![\d/])|⅔/g, " تلتين ")
+    .replace(NOT_INNER_RE, " ");
+  const one = t.match(new RegExp(THIRD + PLACE)), two = t.match(new RegExp(TWO_THIRDS + PLACE));
+  if (one) return one[1] === "فوق" ? "third" : "twoThirds";
+  if (two) return two[1] === "فوق" ? "twoThirds" : "third";
+  const a = t.search(new RegExp(THIRD)), b = t.search(new RegExp(TWO_THIRDS));
+  if (a >= 0 && b >= 0) return a < b ? "third" : "twoThirds";
+  // «الضلفة الصغيرة تلت الارتفاع»
+  const small = t.match(new RegExp(String.raw`${SMALL_SASH}\s+(?:تبقى\s+)?(?:(${TWO_THIRDS})|(${THIRD}))`));
+  if (small) return small[1] ? "twoThirds" : "third";
+  return INNER_FULL_RE.test(t) ? "full" : undefined;
+}
+
+/**
+ * The shape the notes describe (only what they say). `old`: a sash in a sash
+ * saved before its small sash was read from these words (see innerByHeight).
+ */
+export function notesShape(notes: string | undefined, height = 0, type = "", old = false): WindowShape {
   const out: WindowShape = {};
   if (!notes) return out;
   const t = toLatin(notes).replace(/[أإآ]/g, "ا");
@@ -643,13 +744,17 @@ export function notesShape(notes: string | undefined, height = 0, type = ""): Wi
   for (const [w, n] of Object.entries(words)) if (t.includes(w)) out.sashes = n;
   // Tilt sashes: «جمب بعض» (side by side); «فوق بعض» is the usual.
   if (familyOf(type) === "tilt" && /(?:جمب|جنب|بجانب)\s*بعض/.test(t)) out.sideBySide = true;
-  // Sash in a sash: «الضلفة الصغيرة 60» = the small sash's height (cm or mm).
+  // Sash in a sash: «الضلفة الصغيرة 60» = the small sash's height (cm or mm), else «ضلفة كاملة», «تلت وتلتين»...
   if (familyOf(type) === "sashInSash") {
-    const small = t.match(/صغير[ةه]?\s*(?:ارتفاع\S*\s*)?(\d+(?:\.\d+)?)/);
+    const small =
+      t.match(/صغير[ةه]?\s*(?:ارتفاع\S*\s*)?(\d+(?:\.\d+)?)/) ??
+      (old ? null : t.match(new RegExp(String.raw`ضلف[ةه]\s+${SMALL_SASH}\s*(?:(?:ب|بال)?(?:ارتفاع|طول)\S*\s*)?[:=]?\s*(\d+(?:\.\d+)?)(?!\s*\/)`)));
     if (small) {
       const v = mmOf(Number(small[1]));
       if (v > 0 && (!height || v < height)) out.inner = v;
     }
+    const part = old || out.inner ? undefined : innerPartIn(t);
+    if (part) out.innerPart = part;
   }
   return out;
 }
@@ -665,14 +770,16 @@ export function fixedWithoutSize(notes: string | undefined, sh: WindowShape): bo
   return false;
 }
 
-const notesFound = (l: LineLike) => Object.keys(notesShape(l.notes, l.height, l.type)).length > 0;
+/** What a line's own notes say. */
+const ownNotes = (l: LineLike) => notesShape(l.notes, l.height, l.type, !l.shape?.innerByHeight);
+const notesFound = (l: LineLike) => Object.keys(ownNotes(l)).length > 0;
 
 /**
  * The shape to draw: what the shape editor saved, else what the notes say.
  * (The editor opens with the notes' shape, so saving it keeps them.)
  */
 export function shapeOf(l: LineLike): WindowShape {
-  const sh = l.shape ?? notesShape(l.notes, l.height, l.type);
+  const sh: WindowShape = l.shape && hasShape(l) ? l.shape : { ...ownNotes(l), ...(l.shape?.innerByHeight ? { innerByHeight: true } : {}) };
   // Old form: a round fan on its own → the fixed pane it sits in.
   if (sh.roundFan && Number(sh.roundFan.size) > 0) {
     const { roundFan: rf, ...rest } = sh;
@@ -683,7 +790,7 @@ export function shapeOf(l: LineLike): WindowShape {
 }
 
 /** The drawing came from the notes (shown in the review, to check). */
-export const fromNotes = (l: LineLike) => !l.shape && notesFound(l);
+export const fromNotes = (l: LineLike) => !hasShape(l) && notesFound(l);
 
 // ---------------------------------------------------------------------------
 // Corrections typed in the drawings review: «Poz 3 مفصلات شمال وتحته ثابت 60»,
@@ -736,10 +843,14 @@ export function applyShapeWords(l: LineLike, phrase: string): WindowShape | null
     for (const k of ["above", "below"] as const) if (out[k]?.fan) delete out[k];
   }
   Object.assign(out, said);
+  // A new height of the small sash replaces the part chosen before, and the other way round.
+  if (said.inner) delete out.innerPart;
+  if (said.innerPart) delete out.inner;
   // Widths no longer fit when the sashes or the side column change.
   if ((said.sashes && said.sashes !== shapeOf(l).sashes) || said.side || noFan || noFixed) delete out.widths;
   if ((said.sashes && said.sashes !== shapeOf(l).sashes) || noFixed || said.above || said.below) delete out.heights;
-  return cleanShape(out) ?? {};
+  const { unset: _none, ...kept } = cleanShape(out) ?? {};
+  return kept;
 }
 
 export function parseShapeFixes(text: string, lines: (LineLike & { poz?: number | string })[]): ShapeFixes {

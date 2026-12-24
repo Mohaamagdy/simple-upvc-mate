@@ -65,6 +65,7 @@ import { ReferrerPicker } from "@/components/ReferrerPicker";
 import { QuoteAiImport, customerFromChoice, type AiCustomerChoice } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { WindowShapeDialog, WindowThumb } from "@/components/WindowShapeDialog";
+import { newInnerWords, withInnerRule } from "@/lib/window-shape";
 import { SizeInput } from "@/components/SizeInput";
 import { AreaInput } from "@/components/AreaInput";
 import { canUseAi, clearHandoff, draftPriced, draftSpec, isLooseDraft, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
@@ -341,7 +342,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const widthLabel = metres ? tq("widthMetres") : t("widthM");
   const heightLabel = metres ? tq("heightMetres") : t("heightM");
   const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
-    const next = dropTypedArea(cfg, l, { ...l, ...patch });
+    // A line that becomes a sash in a sash, or whose notes now say its small sash's part, is drawn by today's rule.
+    const drawn = ("type" in patch && patch.type !== l.type) || ("notes" in patch && newInnerWords(l, patch.notes)) ? withInnerRule({ ...l, ...patch }) : { ...l, ...patch };
+    const next = dropTypedArea(cfg, l, drawn);
     if ("turn" in patch) next.turnTyped = undefined;
     // Blackout has its own price: one typed for another mesh does not stay on it, nor its price on another.
     const own = (m: MeshType) => m === "blackout" || m === "plisseBlackout";
@@ -426,7 +429,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   /** A new row in a group takes the specs (and a typed price) of that group's last row; sizes start empty. */
   const copySpecs = (prev: QuoteLine, poz: number, group: number): QuoteLine => {
-    const l = reprice(cfg, {
+    const l = reprice(cfg, withInnerRule({
       ...newLine(cfg, poz),
       profile: prev.profile,
       priceListId: prev.priceListId,
@@ -443,7 +446,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       handleCount: prev.handleCount,
       ...(manual ? { areaFactor: prev.areaFactor, plisseM2Price: prev.plisseM2Price ?? 0, tiltTurnM2Price: prev.tiltTurnM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
       group,
-    }, manual);
+    }), manual);
     return manual ? { ...l, price: prev.price } : l;
   };
 
@@ -508,7 +511,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         const handle = d.handle ?? "none";
         const line = reprice(
           cfg,
-          {
+          withInnerRule({
             ...base,
             location: d.location,
             notes: d.notes || undefined,
@@ -533,7 +536,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                   ...(d.area !== undefined ? { areaOverride: d.area } : {}),
                 }
               : {}),
-          },
+          }),
           asManual,
         );
         // No price list: the price per m² is the one read, else empty (typed by hand).

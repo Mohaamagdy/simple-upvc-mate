@@ -11,7 +11,8 @@ import { FRAME_MM, georgianDefault, MULLION_MM, OVERLAP_MM, SASH_MM, type Pane, 
  *   tilt      dashed lines from the bottom corners to the top (handle on top)
  *   tilt-turn casement lines and tilt lines together (handle on the side)
  *   sash in a sash  a casement with a small casement in its top part, each
- *             with its own lines and handle; fixed glass under the small one
+ *             with its own lines and handle; fixed glass under the small one,
+ *             or none when the small one is as tall as the big one
  *   fixed     a small dashed cross
  *
  * Georgian bars (جورجيه): a grid of thin profile bars across each glass,
@@ -287,7 +288,8 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
           fixedPane(p, x1, x2, top, bot, true);
         } else {
           const g = ring(x1, top, w, h, S);
-          bars(g, row.main ? win.georgian : undefined);
+          // A small sash as tall as the big one has the only glass: its bars are drawn with it.
+          if (!p.innerFull) bars(g, row.main ? win.georgian : undefined);
           /** Hinge-side corners to the middle of the handle side; small hinge marks on the hinge side. */
           const sideLines = (gg: { gx: number; gy: number; gw: number; gh: number }, hr: boolean, st: string, hy1: number, hy2: number, hingeX: number) => {
             const hx = hr ? gg.gx + gg.gw : gg.gx, kx = hr ? gg.gx : gg.gx + gg.gw;
@@ -303,11 +305,13 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             if (!p.noHandle) handleV(hr ? x1 + S / 2 : x2 - S / 2, g.gy + g.gh / 2);
           } else if (p.kind === "sashInSash") {
             const hr = p.hinge !== "left";
-            // The small sash: from the glass top down to its bar (centred `inner` mm from the row's top).
+            // The small sash: from the glass top down to its bar (centred `inner` mm from the row's top),
+            // or over the whole glass with no bar.
             const barY = Y(yAt + (p.inner ?? row.h * 0.66));
-            const barT = Math.max(g.gy + 2 * S, barY - M / 2);
-            rect(g.gx, barT, g.gw, M, fill); // the bar under the small sash
+            const barT = p.innerFull ? g.gy + g.gh : Math.max(g.gy + 2 * S, barY - M / 2);
+            if (!p.innerFull) rect(g.gx, barT, g.gw, M, fill); // the bar under the small sash
             const ig = ring(g.gx, g.gy, g.gw, barT - g.gy, S);
+            if (p.innerFull) bars(ig, row.main ? win.georgian : undefined);
             sideLines(ig, hr, dash, g.gy + 6, barT - 6, hr ? g.gx + g.gw : g.gx);
             handleV(hr ? ig.gx - S / 2 : ig.gx + ig.gw + S / 2, ig.gy + ig.gh / 2);
             // The big sash, over the whole height.
@@ -330,7 +334,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
             handleH(cx, top + S / 2);
           }
           hole(g.gx, g.gy, g.gw, g.gh, p.hole);
-          label(cx, g.gy + g.gh - 5, L());
+          label(cx, g.gy + g.gh - (p.innerFull ? S : 0) - 5, L());
         }
       });
     }
