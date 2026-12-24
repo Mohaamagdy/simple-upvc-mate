@@ -5,6 +5,7 @@ import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
 import { useLang, useT } from "@/lib/i18n";
+import { isPipeline, isSold } from "@/lib/finance";
 import { customerTotals } from "@/lib/statements";
 import { lastMoves, sortCustomers, type CustomerSort } from "@/lib/customer-order";
 import { useKeepView, useKeptView, useShown, type Shown } from "@/lib/list-view";
@@ -119,11 +120,13 @@ function Customers() {
   const cards = sorted.slice(0, shown.n);
   useKeepView<CustomersView>("customers", profile?.id, { q, stage: stageFilter, owner: ownerFilter, sort, shown });
   const stats = (id: string) => {
-    const count = orders.filter(
-      (o) => o.customerId === id && o.status !== "cancelled" && o.status !== "rejected",
-    ).length;
+    const own = orders.filter((o) => o.customerId === id);
     const m = money.get(id) ?? { lines: 0, debit: 0, credit: 0, balance: 0 };
-    return { count, lines: m.lines, total: m.debit, paid: m.credit, remaining: m.balance };
+    return {
+      contracts: own.filter(isSold).length,
+      quotes: own.filter(isPipeline).length,
+      lines: m.lines, total: m.debit, paid: m.credit, remaining: m.balance,
+    };
   };
 
   // Sales delete only their own customer with nothing on it: no order or quotation
@@ -237,6 +240,7 @@ function Customers() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {cards.map((c) => {
             const st = stats(c.id);
+            const quotesOnly = st.contracts === 0 && st.quotes > 0;
             const stage: CustomerStage = c.stage ?? "lead";
             const late = OPEN_STAGES.includes(stage) && !!c.nextActionDate && c.nextActionDate < today;
             return (
@@ -333,16 +337,39 @@ function Customers() {
                   )}
                 </div>
 
-                {(st.count > 0 || st.lines > 0) && (
+                {/* Open quotations only and no money yet: one line, not a row of zeros. */}
+                {quotesOnly && st.lines === 0 && (
+                  <div className="mt-3 text-xs text-muted-foreground" data-open-quotes={st.quotes}>
+                    {t("openQuotes")}: <span className="font-semibold text-sm text-foreground">{st.quotes}</span>
+                  </div>
+                )}
+                {(st.contracts > 0 || st.lines > 0) && (
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-xs [&>div]:min-w-0">
-                    <div>
-                      <div className="text-muted-foreground">{t("totalOrders")}</div>
-                      <div className="font-semibold text-sm">{st.count}</div>
-                    </div>
-                    <div>
-                      <div className="text-muted-foreground">{t("total")}</div>
-                      <div className="font-semibold text-sm">{fmtMoney(st.total)}</div>
-                    </div>
+                    {quotesOnly ? (
+                      // A deposit on a quotation: what was paid, and no contract value yet.
+                      <div data-open-quotes={st.quotes}>
+                        <div className="text-muted-foreground">{t("openQuotes")}</div>
+                        <div className="font-semibold text-sm">{st.quotes}</div>
+                      </div>
+                    ) : (
+                      <>
+                        <div data-contracts={st.contracts}>
+                          <div className="text-muted-foreground">{t("totalOrders")}</div>
+                          <div className="font-semibold text-sm">
+                            {st.contracts}
+                            {st.quotes > 0 && (
+                              <span className="ms-2 inline-block text-xs font-normal text-muted-foreground" data-open-quotes={st.quotes}>
+                                {t("openQuotes")}: {st.quotes}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-muted-foreground">{t("total")}</div>
+                          <div className="font-semibold text-sm">{fmtMoney(st.total)}</div>
+                        </div>
+                      </>
+                    )}
                     <div>
                       <div className="text-muted-foreground">{t("paid")}</div>
                       <div className="font-semibold text-sm text-success">{fmtMoney(st.paid)}</div>
