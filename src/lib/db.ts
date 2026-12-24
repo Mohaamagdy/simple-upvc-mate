@@ -133,6 +133,7 @@ const mapPayment = (r: any): Payment => ({
   rejectionReason: r.rejection_reason ?? "",
   receiptNo: r.receipt_no == null ? null : Number(r.receipt_no),
   paidByReferrer: r.paid_by_referrer ?? null,
+  createdAt: r.created_at ?? undefined,
 });
 
 const mapAccount = (r: any): Account => ({

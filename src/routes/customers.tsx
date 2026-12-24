@@ -4,8 +4,11 @@ import { Bot, FileText, Plus, Trash2, Edit2, MoreHorizontal } from "lucide-react
 import { canUseAi } from "@/lib/quote-ai";
 import { useStore } from "@/lib/store";
 import { addCustomer, updateCustomer, deleteCustomer, type NewCustomer } from "@/lib/db";
-import { useLang, useT, type TKey } from "@/lib/i18n";
-import { customerLines, partyTotals } from "@/lib/statements";
+import { useLang, useT } from "@/lib/i18n";
+import { customerTotals } from "@/lib/statements";
+import { lastMoves, sortCustomers, type CustomerSort } from "@/lib/customer-order";
+import { useKeepView, useKeptView, useShown, type Shown } from "@/lib/list-view";
+import { ShowMore } from "@/components/ShowMore";
 import { referrerLabel } from "@/lib/referrers";
 import { ReferrerPicker, ReferrerTag } from "@/components/ReferrerPicker";
 import { useAuth } from "@/lib/auth";
@@ -51,6 +54,14 @@ export const Route = createFileRoute("/customers")({
 const ALL = "__all__";
 const NONE = "__none__";
 
+interface CustomersView {
+  q: string;
+  stage: string;
+  owner: string;
+  sort: CustomerSort;
+  shown: Shown;
+}
+
 function Customers() {
   const t = useT();
   const lang = useLang();
@@ -68,9 +79,12 @@ function Customers() {
   const navigate = Route.useNavigate();
   const refFilter = search.ref ?? ALL;
   const setRefFilter = (v: string) => navigate({ search: v === ALL ? {} : { ref: v }, replace: true });
-  const [q, setQ] = useState("");
-  const [stageFilter, setStageFilter] = useState<string>(ALL);
-  const [ownerFilter, setOwnerFilter] = useState<string>(ALL);
+  // Back from a statement or the bot: the list as it was left.
+  const kept = useKeptView<CustomersView>("customers", profile?.id);
+  const [q, setQ] = useState(kept.q ?? "");
+  const [stageFilter, setStageFilter] = useState<string>(kept.stage ?? ALL);
+  const [ownerFilter, setOwnerFilter] = useState<string>(kept.owner ?? ALL);
+  const [sort, setSort] = useState<CustomerSort>(kept.sort ?? "move");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
@@ -94,11 +108,16 @@ function Customers() {
   // Card figures come from the statement itself (statements.ts), so a deposit
   // on an open quotation and an advance not yet applied to a job show here too.
   const all = useStore((x) => x);
-  const money = useMemo(() => {
-    const tt = (k: string) => t(k as TKey);
-    return new Map(customers.map((c) => [c.id, partyTotals(customerLines(all, c.id, tt))]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, customers, lang]);
+  const money = useMemo(() => customerTotals(all), [all]);
+  const moves = useMemo(() => lastMoves({ customers, orders, payments }), [customers, orders, payments]);
+  const sorted = useMemo(
+    () => sortCustomers(filtered, sort, moves, (id) => money.get(id)?.balance ?? 0),
+    [filtered, sort, moves, money],
+  );
+  // Only the first cards are drawn; the search and the filters cover every customer.
+  const { shown, more } = useShown(JSON.stringify([q, stageFilter, refFilter, ownerFilter, sort]), kept.shown);
+  const cards = sorted.slice(0, shown.n);
+  useKeepView<CustomersView>("customers", profile?.id, { q, stage: stageFilter, owner: ownerFilter, sort, shown });
   const stats = (id: string) => {
     const count = orders.filter(
       (o) => o.customerId === id && o.status !== "cancelled" && o.status !== "rejected",
@@ -194,6 +213,19 @@ function Customers() {
             </Select>
           </div>
         )}
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {t("sortBy")}
+          <div className="w-44">
+            <Select value={sort} onValueChange={(v) => setSort(v as CustomerSort)}>
+              <SelectTrigger className="text-foreground" aria-label={t("sortBy")} data-customer-sort><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="move">{t("sortMove")}</SelectItem>
+                <SelectItem value="balance">{t("sortBalance")}</SelectItem>
+                <SelectItem value="name">{t("sortName")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
@@ -201,8 +233,9 @@ function Customers() {
           <EmptyState>{t("empty")}</EmptyState>
         </div>
       ) : (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filtered.map((c) => {
+          {cards.map((c) => {
             const st = stats(c.id);
             const stage: CustomerStage = c.stage ?? "lead";
             const late = OPEN_STAGES.includes(stage) && !!c.nextActionDate && c.nextActionDate < today;
@@ -347,6 +380,8 @@ function Customers() {
             );
           })}
         </div>
+        <ShowMore shown={cards.length} total={filtered.length} onMore={more} />
+        </>
       )}
 
       <CustomerDialog open={open} setOpen={setOpen} editing={editing} />

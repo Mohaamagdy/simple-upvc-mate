@@ -1,4 +1,4 @@
-import type { AppState } from "./types";
+import type { AppState, Order, Payment } from "./types";
 import { isSold } from "./finance";
 import { referrerLabel } from "./referrers";
 
@@ -170,6 +170,19 @@ export function partyTotals(lines: PartyLine[]) {
   const debit = full.reduce((a, l) => a + l.debit, 0);
   const credit = full.reduce((a, l) => a + l.credit, 0);
   return { lines: full.length, debit: r2(debit), credit: r2(credit), balance: r2(debit - credit) };
+}
+
+/**
+ * partyTotals of every customer in one pass: each one's own orders and payments
+ * go through customerLines, not the whole book once per customer.
+ */
+export function customerTotals(s: AppState): Map<string, ReturnType<typeof partyTotals>> {
+  const own = new Map<string, { orders: Order[]; payments: Payment[] }>(s.customers.map((c) => [c.id, { orders: [], payments: [] }]));
+  const owner = new Map(s.orders.map((o) => [o.id, o.customerId]));
+  for (const o of s.orders) own.get(o.customerId)?.orders.push(o);
+  for (const p of s.payments) own.get((p.orderId ? owner.get(p.orderId) : p.customerId) ?? "")?.payments.push(p);
+  // Applied advances are left out: they only show on a single job's statement.
+  return new Map([...own].map(([id, x]) => [id, partyTotals(customerLines({ ...s, ...x, paymentAllocations: [] }, id, (k) => k))]));
 }
 
 /** A customer's sold jobs: value, paid, left — newest first. */

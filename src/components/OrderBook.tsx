@@ -12,7 +12,9 @@ import { JobCloseBox } from "@/components/JobCloseCard";
 import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
 import { useStore } from "@/lib/store";
-import { NO_FILTERS, hasDates, hasFilters, listTotals, matchesFilters, monthRange, orderItemCount, type ListFilters } from "@/lib/order-filters";
+import { NO_FILTERS, hasDates, hasFilters, listTotals, matchesFilters, monthRange, orderItemCount, sortJobs, sortQuotes, type ListFilters } from "@/lib/order-filters";
+import { useKeepView, useKeptView, useShown, type Shown } from "@/lib/list-view";
+import { ShowMore } from "@/components/ShowMore";
 import { referrerLabel } from "@/lib/referrers";
 import { sameNameCustomers, sameNameList } from "@/lib/crm";
 import {
@@ -49,7 +51,7 @@ import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { orderCost } from "@/lib/finance";
 import { customerAdvanceLeft } from "@/lib/prepayments";
 import { ApplyAdvanceDialog } from "@/components/AdvancePayments";
-import { fmtDuration, productionTime, isDelayed, orderUrgency } from "@/lib/production";
+import { fmtDuration, productionTime, isDelayed, isOpenJob } from "@/lib/production";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
@@ -146,6 +148,15 @@ const JOB_STATUSES: OrderStatus[] = [
 ];
 export const isQuote = (o: Order) => QUOTE_STATUSES.includes(o.status);
 
+/** What the status box can hold; "open" is every contract still owed work. */
+type StatusChoice = OrderStatus | "all" | "open";
+interface BookView {
+  picked: StatusChoice | null;
+  onlyChanges: boolean;
+  lf: ListFilters;
+  shown: Shown;
+}
+
 /** Whole days since a yyyy-mm-dd date, in local time. */
 function ageDays(iso: string) {
   const d = new Date(iso.slice(0, 10) + "T00:00:00");
@@ -159,7 +170,7 @@ function ageDays(iso: string) {
  * (approved onwards). Same table underneath — approving a quotation simply
  * moves it from one page to the other, keeping its number.
  */
-export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
+export function OrderBook({ mode, search }: { mode: "quotations" | "orders"; search?: string }) {
   const t = useT();
   const orders = useStore((s) => s.orders);
   const customers = useStore((s) => s.customers);
@@ -177,12 +188,18 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const openView = (id: string) => (quotes ? void navigate({ to: "/quotations/$id", params: { id } }) : setViewId(id));
   const [drawingsId, setDrawingsId] = useState<string | null>(null);
   const drawingsOrder = orders.find((o) => o.id === drawingsId) ?? null;
-  const [filter, setFilter] = useState<OrderStatus | "all">(quotes ? "quotation" : "all");
+  // Back from a record: the list as it was left.
+  const kept = useKeptView<BookView>(mode, profile?.id);
+  // Null until the user picks one.
+  const [picked, setPicked] = useState<StatusChoice | null>(kept.picked ?? null);
   // Quotations whose customer asked for a change in the drawings (0067).
   const shares = useStore((s) => s.drawingShares);
-  const [onlyChanges, setOnlyChanges] = useState(false);
+  const [onlyChanges, setOnlyChanges] = useState(kept.onlyChanges ?? false);
   // Dates, search, office and owner (status stays above, on its own).
-  const [lf, setLf] = useState<ListFilters>(NO_FILTERS);
+  const [lf, setLf] = useState<ListFilters>(kept.lf ?? { ...NO_FILTERS, search: search ?? "" });
+  // Contracts open on the open jobs. A search, a date or an office covers the finished
+  // ones too, and the status box says so, unless the user picked a status himself.
+  const filter: StatusChoice = picked ?? (quotes ? "quotation" : hasFilters(lf) ? "all" : "open");
   const setF = (patch: Partial<ListFilters>) => setLf((cur) => ({ ...cur, ...patch }));
   const referrers = useStore((s) => s.referrers);
   const users = useStore((s) => s.users);
@@ -208,23 +225,19 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
     if (quotes && location.hash === "new") setBuilderOpen(true);
   }, [location, quotes]);
 
-  const sortedOrders = useMemo(
-    () =>
-      orders
-        .filter((o) => statuses.includes(o.status))
-        .filter((o) => (onlyChanges ? approvalState(o, shares) === "changes" : filter === "all" || o.status === filter))
-        .filter((o) => !hasFilters(lf) || matchesFilters(o, customers.find((c) => c.id === o.customerId), lf))
-        .sort((a, b) => {
-          if (quotes) return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
-          const ua = orderUrgency(a);
-          const ub = orderUrgency(b);
-          if (ua !== ub) return ua - ub;
-          if (a.expectedDate && b.expectedDate && a.expectedDate !== b.expectedDate)
-            return a.expectedDate.localeCompare(b.expectedDate);
-          return b.createdAt.localeCompare(a.createdAt);
-        }),
-    [orders, filter, statuses, quotes, onlyChanges, shares, lf, customers],
-  );
+  const sortedOrders = useMemo(() => {
+    const list = orders
+      .filter((o) => statuses.includes(o.status))
+      .filter((o) =>
+        onlyChanges ? approvalState(o, shares) === "changes" : filter === "all" || (filter === "open" ? isOpenJob(o) : o.status === filter),
+      )
+      .filter((o) => !hasFilters(lf) || matchesFilters(o, customers.find((c) => c.id === o.customerId), lf));
+    return quotes ? sortQuotes(list) : sortJobs(list);
+  }, [orders, filter, statuses, quotes, onlyChanges, shares, lf, customers]);
+  // Only the first rows are drawn; the filters, the count and the totals cover them all.
+  const { shown, more } = useShown(JSON.stringify([filter, onlyChanges, lf]), kept.shown);
+  const rows = sortedOrders.slice(0, shown.n);
+  useKeepView<BookView>(mode, profile?.id, { picked, onlyChanges, lf, shown });
   // The totals line shows once a date range is set, over what the filters left.
   const totals = useMemo(() => (hasDates(lf) ? listTotals(sortedOrders) : null), [lf, sortedOrders]);
   const filtered = hasFilters(lf) || onlyChanges || filter !== (quotes ? "quotation" : "all");
@@ -282,12 +295,13 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
       <div className="w-56">
         <Select
           value={filter}
-          onValueChange={(v) => setFilter(v as OrderStatus | "all")}
+          onValueChange={(v) => setPicked(v as StatusChoice)}
         >
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
+            {!quotes && <SelectItem value="open">{t("openJobs")}</SelectItem>}
             <SelectItem value="all">{t("all")}</SelectItem>
             {statuses.map((st) => (
               <SelectItem key={st} value={st}>
@@ -390,7 +404,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
         <>
         {/* Phones: one card per job, the buttons under it. */}
         <div className="space-y-2 sm:hidden" data-order-cards>
-          {sortedOrders.map((order) => {
+          {rows.map((order) => {
             const customer = customers.find((item) => item.id === order.customerId);
             const age = ageDays(order.date);
             return (
@@ -467,7 +481,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
               </tr>
             </thead>
             <tbody>
-              {sortedOrders.map((order) => {
+              {rows.map((order) => {
                 const customer = customers.find((item) => item.id === order.customerId);
                 const age = ageDays(order.date);
                 return (
@@ -546,6 +560,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
             )}
           </table>
         </div>
+        <ShowMore shown={rows.length} total={sortedOrders.length} onMore={more} />
         </>
       )}
 

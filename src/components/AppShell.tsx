@@ -34,6 +34,7 @@ import { useT, useLang } from "@/lib/i18n";
 import { setLanguage, useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { crmAttentionCount } from "@/lib/crm";
+import { leaveLists } from "@/lib/list-view";
 import { pendingChangeRequests, useDrawingSharesWatch } from "@/components/DrawingsApproval";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { BRAND } from "@/lib/brand";
@@ -239,6 +240,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener("change", on);
   }, []);
   useEffect(() => setPageChoice(null), [path]);
+  useEffect(() => leaveLists(path), [path]);
   const autoSmall = narrow && isQuoteEditor(path);
   const small = pageChoice ?? (autoSmall || pinnedSmall);
   // The nav sits on the right in Arabic: its "close" arrow points the other way.

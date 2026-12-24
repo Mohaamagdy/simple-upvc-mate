@@ -549,6 +549,8 @@ export interface Payment {
   receiptNo?: number | null;
   /** The engineer / design office that paid this for its customer (0063). */
   paidByReferrer?: string | null;
+  /** When it was recorded (its `date` is the day the money came). */
+  createdAt?: string;
 }
 
 export type PaymentStatus = "pending" | "confirmed" | "rejected";

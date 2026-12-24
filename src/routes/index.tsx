@@ -93,7 +93,7 @@ function OwnerDashboard({ isPartner }: { isPartner: boolean }) {
           <ul className="mt-1 space-y-0.5">
             {staffApprovals.map(({ id, staffUser, at, order }) => (
               <li key={id}>
-                <Link to={order!.status === "quotation" ? "/quotations" : "/orders"} className="text-primary hover:underline">
+                <Link to={order!.status === "quotation" ? "/quotations" : "/orders"} search={{ q: order!.number }} className="text-primary hover:underline">
                   {order!.number} · {custName(order!.customerId)}
                 </Link>
                 {" · "}

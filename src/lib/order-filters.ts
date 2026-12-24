@@ -1,4 +1,5 @@
 import type { Customer, Order } from "@/lib/types";
+import { orderUrgency } from "@/lib/production";
 
 /** The extra filters above the quotations / contracts list (status stays on its own). */
 export interface ListFilters {
@@ -52,6 +53,23 @@ export function matchesFilters(order: Order, customer: Customer | undefined, f: 
     if (!hit) return false;
   }
   return true;
+}
+
+/** Quotations: newest date first. */
+export const sortQuotes = (orders: Order[]): Order[] =>
+  [...orders].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+
+/** Contracts: delayed first, then the nearest delivery date, then the rest newest first. */
+export function sortJobs(orders: Order[]): Order[] {
+  return orders
+    .map((o) => ({ o, u: orderUrgency(o) }))
+    .sort((a, b) => {
+      if (a.u !== b.u) return a.u - b.u;
+      // Finished jobs keep their old delivery date: it no longer orders them.
+      if (a.u < 2 && a.o.expectedDate !== b.o.expectedDate) return (a.o.expectedDate ?? "").localeCompare(b.o.expectedDate ?? "");
+      return b.o.createdAt.localeCompare(a.o.createdAt);
+    })
+    .map((x) => x.o);
 }
 
 export const orderItemCount = (o: Order) => o.itemCount ?? o.items.reduce((n, item) => n + item.quantity, 0);
