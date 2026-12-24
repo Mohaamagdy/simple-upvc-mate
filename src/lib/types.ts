@@ -141,6 +141,26 @@ export interface QuoteLine {
   notes?: string;
   /** How the window looks, for the drawing sheet (0059). Never priced. */
   shape?: WindowShape;
+  /** Only on a quotation with options: which window this is, the same in every option. */
+  key?: string;
+}
+
+/**
+ * Another option of the same job (another profile, colour or glass), kept
+ * inside the quotation beside its main option (see quote-options.ts). Its lines
+ * hold only what is the option's own; sizes, counts, types, places and
+ * drawings are the main option's.
+ */
+export interface QuoteOption {
+  id: string;
+  profile: string;
+  profileColor: string;
+  priceListId: string;
+  manual?: boolean;
+  discount?: number;
+  discountType?: "amount" | "pct";
+  extraItems?: QuoteExtraItem[];
+  lines: Partial<QuoteLine>[];
 }
 
 export interface Quote {
@@ -166,6 +186,10 @@ export interface Quote {
    * row «عدد 5 أكرة جامبو»): kind, quantity and unit price.
    */
   extraItems?: QuoteExtraItem[];
+  /** The main option's id, once there are others (missing = the only one). */
+  optionId?: string;
+  /** The job's other options. Everything outside this list is the main option. */
+  options?: QuoteOption[];
 }
 
 /** A separate item not tied to a window: pieces for handles, m² for plissé / مفصلي قلاب. */

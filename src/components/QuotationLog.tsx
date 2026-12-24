@@ -4,7 +4,8 @@ import { fetchOrderLog } from "@/lib/db";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { quoteInMm } from "@/lib/quote";
+import { quoteInMm, quoteTotals } from "@/lib/quote";
+import { FIRST_OPTION, optionNames, unpackOptions } from "@/lib/quote-options";
 import { useStore } from "@/lib/store";
 import type { Order, OrderLogEntry, Quote, QuoteLine } from "@/lib/types";
 
@@ -52,8 +53,29 @@ function describe(
   if (str(o.notes) !== str(n.notes)) out.push(tq("logNotes"));
   if (n.rejection_reason && o.rejection_reason !== n.rejection_reason) out.push(fill("logReason", { a: str(n.rejection_reason) }));
 
-  const qa = asQuote(o.quote);
-  const qb = asQuote(n.quote);
+  let qa = asQuote(o.quote);
+  let qb = asQuote(n.quote);
+  if (qa?.lines.length && qb?.lines.length && (qa.options || qb.options)) {
+    // Options of one job: say what happened to each, then compare the main one with itself before.
+    const a = unpackOptions(qa);
+    const b = unpackOptions(qb);
+    const na = optionNames(a.items, tq("mix"));
+    const nb = optionNames(b.items, tq("mix"));
+    for (const x of b.items) if (!na[x.id]) out.push(fill("logOptionAdded", { a: nb[x.id] }));
+    for (const x of a.items) if (!nb[x.id]) out.push(fill("logOptionRemoved", { a: na[x.id] }));
+    if ((qa.optionId ?? FIRST_OPTION) !== (qb.optionId ?? FIRST_OPTION)) out.push(fill("logOptionMain", { a: nb[b.mainId] }));
+    // A line's key says nothing to a reader (a quotation gets them with its first copy).
+    const bare = (q: Quote) => ({ ...q, lines: q.lines.map((l) => ({ ...l, key: undefined })) });
+    for (const x of b.items) {
+      const was = a.items.find((y) => y.id === x.id)?.quote;
+      if (!was || x.id === b.mainId || same(bare(was), bare(x.quote))) continue;
+      const [ta, tb] = [quoteTotals(was).grandTotal, quoteTotals(x.quote).grandTotal];
+      out.push(ta !== tb ? fill("logOptionTotal", { n: nb[x.id], a: fmtMoney(ta), b: fmtMoney(tb) }) : fill("logOptionChanged", { a: nb[x.id] }));
+    }
+    const main = b.items.find((x) => x.id === b.mainId)!.quote;
+    qb = bare(main);
+    qa = bare(a.items.find((x) => x.id === b.mainId)?.quote ?? main);
+  }
   if (!same(qa, qb)) {
     const before = qa?.lines ?? [];
     const after = qb?.lines ?? [];

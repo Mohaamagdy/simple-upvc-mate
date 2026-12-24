@@ -18,10 +18,10 @@ import {
   hasHandle,
   extraPriceKey,
   inExtraRow,
-  isTiltTurnType,
   lineExtras,
   addDays,
   defaultListFor,
+  fitTo,
   fmtArea,
   groupsOf,
   isSashType,
@@ -29,11 +29,6 @@ import {
   lineTotal,
   lineTurns,
   listOf,
-  listHandlePrice,
-  listPlissePrice,
-  listPricePerM2,
-  listTiltTurnPrice,
-  listTurnPrice,
   unpricedKey,
   listsFor,
   minPriceFor,
@@ -42,8 +37,12 @@ import {
   quoteConfig,
   quoteInMm,
   quoteTotals,
+  reprice,
   totalDiscountPct,
+  type QuoteTotals,
 } from "@/lib/quote";
+import { FIRST_OPTION, hasPriceGap, nextOptionId, optionNames, packOptions, syncWindows, unpackOptions, withKeys, type OptionItem } from "@/lib/quote-options";
+import { OptionBar, OptionCopyDialog } from "@/components/QuoteOptions";
 import type { Customer, HandleType, MeshType, Order, PriceList, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "@/lib/types";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
 import { PageHeader } from "@/components/ui-bits";
@@ -79,46 +78,6 @@ const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
 /** The header's price-list choice meaning "no list: prices typed by hand". */
 const MANUAL = "manual";
-
-/** Re-price a line from its list; without a list only the georgian rule applies. */
-function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
-  if (l.glass !== "double") l = { ...l, georgian: false };
-  // m² typed by hand only on a sash-in-sash line of a quotation without a price list.
-  if (l.areaOverride !== undefined && !(manual && isSashType(cfg, l.type))) l = { ...l, areaOverride: undefined };
-  // دوران is priced from the list even without list prices per m².
-  // By hand (no list) a دوران price read from a message stays until the دوران is changed.
-  l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
-  // Plissé, مفصلي قلاب and jumbo handles are separate items, priced from the
-  // list. By hand (no list) a price already typed stays; a line priced before
-  // extras (no plisseM2Price / tiltTurnM2Price) keeps its part inside its typed price.
-  const plisse = listPlissePrice(cfg, l);
-  const handle = listHandlePrice(cfg, l);
-  const tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
-  const tilt = listTiltTurnPrice(cfg, l);
-  if (manual) {
-    return {
-      ...l,
-      listPrice: 0,
-      plisseM2Price: l.plisseM2Price === undefined ? undefined : l.plisseM2Price || plisse,
-      tiltTurn,
-      tiltTurnM2Price: l.tiltTurnM2Price === undefined ? undefined : l.tiltTurnM2Price || tilt,
-      handlePrice: l.handlePrice || handle,
-    };
-  }
-  const listPrice = listPricePerM2(cfg, l);
-  return { ...l, listPrice, price: listPrice, plisseM2Price: plisse, tiltTurn, tiltTurnM2Price: tilt, handlePrice: handle };
-}
-
-/** Moving a line to another list: keep its colours if that list has them. */
-function fitTo(pl: PriceList | undefined, l: Pick<QuoteLine, "profileColor" | "glassColor">): Partial<QuoteLine> {
-  if (!pl) return {};
-  return {
-    profile: pl.profile,
-    priceListId: pl.id,
-    profileColor: pl.profileColors.some((c) => c.name === l.profileColor) ? l.profileColor : (pl.profileColors[0]?.name ?? ""),
-    glassColor: pl.glassColors.some((c) => c.name === l.glassColor) ? l.glassColor : (pl.glassColors[0]?.name ?? ""),
-  };
-}
 
 /** A quotation saved before the header/groups existed gets them from its lines. */
 function normalize(cfg: QuoteConfig, q: Quote): Quote {
@@ -241,7 +200,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
-  const [quote, setQuote] = useState<Quote>({
+  /** The option on screen; every edit goes through setQuote, which gives new lines their key. */
+  const [quote, setRawQuote] = useState<Quote>({
     lines: [],
     profile: "",
     profileColor: "",
@@ -250,6 +210,14 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     validUntil: todayISO(),
     split: [70, 20, 10],
   });
+  const setQuote = (u: Quote | ((q: Quote) => Quote)) => setRawQuote((q) => withKeys(typeof u === "function" ? u(q) : u));
+  /** The job's other options, as they were when they were last on screen (see quote-options.ts). */
+  const [others, setOthers] = useState<OptionItem[]>([]);
+  const [activeId, setActiveId] = useState(FIRST_OPTION);
+  const [mainId, setMainId] = useState(FIRST_OPTION);
+  /** Options that were on screen: their prices are checked again before saving. */
+  const [seen, setSeen] = useState<string[]>([]);
+  const [copying, setCopying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   /** The line whose shape (drawing) is being edited (0059). */
@@ -285,7 +253,14 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       setCustomerId(order.customerId);
       setDate(order.date);
       setNotes(order.notes ?? "");
-      setQuote(order.quote ? normalize(cfg, structuredClone(order.quote)) : blank(order.date));
+      if (order.quote) {
+        const saved = unpackOptions(structuredClone(order.quote));
+        const items = saved.items.map((x) => ({ ...x, quote: normalize(cfg, x.quote) }));
+        setQuote(items.find((x) => x.id === saved.mainId)!.quote);
+        setOthers(items.filter((x) => x.id !== saved.mainId));
+        setActiveId(saved.mainId);
+        setMainId(saved.mainId);
+      } else setQuote(blank(order.date));
       setReady(true);
       return;
     }
@@ -303,6 +278,31 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   }, [ready, loaded, orderId, order, cfg, customers]);
 
   const totals = useMemo(() => quoteTotals(quote), [quote]);
+  /** All the options, oldest first, each with the windows as they are on screen now. */
+  const items = useMemo(
+    () =>
+      [{ id: activeId, quote }, ...others.map((o) => ({ id: o.id, quote: syncWindows(cfg, quote, o.quote) }))].sort(
+        (a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)),
+      ),
+    [cfg, quote, others, activeId],
+  );
+  const names = useMemo(() => optionNames(items, QUOTE_T[lang].mix), [items, lang]);
+  /** Put one of `all` on screen; the rest are kept as they are now. */
+  const show = (id: string, all: OptionItem[] = items) => {
+    setSeen((s) => (s.includes(activeId) ? s : [...s, activeId]));
+    setOthers(all.filter((x) => x.id !== id));
+    setActiveId(id);
+    setQuote(all.find((x) => x.id === id)!.quote);
+  };
+  const addOption = (copy: Quote) => {
+    const id = nextOptionId(items);
+    show(id, [...items, { id, quote: copy }]);
+    setCopying(false);
+  };
+  const removeOption = async () => {
+    if (activeId === mainId || !(await confirmDialog(`${tq("optionRemoveAsk")} «${names[activeId]}»؟`))) return;
+    show(mainId, items.filter((x) => x.id !== activeId));
+  };
   const mixP = quote.profile === MIX;
   const mixC = mixP || quote.profileColor === MIX;
   const grouped = mixP || mixC;
@@ -557,47 +557,64 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
 
   const back = () => navigate({ to: "/quotations" });
   // "Back" until something is changed, then "Cancel": the form as it was once loaded is the baseline.
-  const snapshot = JSON.stringify({ customerId, date, notes, quote });
+  const snapshot = JSON.stringify({ customerId, date, notes, items, mainId });
   const [baseline, setBaseline] = useState<string | null>(null);
   useEffect(() => {
     if (ready && baseline === null) setBaseline(snapshot);
   }, [ready, baseline, snapshot]);
   const dirty = baseline !== null && snapshot !== baseline;
 
-  const save = async () => {
-    if (!customerId) return toast.error(t("chooseCustomerFirst"));
-    if (quote.lines.length === 0) return toast.error(t("quoteNeedsLines"));
-    const bad = quote.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
-    if (bad) return toast.error(`${t("quoteLineDims")} (${t("poz")} ${bad.poz})`);
+  /** What stops an option from being saved, or null. */
+  const problem = (q: Quote, tot: QuoteTotals): string | null => {
+    const bad = q.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
+    if (bad) return `${t("quoteLineDims")} (${t("poz")} ${bad.poz})`;
     // A line priced from a list at zero: that price is still missing from the list.
-    const zero = !manual && quote.lines.find((l) => !(l.price > 0));
-    if (zero) return toast.error(`${tq("zeroPrice")} ${zero.poz} — ${tq("zeroPriceHint")}`);
-    if (manual) {
-      const noPrice = quote.lines.find((l) => !(l.price > 0));
-      if (noPrice) return toast.error(`${tq("priceRequired")} (${t("poz")} ${noPrice.poz})`);
+    const zero = !q.manual && q.lines.find((l) => !(l.price > 0));
+    if (zero) return `${tq("zeroPrice")} ${zero.poz} — ${tq("zeroPriceHint")}`;
+    if (q.manual) {
+      const noPrice = q.lines.find((l) => !(l.price > 0));
+      if (noPrice) return `${tq("priceRequired")} (${t("poz")} ${noPrice.poz})`;
     }
-    if (!isPartner && !manual) {
-      const low = quote.lines.find((l) => l.price < minPriceFor(cfg, l.listPrice) - 0.004);
+    if (!isPartner && !q.manual) {
+      const low = q.lines.find((l) => l.price < minPriceFor(cfg, l.listPrice) - 0.004);
       if (low)
-        return toast.error(`${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`);
+        return `${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`;
     }
     // Sash inside sash on a colour with no sash price: the list price is wrong (unless typed by hand).
     // A part with no list price (sash colour, 2-handle plissé) unless the price was typed by hand.
-    const gap = manual ? undefined : quote.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
+    const gap = q.manual ? undefined : q.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
     const gapKey = gap && unpricedKey(cfg, gap);
-    if (gap && gapKey) return toast.error(`${tq(gapKey)} (${t("poz")} ${gap.poz})`);
+    if (gap && gapKey) return `${tq(gapKey)} (${t("poz")} ${gap.poz})`;
     // A separate item (plissé, مفصلي قلاب, jumbo handle) with no price: missing from the list, or not typed yet.
-    const noExtra = totals.extras.find((x) => !(x.unitPrice > 0));
-    if (noExtra) return toast.error(`${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])} (${t("poz")} ${noExtra.pozs.join("، ")}) — ${tq("extraZeroHint")}`);
-    if ((quote.discount ?? 0) < 0 || totals.discount > totals.linesTotal + totals.extrasTotal) return toast.error(tq("discountOverLines"));
+    const noExtra = tot.extras.find((x) => !(x.unitPrice > 0));
+    if (noExtra) return `${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])} (${t("poz")} ${noExtra.pozs.join("، ")}) — ${tq("extraZeroHint")}`;
+    if ((q.discount ?? 0) < 0 || tot.discount > tot.linesTotal + tot.extrasTotal) return tq("discountOverLines");
     // Sales: lower prices per m² and the quotation discount together stay within the cap.
-    if (!isPartner && !manual && totalDiscountPct(totals) > cfg.maxDiscountPct + 0.01)
-      return toast.error(`${tq("discountTooBig")} (${cfg.maxDiscountPct}%)`);
-    if (quote.split.some((p) => p < 0) || Math.abs(quote.split[0] + quote.split[1] + quote.split[2] - 100) > 0.001)
-      return toast.error(t("splitMust100"));
+    if (!isPartner && !q.manual && totalDiscountPct(tot) > cfg.maxDiscountPct + 0.01)
+      return `${tq("discountTooBig")} (${cfg.maxDiscountPct}%)`;
+    if (q.split.some((p) => p < 0) || Math.abs(q.split[0] + q.split[1] + q.split[2] - 100) > 0.001)
+      return t("splitMust100");
+    return null;
+  };
+
+  const save = async () => {
+    if (!customerId) return toast.error(t("chooseCustomerFirst"));
+    if (quote.lines.length === 0) return toast.error(t("quoteNeedsLines"));
+    const wrong = problem(quote, totals);
+    if (wrong) return toast.error(wrong);
+    // The other options: whatever was on screen is checked too; a price still missing only stops the main one.
+    for (const x of items) {
+      if (x.id === activeId) continue;
+      const gap = hasPriceGap(x.quote);
+      if (gap && x.id !== mainId) continue;
+      const w = gap || seen.includes(x.id) ? problem(x.quote, quoteTotals(x.quote)) : null;
+      if (w) return toast.error(`${names[x.id]}: ${w}`);
+    }
     // A new size or type after the drawings were confirmed means they must be confirmed again (0062).
     if (sizeUnconfirms && order?.quote && sizeKey(quote) !== sizeKey(order.quote) && !(await confirmDialog(tq("sizeChangeUnconfirms")))) return;
-    const fields = { customerId, date, notes, quote, total: totals.grandTotal, totalArea: totals.area, itemCount: totals.count };
+    // The order carries the main option's figures.
+    const main = quoteTotals(items.find((x) => x.id === mainId)!.quote);
+    const fields = { customerId, date, notes, quote: packOptions(items, mainId), total: main.grandTotal, totalArea: main.area, itemCount: main.count };
     setSaving(true);
     try {
       if (order) await updateOrder(order.id, fields);
@@ -1056,6 +1073,19 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           )}
         </div>
       )}
+
+      <OptionBar
+        items={items}
+        names={names}
+        activeId={activeId}
+        mainId={mainId}
+        canCopy={!noLists}
+        onShow={(id) => id !== activeId && show(id)}
+        onCopy={() => (quote.lines.some((l) => l.width > 0 && l.height > 0) ? setCopying(true) : toast.error(t("quoteNeedsLines")))}
+        onMain={() => setMainId(activeId)}
+        onRemove={() => void removeOption()}
+      />
+      {copying && <OptionCopyDialog cfg={cfg} quote={quote} name={names[activeId]} capped={!isPartner} onClose={() => setCopying(false)} onCopy={addOption} />}
 
       <div className="card-surface mb-4 grid grid-cols-2 gap-3 p-3 sm:p-4 lg:grid-cols-4">
         {/* Two even rows: who (customer, referrer, dates), then how it is priced. */}

@@ -234,6 +234,46 @@ export function listTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId"
   return l.turn === "fixed" ? pl.turnFixedPrice : pl.turnMovingPrice;
 }
 
+/** Re-price a line from its list; without a list only the georgian rule applies. */
+export function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
+  if (l.glass !== "double") l = { ...l, georgian: false };
+  // m² typed by hand only on a sash-in-sash line of a quotation without a price list.
+  if (l.areaOverride !== undefined && !(manual && isSashType(cfg, l.type))) l = { ...l, areaOverride: undefined };
+  // دوران is priced from the list even without list prices per m².
+  // By hand (no list) a دوران price read from a message stays until the دوران is changed.
+  l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
+  // Plissé, مفصلي قلاب and jumbo handles are separate items, priced from the
+  // list. By hand (no list) a price already typed stays; a line priced before
+  // extras (no plisseM2Price / tiltTurnM2Price) keeps its part inside its typed price.
+  const plisse = listPlissePrice(cfg, l);
+  const handle = listHandlePrice(cfg, l);
+  const tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
+  const tilt = listTiltTurnPrice(cfg, l);
+  if (manual) {
+    return {
+      ...l,
+      listPrice: 0,
+      plisseM2Price: l.plisseM2Price === undefined ? undefined : l.plisseM2Price || plisse,
+      tiltTurn,
+      tiltTurnM2Price: l.tiltTurnM2Price === undefined ? undefined : l.tiltTurnM2Price || tilt,
+      handlePrice: l.handlePrice || handle,
+    };
+  }
+  const listPrice = listPricePerM2(cfg, l);
+  return { ...l, listPrice, price: listPrice, plisseM2Price: plisse, tiltTurn, tiltTurnM2Price: tilt, handlePrice: handle };
+}
+
+/** Moving a line to another list: keep its colours if that list has them. */
+export function fitTo(pl: PriceList | undefined, l: Pick<QuoteLine, "profileColor" | "glassColor">): Partial<QuoteLine> {
+  if (!pl) return {};
+  return {
+    profile: pl.profile,
+    priceListId: pl.id,
+    profileColor: pl.profileColors.some((c) => c.name === l.profileColor) ? l.profileColor : (pl.profileColors[0]?.name ?? ""),
+    glassColor: pl.glassColors.some((c) => c.name === l.glassColor) ? l.glassColor : (pl.glassColors[0]?.name ?? ""),
+  };
+}
+
 /** Lines in groups, in the order each group first appears (mix mode). */
 export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[] {
   const out: { group: number; idx: number[] }[] = [];

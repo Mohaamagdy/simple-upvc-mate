@@ -5,7 +5,7 @@ import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Bot, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
+import { Bot, Check, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
 import { FILE_ISSUE_NOTE, IssueListDialog } from "@/components/IssueListDialog";
 import { JobCloseBox } from "@/components/JobCloseCard";
@@ -38,6 +38,8 @@ import { useLang, useT, type TKey } from "@/lib/i18n";
 import { printQuotation, receiptHtml } from "@/lib/print-docs";
 import { ViewDocButton } from "@/components/DocViewer";
 import { QuotationBuilder } from "@/components/QuotationBuilder";
+import { ApproveOptionDialog, OptionChips } from "@/components/QuoteOptions";
+import { optionSummaries } from "@/lib/quote-options";
 import { DrawingsSheet, canEditDrawings, hasDrawings, jobLockedFor } from "@/components/DrawingsSheet";
 import { QUOTE_T } from "@/lib/i18n-quote";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -229,7 +231,11 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
   const customerName = (customerId: string) =>
     customers.find((customer) => customer.id === customerId)?.name ?? "—";
 
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const approvingOrder = orders.find((o) => o.id === approvingId && o.status === "quotation") ?? null;
   const approve = async (order: Order) => {
+    // More than one option: ask which one the customer took.
+    if (order.quote?.options?.length) return setApprovingId(order.id);
     if (!(await confirmDialog(t("confirmApprove")))) return;
     try {
       await setOrderStatus(order.id, "approved");
@@ -417,6 +423,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                     <div className="mt-1 font-semibold tabular-nums">{fmtMoney(order.total)}</div>
                   </div>
                 </div>
+                <OptionChips order={order} />
                 <div className="mt-2 flex flex-wrap justify-end gap-1.5">
                   <Button size="sm" variant="outline" onClick={() => openView(order.id)}>
                     <Eye className="h-4 w-4 me-1" /> {t("view")}
@@ -497,7 +504,10 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
                     )}
                     <td className="p-3">{orderItemCount(order)}</td>
                     <td className="p-3">{order.totalArea ?? 0} m²</td>
-                    <td className="p-3 font-medium">{fmtMoney(order.total)}</td>
+                    <td className="p-3 font-medium">
+                      {fmtMoney(order.total)}
+                      <OptionChips order={order} />
+                    </td>
                     <td className="p-3">
                       <StatusBadge status={order.status} />
                       {order.status === "rejected" && order.rejectionReason && (
@@ -547,6 +557,7 @@ export function OrderBook({ mode }: { mode: "quotations" | "orders" }) {
           canEdit={canEditDrawings(drawingsOrder, profile?.role)}
         />
       )}
+      {approvingOrder && <ApproveOptionDialog order={approvingOrder} onClose={() => setApprovingId(null)} />}
       {quotes && <NewDocumentSetDialog open={open} setOpen={setOpen} />}
       {quotes && (
         <QuotationBuilder open={builderOpen} setOpen={setBuilderOpen} onSaved={openView} />
@@ -918,6 +929,10 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
   const s = useStore((st) => st);
   const navigate = useNavigate();
   const path = useRouterState({ select: (st) => st.location.pathname });
+  // While it is a quotation any of its options may be printed, or all of them; an order prints the approved one.
+  const options = order.status === "quotation" ? optionSummaries(order.quote, QUOTE_T[lang].mix) : [];
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const pick = picked === "all" || options.some((o) => o.id === picked) ? picked : undefined;
   if (!order.quote) return null;
   // Once it is an order, its quotation is read only: open its page to see the lines (not on that page itself).
   const showLines = order.status !== "quotation" && !!order.quote.lines?.length && path !== `/quotations/${order.id}`;
@@ -944,6 +959,33 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-48">
+          {options.length > 0 && (
+            <div data-print-options>
+              <DropdownMenuLabel>{QUOTE_T[lang].optionPrintWhich}</DropdownMenuLabel>
+              {[
+                ...options.map((o) => ({ id: o.id, name: o.name, gap: o.gap, on: pick ? pick === o.id : o.main })),
+                { id: "all", name: QUOTE_T[lang].optionAll, gap: options.some((o) => o.gap), on: pick === "all" },
+              ].map((o) => (
+                <DropdownMenuItem
+                  key={o.id}
+                  data-print-option={o.id}
+                  data-on={o.on ? "yes" : undefined}
+                  disabled={o.gap}
+                  className={o.on ? "font-semibold" : ""}
+                  // The menu stays open: this only says what the buttons below print.
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    setPicked(o.id);
+                  }}
+                >
+                  <Check className={`me-2 h-4 w-4 ${o.on ? "" : "opacity-0"}`} />
+                  {o.name}
+                  {o.gap && <span className="ms-2 text-xs text-destructive">{QUOTE_T[lang].optionGap}</span>}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+            </div>
+          )}
           {(["lines", "average"] as const).map((mode, i) => {
             const tq = QUOTE_T[lang];
             const tt = (k: string) => t(k as TKey);
@@ -955,17 +997,17 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
                 </DropdownMenuLabel>
                 <DropdownMenuItem
                   onSelect={() => {
-                    if (!printQuotation(s, order, tt, lang, mode)) toast.error(t("popupBlocked"));
+                    if (!printQuotation(s, order, tt, lang, mode, pick)) toast.error(t("popupBlocked"));
                   }}
                 >
                   <Printer className="me-2 h-4 w-4" />
                   {tq.printNow}
                 </DropdownMenuItem>
-                <DropdownMenuItem data-pdf-download onSelect={() => void downloadPdf(quotePdfJob(s, order, tt, lang, mode))}>
+                <DropdownMenuItem data-pdf-download onSelect={() => void downloadPdf(quotePdfJob(s, order, tt, lang, mode, pick))}>
                   <FileDown className="me-2 h-4 w-4" />
                   {tq.pdfDownload}
                 </DropdownMenuItem>
-                <DropdownMenuItem data-pdf-whatsapp onSelect={() => void sharePdfWhatsApp(quotePdfJob(s, order, tt, lang, mode))}>
+                <DropdownMenuItem data-pdf-whatsapp onSelect={() => void sharePdfWhatsApp(quotePdfJob(s, order, tt, lang, mode, pick))}>
                   <Share2 className="me-2 h-4 w-4" />
                   {tq.pdfWhatsApp}
                 </DropdownMenuItem>
@@ -1152,6 +1194,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const [drawingsOpen, setDrawingsOpen] = useState(false);
   const [showDeposit, setShowDeposit] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [rejectReason, setRejectReason] = useState<(typeof LOST_REASONS)[number] | "">("");
   const [rejectNote, setRejectNote] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1306,6 +1349,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
    * and part of the cash forecast. It is a real commitment, so it is confirmed.
    */
   const moveTo = async (next: OrderStatus) => {
+    if (next === "approved" && order.quote?.options?.length) return setApproving(true);
     if (next === "approved" && !(await confirmDialog(t("confirmApprove")))) return;
     if (next === "cancelled" && !(await confirmDialog(t("areYouSure")))) return;
     try {
@@ -1409,6 +1453,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
     {bom !== undefined && <BomReader order={order} source={bom} onClose={() => setBom(undefined)} />}
     <ApplyAdvanceDialog party="customer" partyId={order.customerId} targetId={order.id} open={applyAdvance} onClose={() => setApplyAdvance(false)} />
     <IssueListDialog order={order} open={issueFile} onClose={() => setIssueFile(false)} />
+    {approving && order.status === "quotation" && <ApproveOptionDialog order={order} onClose={() => setApproving(false)} />}
     <CardShell inline={inline} onClose={onClose}>
         {/* ---- header: who, when, where it stands; always visible ---- */}
         {!inline && (

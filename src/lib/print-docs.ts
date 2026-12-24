@@ -5,8 +5,9 @@
  * report, no dependencies.
  */
 import { todayISO } from "./format";
-import type { AppState, EmployeeAdvance, Order, Payment, QuoteConfig } from "./types";
+import type { AppState, EmployeeAdvance, Order, Payment, Quote, QuoteConfig } from "./types";
 import { MIX, fmtArea, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { printedOptions } from "./quote-options";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
 import { drawClearanceOf, layoutOf, straightOf, withClearance } from "./window-shape";
@@ -270,14 +271,25 @@ export type QuotePrintMode = "lines" | "average";
 /** The glass column: سنجل / دبل / بانل. */
 const glassWordOf = (t: T, g: string | undefined) => (g === "panel" ? t("glassPanel") : g === "double" ? t("glassDouble") : t("glassSingle"));
 
-export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): boolean {
-  const html = quotationHtml(s, order, t, lang, mode);
+/** Which option to print, on a quotation that has them: its id, or "all" (each from a new page). Missing = the main one. */
+export type OptionPick = string;
+
+export function printQuotation(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines", pick?: OptionPick): boolean {
+  const html = quotationHtml(s, order, t, lang, mode, pick);
   return html ? open(html) : false;
 }
 
-export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines"): string | null {
-  const q = order.quote;
-  if (!q) return null;
+export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en", mode: QuotePrintMode = "lines", pick?: OptionPick): string | null {
+  if (!order.quote) return null;
+  const c = s.customers.find((x) => x.id === order.customerId);
+  const printed = printedOptions(order.quote, QUOTE_T[lang].mix, pick);
+  const body = printed.map((x) => quotationBody(s, order, x.quote, x.name, t, lang, mode)).join("");
+  // Saved as PDF from the browser, the title is the file name: the customer's name first.
+  const what = printed.length === 1 && printed[0].name ? ` - ${printed[0].name}` : "";
+  return page(lang, `${c?.name ? `${c.name} - ` : ""}${t("quotationTitle")} ${order.number}${what}`, body, s, "A4 landscape");
+}
+
+function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, t: T, lang: "ar" | "en", mode: QuotePrintMode): string {
   const cfg = quoteConfig(s.company);
   const c = s.customers.find((x) => x.id === order.customerId);
   const tot = quoteTotals(q);
@@ -357,7 +369,7 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     return src ? `<img src="${esc(src)}" alt="${esc(p)}" />` : `<b class="profn">${esc(p)}</b>`;
   });
 
-  const body = `<div class="doc q">
+  return `<div class="doc q">
   <style>
     .q { font-size: 10.5px; padding: 8mm 10mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .q table tbody tr.z td { background: #F2F3F5; }
@@ -379,9 +391,10 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
     .q .extras table { width: auto; min-width: 60%; }
     .q .extras thead th { background: #FBEFD5; }
     .q tr.ex td { color: #B45309; font-weight: 700; }
+    .doc.q + .doc.q { break-before: page; }
   </style>
   %%HEADER%%
-  <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}</span></h1>
+  <h1><span>${esc(t("quotationTitle"))}</span><span class="no">${esc(order.number)}${optionName ? ` · ${esc(optionName)}` : ""}</span></h1>
   <div class="meta">
     <span>${esc(t("customer"))}:<b>${esc(c?.name ?? "—")}</b></span>
     ${c?.customerNo ? `<span>${esc(t("customerNo"))}:<b>${c.customerNo}</b></span>` : ""}
@@ -427,8 +440,6 @@ export function quotationHtml(s: AppState, order: Order, t: T, lang: "ar" | "en"
   </div>
   <div class="logos">${[...profileMarks, ...[LOGO_VORNE, LOGO_SAINT_GOBAIN].map((src) => `<img src="${src}" alt="" />`)].join("")}</div>
 </div>`;
-  // Saved as PDF from the browser, the title is the file name: the customer's name first.
-  return page(lang, `${c?.name ? `${c.name} - ` : ""}${t("quotationTitle")} ${order.number}`, body, s, "A4 landscape");
 }
 
 // ---------------------------------------------------------------------------

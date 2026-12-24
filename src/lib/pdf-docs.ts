@@ -9,7 +9,8 @@
 import { toast } from "sonner";
 import { QUOTE_T } from "./i18n-quote";
 import { brandName } from "./brand";
-import { drawingsHtml, quotationHtml, type QuotePrintMode } from "./print-docs";
+import { drawingsHtml, quotationHtml, type OptionPick, type QuotePrintMode } from "./print-docs";
+import { printedOptions } from "./quote-options";
 import type { AppState, Order } from "./types";
 
 type Kind = "quote" | "drawings";
@@ -125,41 +126,44 @@ async function quotePdf(html: string): Promise<Blob> {
   try {
     const { jsPDF } = await libs();
     const doc = frame.contentDocument!;
-    const body = doc.body;
-    const top = body.getBoundingClientRect().top;
-    const total = body.scrollHeight;
-    const cuts = Array.from(doc.querySelectorAll<HTMLElement>("tr, .doc > *, .totals, .cols > div"))
-      .map((e) => e.getBoundingClientRect().bottom - top)
-      .filter((y) => y > 0 && y < total)
-      .sort((a, b) => a - b);
     const pageH = widthPx * (A4_W / A4_H); // CSS px per landscape page
     const margin = 8 * PX_PER_MM; // top and bottom margin on pages after the first
-    const slices: Array<[number, number]> = [];
-    let y = 0;
-    while (y < total - 1) {
-      const avail = slices.length === 0 ? pageH - margin : pageH - 2 * margin;
-      if (total - y <= avail) { slices.push([y, total]); break; }
-      const limit = y + avail;
-      const fit = cuts.filter((c) => c > y + avail * 0.3 && c <= limit);
-      const end = fit.length ? fit[fit.length - 1] : limit;
-      slices.push([y, end]);
-      y = end;
-    }
-    const canvas = await capture(body, frame);
-    const k = canvas.width / widthPx;
     const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
-    slices.forEach(([a, b], i) => {
-      const part = document.createElement("canvas");
-      part.width = canvas.width;
-      part.height = Math.max(1, Math.round((b - a) * k));
-      const ctx = part.getContext("2d")!;
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, part.width, part.height);
-      ctx.drawImage(canvas, 0, Math.round(a * k), canvas.width, part.height, 0, 0, part.width, part.height);
-      if (i > 0) pdf.addPage("a4", "landscape");
-      const yMm = i === 0 ? 0 : 8;
-      pdf.addImage(part.toDataURL("image/jpeg", 0.92), "JPEG", 0, yMm, A4_H, (b - a) / PX_PER_MM, undefined, "FAST");
-    });
+    // Several options in one file: each starts on a new page.
+    const docs = Array.from(doc.querySelectorAll<HTMLElement>(".doc"));
+    for (const [n, body] of (docs.length > 1 ? docs : [doc.body]).entries()) {
+      const top = body.getBoundingClientRect().top;
+      const total = body.scrollHeight;
+      const cuts = Array.from(body.querySelectorAll<HTMLElement>("tr, .doc > *, .totals, .cols > div"))
+        .map((e) => e.getBoundingClientRect().bottom - top)
+        .filter((y) => y > 0 && y < total)
+        .sort((a, b) => a - b);
+      const slices: Array<[number, number]> = [];
+      let y = 0;
+      while (y < total - 1) {
+        const avail = slices.length === 0 ? pageH - margin : pageH - 2 * margin;
+        if (total - y <= avail) { slices.push([y, total]); break; }
+        const limit = y + avail;
+        const fit = cuts.filter((c) => c > y + avail * 0.3 && c <= limit);
+        const end = fit.length ? fit[fit.length - 1] : limit;
+        slices.push([y, end]);
+        y = end;
+      }
+      const canvas = await capture(body, frame);
+      const k = canvas.width / widthPx;
+      slices.forEach(([a, b], i) => {
+        const part = document.createElement("canvas");
+        part.width = canvas.width;
+        part.height = Math.max(1, Math.round((b - a) * k));
+        const ctx = part.getContext("2d")!;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, part.width, part.height);
+        ctx.drawImage(canvas, 0, Math.round(a * k), canvas.width, part.height, 0, 0, part.width, part.height);
+        if (n > 0 || i > 0) pdf.addPage("a4", "landscape");
+        const yMm = i === 0 ? 0 : 8;
+        pdf.addImage(part.toDataURL("image/jpeg", 0.92), "JPEG", 0, yMm, A4_H, (b - a) / PX_PER_MM, undefined, "FAST");
+      });
+    }
     return pdf.output("blob");
   } finally {
     frame.remove();
@@ -340,12 +344,15 @@ function phoneOf(s: AppState, order: Order): string | null {
   return s.customers.find((c) => c.id === order.customerId)?.mobile || null;
 }
 
-export function quotePdfJob(s: AppState, order: Order, t: T, lang: Lang, mode: QuotePrintMode): PdfJob {
+export function quotePdfJob(s: AppState, order: Order, t: T, lang: Lang, mode: QuotePrintMode, pick?: OptionPick): PdfJob {
   const q = QUOTE_T[lang];
-  const name = fileNameOf(s, order, `${q.pdfQuoteName}${mode === "average" ? ` ${q.pdfAverageSuffix}` : ""}`);
+  // One option of several: its name goes on the file too.
+  const printed = order.quote ? printedOptions(order.quote, q.mix, pick) : [];
+  const option = printed.length === 1 && printed[0].name ? ` ${printed[0].name.replace(/[\\/:*?"<>|]+/g, " ")}` : "";
+  const name = fileNameOf(s, order, `${q.pdfQuoteName}${option}${mode === "average" ? ` ${q.pdfAverageSuffix}` : ""}`);
   return {
     kind: "quote",
-    html: () => quotationHtml(s, order, t, lang, mode),
+    html: () => quotationHtml(s, order, t, lang, mode, pick),
     fileName: name,
     message: `${q.pdfQuoteMsg} ${order.number} - ${brandName(lang)}`,
     phone: phoneOf(s, order),

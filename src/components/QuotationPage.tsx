@@ -14,6 +14,7 @@ import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { EXTRA_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { fmtArea, lineArea, lineTotal, quoteInMm, quoteTotals } from "@/lib/quote";
+import { optionNames, unpackOptions } from "@/lib/quote-options";
 import { useStore } from "@/lib/store";
 import type { Order } from "@/lib/types";
 
@@ -55,7 +56,12 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
   const { profile } = useAuth();
   const customer = useStore((s) => s.customers.find((c) => c.id === order.customerId));
   const [drawingsOpen, setDrawingsOpen] = useState(false);
-  const quote = order.quote?.lines?.length ? quoteInMm(order.quote) : null;
+  const main = order.quote?.lines?.length ? quoteInMm(order.quote) : null;
+  // The options the customer did not take stay on record, to look at only.
+  const options = main?.options?.length ? unpackOptions(main) : null;
+  const names = options ? optionNames(options.items, tq("mix")) : {};
+  const [shown, setShown] = useState<string | null>(null);
+  const quote = options?.items.find((x) => x.id === shown)?.quote ?? main;
   const totals = quote ? quoteTotals(quote) : null;
   const note = order.status === "rejected" ? tq("quoteRejectedView") : !quote ? tq("quoteFileView") : tq("quoteNowOrder");
 
@@ -78,6 +84,28 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
         <p className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-sm text-amber-900" data-quote-locked>
           <Lock className="h-4 w-4 shrink-0" /> {note}
         </p>
+        {options && (
+          <div className="flex flex-wrap gap-2" data-view-options>
+            {options.items.map((x) => {
+              const on = x.id === (shown ?? options.mainId);
+              return (
+                <button
+                  key={x.id}
+                  type="button"
+                  data-view-option={x.id}
+                  aria-pressed={on}
+                  onClick={() => setShown(x.id)}
+                  className={`rounded-lg border px-3 py-1.5 text-start text-sm ${on ? "border-primary bg-primary/10 font-semibold" : "border-border hover:bg-muted"}`}
+                >
+                  {names[x.id]} <span className="tabular-nums text-muted-foreground">{fmtMoney(quoteTotals(x.quote).grandTotal)}</span>
+                  {order.status !== "rejected" && x.id !== options.mainId && (
+                    <span className="block text-xs font-normal text-muted-foreground">{tq("optionNotChosen")}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {quote && totals && (
           <>
             <div className="overflow-x-auto">
