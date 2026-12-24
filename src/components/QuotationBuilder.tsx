@@ -340,6 +340,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     // Blackout has its own price: one typed for another mesh does not stay on it, nor its price on another.
     const own = (m: MeshType) => m === "blackout" || m === "plisseBlackout";
     if (next.mesh !== l.mesh && (own(next.mesh) || own(l.mesh))) next.plisseM2Price = 0;
+    // Plissé put now on a line that had none (one the bot read, an older one) is a separate item to price.
+    // An older line that already had it keeps it inside its typed price.
+    else if (next.plisseM2Price === undefined && isMeshExtra(next.mesh) && !isMeshExtra(l.mesh)) next.plisseM2Price = 0;
     return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
   };
 
