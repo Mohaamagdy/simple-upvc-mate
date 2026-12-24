@@ -5,12 +5,15 @@ import {
   dropTypedArea,
   fitTo,
   hasHandle,
-  isPlisse,
+  hasQuoteItems,
+  isLoose,
+  isMeshExtra,
   isTiltTurnType,
   listOf,
   minPriceFor,
   quoteTotals,
   reprice,
+  settleLoose,
 } from "./quote";
 import type { Quote, QuoteConfig, QuoteLine, QuoteOption } from "./types";
 
@@ -27,7 +30,8 @@ import type { Quote, QuoteConfig, QuoteLine, QuoteOption } from "./types";
  *   its own    profile, colour, price list, glass, mesh, دوران, handles, prices, discount
  *
  * Saved: an option's lines hold only what is its own; the rest is read from
- * the main option's line with the same `key`.
+ * the main option's line with the same `key`. Blackout sold on its own is
+ * saved with each option's separate items, size included (settleLoose).
  */
 
 export interface OptionItem {
@@ -76,9 +80,16 @@ const sharedHead = (q: Quote) => ({ transport: q.transport, validUntil: q.validU
 
 /** Is a price still missing (a window, or a separate item)? */
 export const hasPriceGap = (q: Quote) =>
-  q.lines.some((l) => !(l.price > 0)) || quoteTotals(q).extras.some((x) => !(x.unitPrice > 0));
+  q.lines.some((l) => !isLoose(l) && !(l.price > 0)) || quoteTotals(q).extras.some((x) => !(x.unitPrice > 0));
 
 // ---------- saved form <-> whole quotations ----------
+
+/** Without the keys that tie the windows of several options together. */
+export const withoutKeys = (q: Quote): Quote => ({
+  ...q,
+  lines: q.lines.map(({ key: _key, ...l }) => l),
+  ...(q.extraItems ? { extraItems: q.extraItems.map(({ key: _key, ...x }) => x) } : {}),
+});
 
 /** A saved quotation as its options, oldest first (one item when it has no others). */
 export function unpackOptions(q: Quote): { mainId: string; items: OptionItem[] } {
@@ -107,9 +118,10 @@ export function unpackOptions(q: Quote): { mainId: string; items: OptionItem[] }
 }
 
 /** The options as one quotation to save, `mainId` as the main one. */
-export function packOptions(items: OptionItem[], mainId: string): Quote {
+export function packOptions(all: OptionItem[], mainId: string): Quote {
+  const items = all.map((x) => ({ ...x, quote: settleLoose(x.quote) }));
   const main = items.find((x) => x.id === mainId) ?? items[0];
-  if (items.length < 2) return { ...main.quote, lines: main.quote.lines.map(({ key: _key, ...l }) => l) };
+  if (items.length < 2) return withoutKeys(main.quote);
   return {
     ...main.quote,
     optionId: main.id,
@@ -171,7 +183,7 @@ export interface OptionSummary {
 
 /** The options of a quotation for the list, the print menu and the approval; empty when there is only one. */
 export function optionSummaries(q: Quote | null | undefined, mixLabel: string): OptionSummary[] {
-  if (!q?.options?.length || !q.lines?.length) return [];
+  if (!q?.options?.length || !hasQuoteItems(q)) return [];
   const { mainId, items } = unpackOptions(q);
   const names = optionNames(items, mixLabel);
   return items.map((x) => ({
@@ -185,7 +197,7 @@ export function optionSummaries(q: Quote | null | undefined, mixLabel: string): 
 
 /** What to print: one option (missing = the main one) or "all". The name is "" on a quotation with no options. */
 export function printedOptions(q: Quote, mixLabel: string, pick?: string): { name: string; quote: Quote }[] {
-  if (!q.options?.length || !q.lines?.length) return [{ name: "", quote: q }];
+  if (!q.options?.length || !hasQuoteItems(q)) return [{ name: "", quote: q }];
   const { mainId, items } = unpackOptions(q);
   const names = optionNames(items, mixLabel);
   const chosen = pick === "all" ? items : items.filter((x) => x.id === (pick ?? mainId));
@@ -217,12 +229,15 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
     const own = byKey.get(s.key);
     if (own) {
       let l: QuoteLine = { ...own, ...shared(s) };
+      // Blackout on its own is that in every option, and so is a line that no longer is.
+      const loose = isLoose(s) !== isLoose(own);
+      if (loose) l = { ...l, mesh: s.mesh, plisseM2Price: own.mesh === s.mesh ? own.plisseM2Price : 0 };
       // m² typed by hand is a size too, where the option may carry it. With a factor set nothing is
       // typed any more: what an older quotation has stays until the size changes.
       if (manual && src.manual && areaByHand(cfg, s.type)) l.areaOverride = s.areaOverride;
       l = dropTypedArea(cfg, own, l);
-      if (own.type !== s.type) l = manual ? { ...reprice(cfg, l, true), price: 0 } : repriceAtRate(cfg, l, rateOf(own));
-      above = l;
+      if (loose || own.type !== s.type) l = manual ? { ...reprice(cfg, l, true), price: 0 } : repriceAtRate(cfg, l, rateOf(own));
+      if (!isLoose(l)) above = l;
       return l;
     }
     const b = above ?? s;
@@ -238,7 +253,7 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
       group: b.group,
       ...(manual
         ? {
-            plisseM2Price: isPlisse(s.mesh) && b.mesh === s.mesh ? (b.plisseM2Price ?? 0) : 0,
+            plisseM2Price: isMeshExtra(s.mesh) && b.mesh === s.mesh ? (b.plisseM2Price ?? 0) : 0,
             tiltTurnM2Price: isTiltTurnType(cfg, s.type) && b.tiltTurn ? (b.tiltTurnM2Price ?? 0) : 0,
             handlePrice: hasHandle(s.handle) && b.handle === s.handle ? (b.handlePrice ?? 0) : 0,
             areaOverride: src.manual ? s.areaOverride : undefined,
@@ -249,7 +264,7 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
     let l: QuoteLine;
     if (manual) l = { ...reprice(cfg, base, true), price: alike ? b.price : 0 };
     else l = reprice(cfg, base);
-    above = l;
+    if (!isLoose(l)) above = l;
     return l;
   });
   return { ...dst, ...sharedHead(src), lines };
@@ -294,7 +309,7 @@ export function copyTarget(cfg: QuoteConfig, profile: string, color: string): { 
 export function missingGlass(cfg: QuoteConfig, q: Quote, to: CopyPlan["to"]): { key: string; listId: string; from: string }[] {
   const out: { key: string; listId: string; from: string }[] = [];
   for (const l of q.lines) {
-    if (l.glass === "panel") continue;
+    if (l.glass === "panel" || isLoose(l)) continue;
     const listId = to[comboKey(l)]?.listId ?? "";
     const pl = cfg.priceLists.find((p) => p.id === listId);
     if (!pl || pl.glassColors.some((c) => c.name === l.glassColor)) continue;
@@ -308,6 +323,7 @@ export function missingGlass(cfg: QuoteConfig, q: Quote, to: CopyPlan["to"]): { 
 export function oldPrices(q: Quote): { price: number; types: string[]; count: number }[] {
   const out: { price: number; types: string[]; count: number }[] = [];
   for (const l of q.lines) {
+    if (isLoose(l)) continue;
     let row = out.find((x) => x.price === l.price);
     if (!row) out.push((row = { price: l.price, types: [], count: 0 }));
     if (!row.types.includes(l.type)) row.types.push(l.type);
@@ -331,6 +347,7 @@ export function copyOnto(cfg: QuoteConfig, q: Quote, plan: CopyPlan, capped: boo
       ...l,
       ...fitTo(pl, { profileColor: to.color, glassColor: plan.glass[glassKey(pl.id, l.glassColor)] ?? l.glassColor }),
     };
+    if (isLoose(l)) return reprice(cfg, moved, manual);
     if (manual) return { ...reprice(cfg, moved, true), price: plan.prices[String(l.price)] ?? 0 };
     const next = repriceAtRate(cfg, moved, rateOf(l));
     return capped ? { ...next, price: Math.max(next.price, minPriceFor(cfg, next.listPrice)) } : next;

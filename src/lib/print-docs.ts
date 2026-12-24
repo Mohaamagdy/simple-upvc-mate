@@ -6,7 +6,7 @@
  */
 import { todayISO } from "./format";
 import type { AppState, EmployeeAdvance, Order, Payment, Quote, QuoteConfig } from "./types";
-import { MIX, fmtArea, groupsOf, hasHandle, lineArea, lineTotal, quoteConfig, quoteTotals } from "./quote";
+import { MIX, fmtArea, groupsOf, hasHandle, lineArea, lineTotal, looseText, quoteConfig, quoteTotals } from "./quote";
 import { printedOptions } from "./quote-options";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY } from "./i18n-quote";
 import { LOGO_EMAPEN, LOGO_SAINT_GOBAIN, LOGO_VORNE } from "./supplier-logos";
@@ -344,13 +344,15 @@ function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, 
         .join("")
     : q.lines.map((l, n) => row(l, n)).join("");
 
-  // Plissé and jumbo handles: their own table under the windows, so the price per m² does not carry them.
+  // Only separate items (blackout sold on its own): no windows table, and no profile to name.
+  const windows = q.lines.length > 0;
+  // Plissé, blackout and jumbo handles: their own table under the windows, so the price per m² does not carry them.
   const extras = tot.extras.length
     ? `<div class="extras"><h3>${esc(tq.extrasTitle)}</h3><table>
     <thead><tr><th>${esc(tq.extraItem)}</th><th>${esc(tq.extraOn)}</th><th>${esc(tq.extraQty)}</th><th>${esc(tq.extraUnit)}</th><th>${esc(tq.extraUnitPrice)}</th><th>${esc(t("total"))}</th></tr></thead>
     <tbody>${tot.extras
       .map(
-        (x) => `<tr><td>${esc(tq[EXTRA_KEY[x.kind]])}</td><td class="n">${esc(x.pozs.length ? x.pozs.join(lang === "ar" ? "، " : ", ") : "—")}</td><td class="n">${x.unit === "m2" ? m3(x.qty) : x.qty}</td><td class="n">${esc(x.unit === "m2" ? tq.unitM2 : tq.unitPiece)}</td><td class="n">${esc(money(x.unitPrice, lang))}</td><td class="n">${esc(money(x.total, lang))}</td></tr>`,
+        (x) => `<tr><td>${esc(tq[EXTRA_KEY[x.kind]])}</td><td class="n">${esc(x.pozs.length ? x.pozs.join(lang === "ar" ? "، " : ", ") : x.loose ? [x.loose.location, looseText(tq.looseSize, x.loose)].filter(Boolean).join(" — ") : "—")}${x.loose?.notes ? `<div style="font-size:9px;color:#666">${esc(x.loose.notes)}</div>` : ""}</td><td class="n">${x.unit === "m2" ? m3(x.qty) : x.qty}</td><td class="n">${esc(x.unit === "m2" ? tq.unitM2 : tq.unitPiece)}</td><td class="n">${esc(money(x.unitPrice, lang))}</td><td class="n">${esc(money(x.total, lang))}</td></tr>`,
       )
       .join("")}</tbody>
     <tfoot><tr><td colspan="5">${esc(tq.extrasTotal)}</td><td class="n">${esc(money(tot.extrasTotal, lang))}</td></tr></tfoot>
@@ -363,7 +365,7 @@ function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, 
   const pays = q.split.map((pct, i) => `<div>${esc(payLabels[i])} (${pct}%)<b>${esc(money(tot.payments[i], lang))}</b></div>`).join("");
   // The profile's own logo (as on the drawings sheet), one per profile on a mixed
   // quote, then the accessories and glass makers; a profile with no logo prints its name.
-  const quoteProfiles = [...new Set((mixP ? q.lines.map((l) => l.profile) : [profile]).filter(Boolean))];
+  const quoteProfiles = [...new Set((mixP ? q.lines.map((l) => l.profile) : windows ? [profile] : []).filter(Boolean))];
   const profileMarks = quoteProfiles.map((p) => {
     const src = profileLogo(cfg, p);
     return src ? `<img src="${esc(src)}" alt="${esc(p)}" />` : `<b class="profn">${esc(p)}</b>`;
@@ -402,10 +404,10 @@ function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, 
     ${c?.address ? `<span>${esc(t("address"))}:<b>${esc(c.address)}</b></span>` : ""}
     <span>${esc(t("date"))}:<b>${esc(day(order.date, lang))}</b></span>
     <span>${esc(t("validUntil"))}:<b>${esc(day(q.validUntil, lang))}</b></span>
-    ${!mixP && profile ? `<span>${esc(t("profile"))}:<b>${esc(profile)}</b></span>` : ""}
-    ${!grouped && profileColor ? `<span>${esc(t("profileColor"))}:<b>${esc(profileColor)}</b></span>` : ""}
+    ${windows && !mixP && profile ? `<span>${esc(t("profile"))}:<b>${esc(profile)}</b></span>` : ""}
+    ${windows && !grouped && profileColor ? `<span>${esc(t("profileColor"))}:<b>${esc(profileColor)}</b></span>` : ""}
   </div>
-  <table>
+  ${windows ? `<table>
     <thead><tr>
       <th>${esc(t("poz"))}</th><th>${esc(t("location"))}</th>
       <th>${esc(tq.widthMetres)}</th><th>${esc(tq.heightMetres)}</th><th>${esc(t("windowType"))}</th>
@@ -418,15 +420,15 @@ function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, 
       <td colspan="${handles ? 11 : 10}">${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("total"))}</td><td class="n">${tot.count}</td><td class="n">${m3(tot.area)}</td>
       ${avg ? "" : `<td></td><td class="n">${esc(money(tot.linesTotal, lang))}</td>`}
     </tr></tfoot>
-  </table>
+  </table>` : ""}
   ${extras}
   <div class="totals">
     <div class="summary" style="flex:1">${pays}</div>
     <table>
-      ${avg ? `<tr><td>${esc(t("totalArea"))}</td><td class="n">${m3(tot.area)} ${esc(t("sqm"))}</td></tr>
+      ${avg && windows ? `<tr><td>${esc(t("totalArea"))}</td><td class="n">${m3(tot.area)} ${esc(t("sqm"))}</td></tr>
       <tr><td>${esc(tq.avgPerM2)}</td><td class="n">${esc(money(tot.avgPerM2, lang))}</td></tr>
       ${tot.turns > 0 ? `<tr><td>${esc(tq.turn)}</td><td class="n">${esc(money(tot.turns, lang))}</td></tr>` : ""}` : ""}
-      <tr><td>${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>
+      ${windows ? `<tr><td>${esc(tot.extrasTotal > 0 ? tq.windowsTotal : t("unitsTotal"))}</td><td class="n">${esc(money(tot.linesTotal, lang))}</td></tr>` : ""}
       ${tot.extrasTotal > 0 ? `<tr class="ex"><td>${esc(tq.extrasShort)}</td><td class="n">${esc(money(tot.extrasTotal, lang))}</td></tr>` : ""}
       ${tot.discount > 0 ? `<tr><td>${esc(tq.discount)}${q.discountType !== "amount" ? ` (${q.discount}%)` : ""}</td><td class="n">− ${esc(money(tot.discount, lang))}</td></tr>` : ""}
       <tr><td>${esc(t("transportInstall"))}</td><td class="n">${esc(money(q.transport || 0, lang))}</td></tr>

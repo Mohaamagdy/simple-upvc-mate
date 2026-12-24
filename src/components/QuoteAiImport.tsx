@@ -3,7 +3,7 @@ import { Camera, ClipboardPaste, Loader2, Mic, Sparkles, Square, Trash2, UserChe
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
-import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, areaByHand, isTiltTurnType, profilesOf } from "@/lib/quote";
+import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, areaByHand, isMeshExtra, isTiltTurnType, profilesOf } from "@/lib/quote";
 import {
   aiLists,
   allGlassColors,
@@ -11,6 +11,7 @@ import {
   draftSpec,
   findSerial,
   hasDigits,
+  isLooseDraft,
   normalizeMobile,
   priceFromTotal,
   profileColorsOf,
@@ -371,9 +372,11 @@ export function AiItemsBox({ items, onChange }: { items: QuoteExtraItem[]; onCha
   );
 }
 
-/** A line is complete when it has sizes, a type, the glass and its colour (a panel has none). */
+/** A line is complete when it has sizes, a type, the glass and its colour (a panel has none); blackout on its own needs only sizes. */
 export const draftMissing = (d: DraftLine) =>
-  !(d.width > 0 && d.height > 0) || !d.type || !d.glass || (d.glass !== "panel" && !d.glassColor);
+  !(d.width > 0 && d.height > 0) || (!isLooseDraft(d) && (!d.type || !d.glass || (d.glass !== "panel" && !d.glassColor)));
+/** The type list's choice meaning "no window: blackout on its own" (shown once the mesh is blackout). */
+const NO_WINDOW = "__no_window__";
 
 /**
  * Editable draft lines: yellow = needs checking. Usual specs are already
@@ -403,14 +406,21 @@ export function AiLinesEditor({
         const n = { ...d, ...p };
         if (n.glass === "single" || n.glass === "panel") n.georgian = false;
         if (n.glass === "panel") n.glassColor = "";
+        // Another mesh is never sold without its window; and a price read for one mesh is not another's.
+        if ("mesh" in p && p.mesh !== d.mesh && (d.mesh === "blackout" || d.mesh === "plisseBlackout" || p.mesh === "blackout" || p.mesh === "plisseBlackout")) {
+          n.plissePrice = undefined;
+          if (n.mesh !== "blackout") n.noWindow = undefined;
+        }
         // Filled in by hand: no longer needs checking once complete.
-        if (d.unsure && !draftMissing(n) && ("type" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
+        if (d.unsure && !draftMissing(n) && ("type" in p || "noWindow" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
         return n;
       }),
     );
   /** Changing the type fills that type's usual specs where still empty. */
   const setType = (i: number, type: string) => {
     const d = drafts[i];
+    if (type === NO_WINDOW)
+      return patch(i, { type: "", noWindow: true, price: undefined, rowTotal: undefined, area: undefined, handle: "none", handleCount: undefined, turn: "none", tiltTurnPrice: undefined, handlePrice: undefined, turnPrice: undefined });
     const rule = cfg.typeDefaults[type] ?? {};
     const glass = d.glass || rule.glass || "";
     // m² by hand only on a sash-in-sash window, while no factor is set.
@@ -419,6 +429,7 @@ export function AiLinesEditor({
     const fromTotal = d.rowTotal && d.price === priceFromTotal(cfg, d, d.rowTotal) ? priceFromTotal(cfg, { ...d, type, area }, d.rowTotal) : undefined;
     patch(i, {
       type,
+      noWindow: undefined,
       ...(fromTotal ? { price: fromTotal } : {}),
       glass,
       glassColor: glass === "panel" ? "" : d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
@@ -471,6 +482,7 @@ export function AiLinesEditor({
       {drafts.map((d, i) => {
         const own = !!(header && (d.profile || d.profileColor));
         const handle = d.handle ?? "none";
+        const loose = isLooseDraft(d);
         const sash = !!d.type && areaByHand(cfg, d.type);
         const spec = header ? draftSpec(d, header) : null;
         return (
@@ -522,9 +534,13 @@ export function AiLinesEditor({
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="min-w-0">
                 {label(t("windowType"))}
-                {sel(d.type, cfg.types.map((x) => ({ value: x, label: x })), (v) => setType(i, v))}
+                {sel(
+                  loose ? NO_WINDOW : d.type,
+                  [...cfg.types.map((x) => ({ value: x, label: x })), ...(d.mesh === "blackout" ? [{ value: NO_WINDOW, label: tq("noWindowType") }] : [])],
+                  (v) => setType(i, v),
+                )}
               </label>
-              <label className="min-w-0">
+              {!loose && <label className="min-w-0">
                 {label(t("glass"))}
                 {sel(
                   d.glass,
@@ -535,15 +551,15 @@ export function AiLinesEditor({
                   ],
                   (v) => patch(i, { glass: v as DraftLine["glass"] }),
                 )}
-              </label>
-              <label className="min-w-0">
+              </label>}
+              {!loose && <label className="min-w-0">
                 {label(t("glassColor"))}
                 {d.glass === "panel" ? (
                   <span className={`${box} flex items-center text-muted-foreground`}>—</span>
                 ) : (
                   sel(d.glassColor, glassColors.map((x) => ({ value: x, label: x })), (v) => patch(i, { glassColor: v }))
                 )}
-              </label>
+              </label>}
               <label className="min-w-0">
                 {label(t("mesh"))}
                 {sel(
@@ -553,7 +569,7 @@ export function AiLinesEditor({
                   false,
                 )}
               </label>
-              <label className="min-w-0" data-ai-turn>
+              {!loose && <label className="min-w-0" data-ai-turn>
                 {label(tq("turn"))}
                 {sel(
                   d.turn,
@@ -561,8 +577,8 @@ export function AiLinesEditor({
                   (v) => patch(i, { turn: v as DraftLine["turn"] }),
                   false,
                 )}
-              </label>
-              <label className="min-w-0" data-ai-handle>
+              </label>}
+              {!loose && <label className="min-w-0" data-ai-handle>
                 {label(tq("handle"))}
                 {sel(
                   handle,
@@ -570,14 +586,14 @@ export function AiLinesEditor({
                   (v) => patch(i, { handle: v as HandleType, handleCount: v === "none" ? undefined : (d.handleCount ?? 1) }),
                   false,
                 )}
-              </label>
+              </label>}
               {handle !== "none" && (
                 <label className="min-w-0" data-ai-handle-count>
                   {label(tq("handlesPerWindow"))}
                   {numIn(d.handleCount ?? 1, (n) => patch(i, { handleCount: Math.max(1, n) }), 1)}
                 </label>
               )}
-              {d.glass !== "single" && d.glass !== "panel" && (
+              {!loose && d.glass !== "single" && d.glass !== "panel" && (
                 <label className="min-w-0" data-ai-georgian>
                   {label(t("georgian"))}
                   {sel(
@@ -629,7 +645,7 @@ export function AiLinesEditor({
             )}
             {priced && (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-ai-prices>
-                {(
+                {!loose && (
                   <label className="min-w-0">
                     {label(t("pricePerM2"))}
                     {moneyIn(d.price, (n) => patch(i, { price: n }), "price")}
@@ -641,9 +657,9 @@ export function AiLinesEditor({
                     {moneyIn(d.area, (n) => patch(i, { area: n && n > 0 ? n : undefined }), "area")}
                   </label>
                 )}
-                {priced && (d.mesh === "plisse" || d.mesh === "plisse2") && (
+                {priced && isMeshExtra(d.mesh) && (
                   <label className="min-w-0">
-                    {label(tq(d.mesh === "plisse" ? "plisseItem" : "plisse2Item"))}
+                    {label(tq(EXTRA_KEY[d.mesh]))}
                     {moneyIn(d.plissePrice, (n) => patch(i, { plissePrice: n }), "plisse")}
                   </label>
                 )}

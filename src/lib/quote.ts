@@ -1,4 +1,4 @@
-import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "./types";
+import type { CompanyInfo, GlassOption, HandleType, MeshExtra, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "./types";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -13,18 +13,19 @@ import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, Profile
  *   دوران        = fixed / moving price per window, × count (not per m²)
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count + دوران × count   (mm)
- *   extras       = plissé and مفصلي قلاب (per m² of the window) and jumbo /
- *                  super jumbo handles (per piece): separate items under the
- *                  windows, so the price per m² does not carry them. Lines
+ *   extras       = plissé, blackout and مفصلي قلاب (per m² of the window) and
+ *                  jumbo / super jumbo handles (per piece): separate items under
+ *                  the windows, so the price per m² does not carry them. Lines
  *                  priced before that (no plisseM2Price / tiltTurnM2Price)
- *                  keep theirs inside the price.
+ *                  keep theirs inside the price. Blackout sold on its own, with
+ *                  no window, is one of these too (isLoose).
  *   grand total  = Σ lines + Σ extras − discount + transport
  */
 
 /** A header choice meaning "the lines differ": they are shown in groups. */
 export const MIX = "*";
 
-export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse", "plisse2"];
+export const MESH_TYPES: MeshType[] = ["none", "fixed", "sliding", "plisse", "plisse2", "plisseBlackout", "blackout"];
 export const TURN_TYPES: TurnType[] = ["none", "fixed", "moving"];
 export const HANDLE_TYPES: HandleType[] = ["none", "jumbo", "superJumbo"];
 
@@ -79,6 +80,8 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         tiltTurnPrice: 0,
         plissePrice: 0,
         plisse2Price: 0,
+        plisseBlackoutPrice: 0,
+        blackoutPrice: 0,
         jumboPrice: 0,
         superJumboPrice: 0,
         turnFixedPrice: 0,
@@ -96,6 +99,8 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     tiltTurnPrice: Number(l.tiltTurnPrice) || 0,
     plissePrice: Number(l.plissePrice) || 0,
     plisse2Price: Number(l.plisse2Price) || 0,
+    plisseBlackoutPrice: Number(l.plisseBlackoutPrice) || 0,
+    blackoutPrice: Number(l.blackoutPrice) || 0,
     jumboPrice: Number(l.jumboPrice) || 0,
     superJumboPrice: Number(l.superJumboPrice) || 0,
     turnFixedPrice: Number(l.turnFixedPrice) || 0,
@@ -185,15 +190,29 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   return r2(p);
 }
 
-export const isPlisse = (mesh: unknown) => mesh === "plisse" || mesh === "plisse2";
+/** The list's price of each mesh billed apart. */
+const MESH_PRICE = {
+  plisse: "plissePrice",
+  plisse2: "plisse2Price",
+  plisseBlackout: "plisseBlackoutPrice",
+  blackout: "blackoutPrice",
+} as const satisfies Record<MeshExtra, keyof PriceList>;
+/** Mesh billed as a separate item per m² (plissé, blackout). */
+export const isMeshExtra = (mesh: unknown): mesh is MeshExtra => typeof mesh === "string" && mesh in MESH_PRICE;
+
+/**
+ * Blackout sold on its own: in the editor, a line with a size, blackout as its
+ * mesh and NO window type. It is not a window: no number, no price per m² of a
+ * window, not in the count or the m². Saved apart from the windows (settleLoose),
+ * so nothing that reads the windows (drawings, production, materials) sees it.
+ */
+export const isLoose = (l: Pick<QuoteLine, "type" | "mesh">) => !l.type && l.mesh === "blackout";
 export const hasHandle = (h: unknown): h is "jumbo" | "superJumbo" => h === "jumbo" || h === "superJumbo";
 
-/** Plissé price per m² from the line's list (0 = no plissé or not priced). */
-export function listPlissePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "mesh">): number {
-  if (!isPlisse(l.mesh)) return 0;
-  const pl = listOf(cfg, l);
-  if (!pl) return 0;
-  return l.mesh === "plisse2" ? pl.plisse2Price : pl.plissePrice;
+/** Price per m² of a line's separate mesh (plissé, blackout) from its list (0 = none or not priced). */
+export function listMeshPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "mesh">): number {
+  if (!isMeshExtra(l.mesh)) return 0;
+  return listOf(cfg, l)?.[MESH_PRICE[l.mesh]] ?? 0;
 }
 
 /** Tilt-and-turn extra per m² from the line's list (0 = not tilt-and-turn or not priced). */
@@ -243,6 +262,7 @@ export function plisse2Unpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
 
 /** Why a line's list price is missing a part (its i18n key), or "" when it is complete. */
 export function unpricedKey(cfg: QuoteConfig, l: PricedSpecs): "" | "sashUnpriced" | "tiltTurnUnpriced" | "panelUnpriced" | "plisse2Unpriced" {
+  if (isLoose(l)) return "";
   if (sashUnpriced(cfg, l)) return "sashUnpriced";
   if (panelUnpriced(cfg, l)) return "panelUnpriced";
   if (tiltTurnUnpriced(cfg, l)) return "tiltTurnUnpriced";
@@ -259,6 +279,25 @@ export function listTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId"
 
 /** Re-price a line from its list; without a list only the georgian rule applies. */
 export function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
+  // Blackout on its own: only its own price per m²; by hand a price already typed stays.
+  if (isLoose(l)) {
+    const own = listMeshPrice(cfg, l);
+    return {
+      ...l,
+      georgian: false,
+      listPrice: 0,
+      price: 0,
+      areaOverride: undefined,
+      areaFactor: undefined,
+      turn: "none",
+      turnPrice: 0,
+      turnTyped: undefined,
+      tiltTurn: undefined,
+      handle: "none",
+      handlePrice: 0,
+      plisseM2Price: manual ? l.plisseM2Price || own : own,
+    };
+  }
   if (l.glass !== "double") l = { ...l, georgian: false };
   // m² typed by hand only on a sash-in-sash line of a quotation without a price list, while no factor
   // is set. Its price is the normal one, so without the typed m² the line gets today's factor.
@@ -269,10 +308,10 @@ export function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLi
   // دوران is priced from the list even without list prices per m².
   // By hand (no list) a دوران price read from a message stays until the دوران is changed.
   l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
-  // Plissé, مفصلي قلاب and jumbo handles are separate items, priced from the
+  // Plissé, blackout, مفصلي قلاب and jumbo handles are separate items, priced from the
   // list. By hand (no list) a price already typed stays; a line priced before
   // extras (no plisseM2Price / tiltTurnM2Price) keeps its part inside its typed price.
-  const plisse = listPlissePrice(cfg, l);
+  const plisse = listMeshPrice(cfg, l);
   const handle = listHandlePrice(cfg, l);
   const tiltTurn = isTiltTurnType(cfg, l.type) || undefined;
   const tilt = listTiltTurnPrice(cfg, l);
@@ -358,22 +397,22 @@ export function quoteInMm(q: Quote): Quote {
 export const lineTurns = (l: QuoteLine) => (l.turn && l.turn !== "none" ? r2((l.turnPrice || 0) * l.count) : 0);
 export const lineTotal = (l: QuoteLine) => r2(l.price * lineArea(l) + lineTurns(l));
 
-/** Plissé billed apart: its price per m² × the line's billed m² (0 for lines priced before extras). */
-export const linePlisse = (l: QuoteLine) => (isPlisse(l.mesh) && l.plisseM2Price !== undefined ? r2(l.plisseM2Price * lineArea(l)) : 0);
+/** Plissé / blackout billed apart: its price per m² × the line's billed m² (0 for lines priced before extras). */
+export const linePlisse = (l: QuoteLine) => (isMeshExtra(l.mesh) && l.plisseM2Price !== undefined ? r2(l.plisseM2Price * lineArea(l)) : 0);
 /** Tilt-and-turn billed apart: its extra per m² × the line's billed m² (0 for lines priced before that). */
 export const isTiltTurnExtra = (l: QuoteLine) => !!l.tiltTurn && l.tiltTurnM2Price !== undefined;
 export const lineTiltTurn = (l: QuoteLine) => (isTiltTurnExtra(l) ? r2((l.tiltTurnM2Price || 0) * lineArea(l)) : 0);
 /** Handles on a line: per window × count. */
 export const lineHandleCount = (l: QuoteLine) => (hasHandle(l.handle) ? Math.max(1, Math.round(l.handleCount || 1)) * (l.count || 0) : 0);
 export const lineHandles = (l: QuoteLine) => r2(lineHandleCount(l) * (l.handlePrice || 0));
-/** Everything a line adds below the windows (plissé + مفصلي قلاب + handles). */
+/** Everything a line adds below the windows (plissé / blackout + مفصلي قلاب + handles). */
 export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineTiltTurn(l) + lineHandles(l));
 
-export type ExtraKind = "plisse" | "plisse2" | "tiltTurn" | "jumbo" | "superJumbo";
+export type ExtraKind = QuoteExtraItem["kind"];
 /** One separate item under the windows: lines with the same kind and unit price together. */
 export interface ExtraRow {
   kind: ExtraKind;
-  /** "m2" for plissé and مفصلي قلاب, "piece" for handles. */
+  /** "m2" for plissé, blackout and مفصلي قلاب, "piece" for handles. */
   unit: "m2" | "piece";
   qty: number;
   unitPrice: number;
@@ -381,12 +420,14 @@ export interface ExtraRow {
   pozs: number[];
   /** Index in quote.extraItems when the row is an item no window carries. */
   item?: number;
+  /** Blackout sold on its own: its size (mm), how many, and where. */
+  loose?: { width: number; height: number; count: number; location: string; notes: string };
 }
 
 /** Unit of a separate item's kind. */
 export const extraUnit = (kind: ExtraKind): ExtraRow["unit"] => (kind === "jumbo" || kind === "superJumbo" ? "piece" : "m2");
 
-/** The quotation's separate items (plissé and مفصلي قلاب by m², handles by piece), in the order they first appear. */
+/** The quotation's separate items (plissé, blackout and مفصلي قلاب by m², handles by piece), in the order they first appear. */
 export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): ExtraRow[] {
   const out: ExtraRow[] = [];
   const add = (kind: ExtraKind, unit: ExtraRow["unit"], qty: number, unitPrice: number, poz: number) => {
@@ -398,13 +439,15 @@ export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): Ext
     } else out.push({ kind, unit, qty, unitPrice, total: 0, pozs: [poz] });
   };
   for (const l of lines) {
-    if (isPlisse(l.mesh) && l.plisseM2Price !== undefined) add(l.mesh as ExtraKind, "m2", lineArea(l), r2(l.plisseM2Price), l.poz);
+    if (isMeshExtra(l.mesh) && l.plisseM2Price !== undefined) add(l.mesh, "m2", lineArea(l), r2(l.plisseM2Price), l.poz);
     if (isTiltTurnExtra(l)) add("tiltTurn", "m2", lineArea(l), r2(l.tiltTurnM2Price || 0), l.poz);
     if (hasHandle(l.handle)) add(l.handle, "piece", lineHandleCount(l), r2(l.handlePrice || 0), l.poz);
   }
   items.forEach((it, item) => {
     const qty = Math.max(0, Number(it.qty) || 0);
-    if (qty > 0) out.push({ kind: it.kind, unit: extraUnit(it.kind), qty, unitPrice: r2(Number(it.unitPrice) || 0), total: 0, pozs: [], item });
+    if (!(qty > 0)) return;
+    const loose = isSized(it) ? { width: it.width!, height: it.height!, count: it.count || 1, location: it.location ?? "", notes: it.notes ?? "" } : undefined;
+    out.push({ kind: it.kind, unit: extraUnit(it.kind), qty, unitPrice: r2(Number(it.unitPrice) || 0), total: 0, pozs: [], item, ...(loose ? { loose } : {}) });
   });
   for (const x of out) {
     x.qty = x.unit === "m2" ? Math.round(x.qty * 1000) / 1000 : x.qty;
@@ -415,15 +458,81 @@ export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): Ext
 
 /** The line field an extras row's unit price is kept in. */
 export const extraPriceKey = (kind: ExtraKind) =>
-  kind === "plisse" || kind === "plisse2" ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : "handlePrice";
+  isMeshExtra(kind) ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : "handlePrice";
 
 /** Does a line belong to an extras row (for changing that row's unit price)? */
 export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice" | "item">): boolean {
-  if (row.item !== undefined) return false;
-  if (row.kind === "plisse" || row.kind === "plisse2")
+  if (row.item !== undefined || isLoose(l)) return false;
+  if (isMeshExtra(row.kind))
     return l.mesh === row.kind && l.plisseM2Price !== undefined && r2(l.plisseM2Price) === row.unitPrice;
   if (row.kind === "tiltTurn") return isTiltTurnExtra(l) && r2(l.tiltTurnM2Price || 0) === row.unitPrice;
   return l.handle === row.kind && r2(l.handlePrice || 0) === row.unitPrice;
+}
+
+// ---------- blackout sold on its own ----------
+
+/** An item sold by size (blackout on its own), not a bare quantity. */
+const isSized = (it: QuoteExtraItem) => it.kind === "blackout" && (it.width ?? 0) > 0 && (it.height ?? 0) > 0;
+
+/** The quotation as it is saved: its loose blackout lines moved from the windows to the separate items (at their end, in order). */
+export function settleLoose(q: Quote): Quote {
+  if (!q.lines.some(isLoose)) return q;
+  const items = q.lines.filter(isLoose).map((l): QuoteExtraItem => ({
+    kind: "blackout",
+    qty: lineArea(l),
+    unitPrice: r2(l.plisseM2Price || 0),
+    width: l.width,
+    height: l.height,
+    count: l.count,
+    location: l.location || undefined,
+    notes: l.notes,
+    profile: l.profile,
+    profileColor: l.profileColor,
+    priceListId: l.priceListId,
+    group: l.group,
+    key: l.key,
+  }));
+  return { ...q, lines: q.lines.filter((l) => !isLoose(l)), extraItems: [...(q.extraItems ?? []), ...items] };
+}
+
+/** For the editor: blackout sold on its own as lines again, after the windows, at the prices they were saved with. */
+export function openLoose(cfg: QuoteConfig, q: Quote): Quote {
+  if (!q.extraItems?.some(isSized)) return q;
+  const lines = q.extraItems.filter(isSized).map((it): QuoteLine => {
+    const base = newLine(cfg, 0);
+    const at = { profile: it.profile ?? base.profile, priceListId: it.priceListId ?? base.priceListId, profileColor: it.profileColor ?? base.profileColor };
+    const l: QuoteLine = {
+      ...base,
+      ...fitTo(listOf(cfg, at), { profileColor: at.profileColor, glassColor: base.glassColor }),
+      ...at,
+      type: "",
+      mesh: "blackout",
+      width: it.width!,
+      height: it.height!,
+      count: it.count || 1,
+      location: it.location ?? "",
+      notes: it.notes,
+      group: it.group ?? 0,
+      key: it.key,
+    };
+    return { ...reprice(cfg, l, true), plisseM2Price: it.unitPrice };
+  });
+  return { ...q, lines: [...q.lines, ...lines], extraItems: q.extraItems.filter((it) => !isSized(it)) };
+}
+
+/** Is there anything on it (windows, or only separate items)? False for a quotation uploaded as a file. */
+export const hasQuoteItems = (q: Pick<Quote, "lines" | "extraItems"> | null | undefined) => !!(q?.lines?.length || q?.extraItems?.length);
+
+/** The size of a blackout sold on its own, in metres, into the `looseSize` text. */
+export function looseText(tpl: string, x: Pick<NonNullable<ExtraRow["loose"]>, "width" | "height" | "count">): string {
+  const m = (mm: number) => (mm / 1000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  return tpl.replace("{w}", m(x.width)).replace("{h}", m(x.height)).replace("{n}", String(x.count));
+}
+
+/** Windows numbered 1, 2, 3…; blackout on its own has no number (0). */
+export function numbered(lines: QuoteLine[]): QuoteLine[] {
+  let n = 0;
+  return lines.map((l) => ({ ...l, poz: isLoose(l) ? 0 : ++n }));
 }
 
 /** The lowest price per m² a sales user may offer for this list price. */
@@ -435,7 +544,7 @@ export interface QuoteTotals {
   count: number;
   /** Σ windows (with دوران), without the extras. */
   linesTotal: number;
-  /** Separate items under the windows (plissé, handles). */
+  /** Separate items under the windows (plissé, blackout, handles). */
   extras: ExtraRow[];
   extrasTotal: number;
   /** Σ lines at their list prices (0 without a price list). */
@@ -450,7 +559,8 @@ export interface QuoteTotals {
   payments: [number, number, number];
 }
 
-export function quoteTotals(q: Quote): QuoteTotals {
+export function quoteTotals(quote: Quote): QuoteTotals {
+  const q = settleLoose(quote);
   const area = Math.round(q.lines.reduce((a, l) => a + lineArea(l), 0) * 1000) / 1000;
   const count = q.lines.reduce((a, l) => a + l.count, 0);
   const linesTotal = r2(q.lines.reduce((a, l) => a + lineTotal(l), 0));

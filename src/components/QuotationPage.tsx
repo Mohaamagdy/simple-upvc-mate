@@ -13,7 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { EXTRA_KEY, QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { fmtArea, lineArea, lineTotal, quoteInMm, quoteTotals } from "@/lib/quote";
+import { fmtArea, hasQuoteItems, lineArea, lineTotal, looseText, quoteInMm, quoteTotals } from "@/lib/quote";
 import { optionNames, unpackOptions } from "@/lib/quote-options";
 import { useStore } from "@/lib/store";
 import type { Order } from "@/lib/types";
@@ -56,7 +56,7 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
   const { profile } = useAuth();
   const customer = useStore((s) => s.customers.find((c) => c.id === order.customerId));
   const [drawingsOpen, setDrawingsOpen] = useState(false);
-  const main = order.quote?.lines?.length ? quoteInMm(order.quote) : null;
+  const main = order.quote && hasQuoteItems(order.quote) ? quoteInMm(order.quote) : null;
   // The options the customer did not take stay on record, to look at only.
   const options = main?.options?.length ? unpackOptions(main) : null;
   const names = options ? optionNames(options.items, tq("mix")) : {};
@@ -108,7 +108,7 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
         )}
         {quote && totals && (
           <>
-            <div className="overflow-x-auto">
+            {quote.lines.length > 0 && <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-xs text-muted-foreground">
                   <tr className="border-b">
@@ -141,12 +141,13 @@ function QuoteView({ order, onBack }: { order: Order; onBack: () => void }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div>}
             <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
               <span>{totals.count} {t("itemsShort")} · {fmtArea(totals.area)} m²</span>
               {totals.extras.map((x) => (
                 <span key={x.item !== undefined ? `item-${x.item}` : `${x.kind}-${x.unitPrice}`} data-quote-extra={x.kind}>
-                  {tq(EXTRA_KEY[x.kind])} ({x.unit === "m2" ? fmtArea(x.qty) : x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
+                  {tq(EXTRA_KEY[x.kind])}
+                  {x.loose && ` ${[x.loose.location, looseText(tq("looseSize"), x.loose)].filter(Boolean).join(" — ")}`} ({x.unit === "m2" ? fmtArea(x.qty) : x.qty} {tq(x.unit === "m2" ? "unitM2" : "unitPiece")}): {fmtMoney(x.total)}
                 </span>
               ))}
               {totals.discount > 0 && <span>{t("discount")}: {fmtMoney(totals.discount)}</span>}

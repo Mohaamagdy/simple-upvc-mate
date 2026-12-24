@@ -26,11 +26,16 @@ import {
   fitTo,
   fmtArea,
   groupsOf,
+  isLoose,
+  isMeshExtra,
   isSashType,
   lineArea,
   lineTotal,
   lineTurns,
   listOf,
+  looseText,
+  numbered,
+  openLoose,
   unpricedKey,
   listsFor,
   minPriceFor,
@@ -41,6 +46,7 @@ import {
   quoteTotals,
   reprice,
   sashAreaFactor,
+  settleLoose,
   totalDiscountPct,
   type QuoteTotals,
 } from "@/lib/quote";
@@ -59,7 +65,7 @@ import { CustomerPicker } from "@/components/CustomerPicker";
 import { WindowShapeDialog, WindowThumb } from "@/components/WindowShapeDialog";
 import { SizeInput } from "@/components/SizeInput";
 import { AreaInput } from "@/components/AreaInput";
-import { canUseAi, clearHandoff, draftPriced, draftSpec, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
+import { canUseAi, clearHandoff, draftPriced, draftSpec, isLooseDraft, peekHandoff, toHeader, type DraftHeader, type DraftLine } from "@/lib/quote-ai";
 
 /**
  * Quotation editor (0034/0035) — a full page, laid out like the Excel sheet it
@@ -70,6 +76,9 @@ import { canUseAi, clearHandoff, draftPriced, draftSpec, peekHandoff, toHeader, 
  *     colour and price list — on screen and on the print-out.
  *   - Every price comes from the line's price list (one or more per profile,
  *     see /price-lists).
+ *   - A row with an empty type and blackout as its mesh is blackout sold on its
+ *     own (isLoose in quote.ts): only a size and its price, no window. It is
+ *     saved with the separate items, not with the windows.
  *   - A new row copies the row above; Tab moves across; Enter on the last row
  *     of a group adds a row to that group.
  */
@@ -181,7 +190,7 @@ function DateField({ value, onChange, mobile }: { value: string; onChange: (v: s
 }
 
 /** Each line's width and height (mm) and type: what the drawings are confirmed against (0062 quote_size_key). */
-const sizeKey = (q: Quote) => JSON.stringify(quoteInMm(q).lines.map((l) => [Number(l.width) || 0, Number(l.height) || 0, l.type]));
+const sizeKey = (q: Quote) => JSON.stringify(quoteInMm(settleLoose(q)).lines.map((l) => [Number(l.width) || 0, Number(l.height) || 0, l.type]));
 
 export function QuotationEditor({ orderId }: { orderId?: string }) {
   const t = useT();
@@ -207,7 +216,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
-  /** The option on screen; every edit goes through setQuote, which gives new lines their key. */
+  /** The option on screen; every edit goes through setQuote, which gives new lines their key and keeps the windows numbered. */
   const [quote, setRawQuote] = useState<Quote>({
     lines: [],
     profile: "",
@@ -217,7 +226,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     validUntil: todayISO(),
     split: [70, 20, 10],
   });
-  const setQuote = (u: Quote | ((q: Quote) => Quote)) => setRawQuote((q) => withKeys(typeof u === "function" ? u(q) : u));
+  const setQuote = (u: Quote | ((q: Quote) => Quote)) => setRawQuote((q) => {
+    const next = withKeys(typeof u === "function" ? u(q) : u);
+    // A line became blackout on its own, or a window again: the windows are numbered without it.
+    return next.lines.some((l) => isLoose(l) !== (l.poz === 0)) ? { ...next, lines: numbered(next.lines) } : next;
+  });
   /** The job's other options, as they were when they were last on screen (see quote-options.ts). */
   const [others, setOthers] = useState<OptionItem[]>([]);
   const [activeId, setActiveId] = useState(FIRST_OPTION);
@@ -262,7 +275,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       setNotes(order.notes ?? "");
       if (order.quote) {
         const saved = unpackOptions(structuredClone(order.quote));
-        const items = saved.items.map((x) => ({ ...x, quote: normalize(cfg, x.quote) }));
+        const items = saved.items.map((x) => ({ ...x, quote: normalize(cfg, openLoose(cfg, x.quote)) }));
         setQuote(items.find((x) => x.id === saved.mainId)!.quote);
         setOthers(items.filter((x) => x.id !== saved.mainId));
         setActiveId(saved.mainId);
@@ -315,7 +328,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const grouped = mixP || mixC;
   const groups = useMemo(() => groupsOf(quote.lines), [quote.lines]);
 
-  const renumber = (lines: QuoteLine[]) => lines.map((l, i) => ({ ...l, poz: i + 1 }));
+  const renumber = numbered;
   const manual = !!quote.manual;
   /** Price lists page: sizes typed in metres (stored in mm). */
   const metres = !!cfg.sizesInMetres;
@@ -324,6 +337,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
     const next = dropTypedArea(cfg, l, { ...l, ...patch });
     if ("turn" in patch) next.turnTyped = undefined;
+    // Blackout has its own price: one typed for another mesh does not stay on it, nor its price on another.
+    const own = (m: MeshType) => m === "blackout" || m === "plisseBlackout";
+    if (next.mesh !== l.mesh && (own(next.mesh) || own(l.mesh))) next.plisseM2Price = 0;
     return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
   };
 
@@ -434,7 +450,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       const prev = q.lines[q.lines.length - 1];
       const group = Math.max(-1, ...q.lines.map((l) => l.group)) + 1;
       const line = prev ? copySpecs(prev, at + 1, group) : { ...newLine(cfg, at + 1), group };
-      return { ...q, lines: [...q.lines, line] };
+      return { ...q, lines: renumber([...q.lines, line]) };
     });
     focusCell(at);
   };
@@ -486,7 +502,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             width: d.width,
             height: d.height,
             count: d.count,
-            type: d.type || base.type,
+            type: isLooseDraft(d) ? "" : d.type || base.type,
             glass: d.glass || base.glass,
             glassColor: pl?.glassColors.some((c) => c.name === d.glassColor) ? d.glassColor : base.glassColor,
             mesh: d.mesh,
@@ -497,7 +513,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             // By hand: the read prices, else the list's for the separate items (0 to type).
             ...(asManual
               ? {
-                  plisseM2Price: d.mesh === "plisse" || d.mesh === "plisse2" ? (d.plissePrice ?? 0) : undefined,
+                  plisseM2Price: isMeshExtra(d.mesh) ? (d.plissePrice ?? 0) : undefined,
                   tiltTurnM2Price: d.tiltTurnPrice ?? 0,
                   handlePrice: d.handlePrice ?? 0,
                   ...(d.turnPrice !== undefined && (d.turn ?? "none") !== "none" ? { turnPrice: d.turnPrice, turnTyped: true } : {}),
@@ -508,7 +524,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           asManual,
         );
         // No price list: the price per m² is the one read, else empty (typed by hand).
-        return asManual ? { ...line, price: d.price ?? 0 } : line;
+        return asManual ? { ...line, price: isLoose(line) ? 0 : (d.price ?? 0) } : line;
       });
       const all = renumber([...lines.slice(0, at), ...added, ...lines.slice(at)]);
       const next: Quote = { ...q, lines: all, ...(asManual ? { manual: true } : {}) };
@@ -574,12 +590,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   /** What stops an option from being saved, or null. */
   const problem = (q: Quote, tot: QuoteTotals): string | null => {
     const bad = q.lines.find((l) => !(l.width > 0 && l.height > 0 && l.count > 0));
-    if (bad) return `${t("quoteLineDims")} (${t("poz")} ${bad.poz})`;
+    if (bad) return `${t("quoteLineDims")} (${isLoose(bad) ? tq("blackoutItem") : `${t("poz")} ${bad.poz}`})`;
+    // An empty type is blackout on its own; with any other mesh the window's type was forgotten.
+    const untyped = cfg.types.length > 0 && q.lines.find((l) => !l.type && !isLoose(l));
+    if (untyped) return `${tq("typeMissing")} (${t("poz")} ${untyped.poz})`;
     // A line priced from a list at zero: that price is still missing from the list.
-    const zero = !q.manual && q.lines.find((l) => !(l.price > 0));
+    const zero = !q.manual && q.lines.find((l) => !isLoose(l) && !(l.price > 0));
     if (zero) return `${tq("zeroPrice")} ${zero.poz} — ${tq("zeroPriceHint")}`;
     if (q.manual) {
-      const noPrice = q.lines.find((l) => !(l.price > 0));
+      const noPrice = q.lines.find((l) => !isLoose(l) && !(l.price > 0));
       if (noPrice) return `${tq("priceRequired")} (${t("poz")} ${noPrice.poz})`;
     }
     if (!isPartner && !q.manual) {
@@ -592,9 +611,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const gap = q.manual ? undefined : q.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
     const gapKey = gap && unpricedKey(cfg, gap);
     if (gap && gapKey) return `${tq(gapKey)} (${t("poz")} ${gap.poz})`;
-    // A separate item (plissé, مفصلي قلاب, jumbo handle) with no price: missing from the list, or not typed yet.
+    // A separate item (plissé, blackout, مفصلي قلاب, jumbo handle) with no price: missing from the list, or not typed yet.
     const noExtra = tot.extras.find((x) => !(x.unitPrice > 0));
-    if (noExtra) return `${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])} (${t("poz")} ${noExtra.pozs.join("، ")}) — ${tq("extraZeroHint")}`;
+    if (noExtra) return `${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])}${noExtra.pozs.length ? ` (${t("poz")} ${noExtra.pozs.join("، ")})` : ""} — ${tq("extraZeroHint")}`;
     if ((q.discount ?? 0) < 0 || tot.discount > tot.linesTotal + tot.extrasTotal) return tq("discountOverLines");
     // Sales: lower prices per m² and the quotation discount together stay within the cap.
     if (!isPartner && !q.manual && totalDiscountPct(tot) > cfg.maxDiscountPct + 0.01)
@@ -719,6 +738,27 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       </div>
     );
   const typeOpts = opts(cfg.types);
+  /** On a line, the type may be left empty: blackout sold on its own. */
+  const lineTypeOpts: Opt[] = [...typeOpts, { value: "", label: `— ${tq("noWindowType")}` }];
+  const typeForgotten = (l: QuoteLine) => cfg.types.length > 0 && !l.type && !isLoose(l);
+  /** Price per m² of blackout sold on its own: typed without a price list, else the list's. */
+  const loosePrice = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) =>
+    manual ? (
+      <input
+        data-qloose-price={i}
+        className={`${cell} ${h} ${(l.plisseM2Price ?? 0) > 0 ? "" : "border-destructive ring-1 ring-destructive"}`}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        value={l.plisseM2Price || ""}
+        onKeyDown={k}
+        onChange={(e) => patchLine(i, { plisseM2Price: num(e.target.value) })}
+      />
+    ) : (
+      <span data-qloose-price={i} className={`tabular-nums ${(l.plisseM2Price ?? 0) > 0 ? "" : "text-destructive"}`}>
+        {fmtMoney(l.plisseM2Price ?? 0)}
+      </span>
+    );
   const all = tq("applyToAll");
   const th = "p-1 text-start align-bottom font-medium";
   const COLS = 16;
@@ -732,12 +772,14 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     const minP = minPriceFor(cfg, l.listPrice);
     const tooLow = !isPartner && !manual && l.price < minP - 0.004;
     const k = onKey(i);
+    const loose = isLoose(l);
+    const dash = <span className="block text-center text-muted-foreground">—</span>;
     return (
       <tr key={i} className={`border-t border-border transition-colors hover:bg-primary/10 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <td className="p-1 font-medium">
           <div className="flex flex-col items-center gap-0.5">
-            <span>{l.poz}</span>
-            <WindowThumb line={l} size={28} onClick={() => openShape(i)} />
+            <span>{l.poz || "—"}</span>
+            {!loose && <WindowThumb line={l} size={28} onClick={() => openShape(i)} />}
           </div>
         </td>
         <td className="p-1 align-top">
@@ -753,29 +795,29 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </td>
         <td className="p-1"><SizeInput className={cell} mm={l.width} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { width: n })} /></td>
         <td className="p-1"><SizeInput className={cell} mm={l.height} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { height: n })} /></td>
-        <td className="p-1"><NSelect data-qtype={i} value={l.type} options={typeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
-        <td className="p-1"><NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} /></td>
+        <td className="p-1"><NSelect data-qtype={i} className={`${cell} ${typeForgotten(l) ? "border-destructive ring-1 ring-destructive" : ""}`} title={typeForgotten(l) ? tq("typeMissing") : undefined} value={l.type} options={lineTypeOpts} onKeyDown={k} onChange={(v) => patchLine(i, { type: v })} /></td>
+        <td className="p-1">{loose ? dash : <NSelect value={l.glass} options={glassOpts} onKeyDown={k} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} />}</td>
         <td className="p-1">
-          {l.glass === "panel" ? (
+          {loose || l.glass === "panel" ? (
             <span data-qpanel={i} className="block text-center text-muted-foreground">—</span>
           ) : (
             <NSelect value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onKeyDown={k} onChange={(v) => patchLine(i, { glassColor: v })} />
           )}
         </td>
         <td className="p-1 text-center">
-          {l.glass === "double" ? (
+          {!loose && l.glass === "double" ? (
             <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
           ) : (
             <span className="text-muted-foreground">—</span>
           )}
         </td>
         <td className="p-1"><NSelect data-qmesh={i} value={l.mesh} options={meshOpts} onKeyDown={k} onChange={(v) => patchLine(i, { mesh: v as MeshType })} /></td>
-        <td className="p-1"><NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} /></td>
-        <td className="p-1">{handleField(l, i, "", k)}</td>
+        <td className="p-1">{loose ? dash : <NSelect data-qturn={i} value={l.turn ?? "none"} options={turnOpts} onKeyDown={k} onChange={(v) => patchLine(i, { turn: v as TurnType })} />}</td>
+        <td className="p-1">{loose ? dash : handleField(l, i, "", k)}</td>
         <td className="p-1"><input className={cell} type="number" inputMode="decimal" min={1} value={l.count || ""} onKeyDown={k} onChange={(e) => patchLine(i, { count: num(e.target.value) })} /></td>
         <td className="p-1 tabular-nums text-muted-foreground">{areaField(l, i, "", k)}</td>
         <td className="p-1">
-          <div className="flex items-center gap-1">
+          {loose ? loosePrice(l, i, "", k) : <div className="flex items-center gap-1">
             <input
               data-qprice={i}
               className={`${cell} ${tooLow || noSash ? "border-destructive ring-1 ring-destructive" : ""}`}
@@ -791,10 +833,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
             ) : (
               changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />
             )}
-          </div>
+          </div>}
         </td>
         <td data-qtotal={i} className="p-1 text-end font-semibold tabular-nums">
-          {fmtMoney(lineTotal(l))}
+          {loose ? "—" : fmtMoney(lineTotal(l))}
           {lineTurns(l) > 0 && (
             <div data-qturns={i} className="text-[11px] font-normal text-muted-foreground">
               {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
@@ -841,11 +883,12 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         )}
       </label>
     );
+    const loose = isLoose(l);
     return (
       <div key={i} className={`rounded-lg border border-border p-3 space-y-2 ${stripe(n)}`} data-stripe={n % 2 ? "shade" : "plain"}>
         <div className="flex items-center gap-2">
-          <span className="w-6 shrink-0 text-center font-semibold">{l.poz}</span>
-          <WindowThumb line={l} size={30} onClick={() => openShape(i)} />
+          <span className="w-6 shrink-0 text-center font-semibold">{l.poz || "—"}</span>
+          {!loose && <WindowThumb line={l} size={30} onClick={() => openShape(i)} />}
           <input
             data-qrow={i}
             className={`${cell} h-10 text-base`}
@@ -875,39 +918,40 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         <div className="grid grid-cols-2 gap-2">
           <label className="min-w-0">
             <span className={fieldLabel}>{t("windowType")}</span>
-            <NSelect data-qtype={i} className={`${cell} h-10`} value={l.type} options={typeOpts} onChange={(v) => patchLine(i, { type: v })} />
+            <NSelect data-qtype={i} className={`${cell} h-10 ${typeForgotten(l) ? "border-destructive ring-1 ring-destructive" : ""}`} value={l.type} options={lineTypeOpts} onChange={(v) => patchLine(i, { type: v })} />
           </label>
-          <label className="min-w-0">
+          {!loose && <label className="min-w-0">
             <span className={fieldLabel}>{t("glass")}</span>
             <NSelect className={`${cell} h-10`} value={l.glass} options={glassOpts} onChange={(v) => patchLine(i, { glass: v as QuoteLine["glass"] })} />
-          </label>
-          <label className="min-w-0">
+          </label>}
+          {!loose && <label className="min-w-0">
             <span className={fieldLabel}>{t("glassColor")}</span>
             {l.glass === "panel" ? (
               <span data-qpanel={i} className={`${cell} flex h-10 items-center text-muted-foreground`}>—</span>
             ) : (
               <NSelect className={`${cell} h-10`} value={l.glassColor} options={glassColorOpts(listOf(cfg, l))} onChange={(v) => patchLine(i, { glassColor: v })} />
             )}
-          </label>
+          </label>}
           <label className="min-w-0">
             <span className={fieldLabel}>{t("mesh")}</span>
             <NSelect data-qmesh={i} className={`${cell} h-10`} value={l.mesh} options={meshOpts} onChange={(v) => patchLine(i, { mesh: v as MeshType })} />
           </label>
-          <label className="min-w-0">
+          {!loose && <label className="min-w-0">
             <span className={fieldLabel}>{tq("turn")}</span>
             <NSelect data-qturn={i} className={`${cell} h-10`} value={l.turn ?? "none"} options={turnOpts} onChange={(v) => patchLine(i, { turn: v as TurnType })} />
-          </label>
-          <div className="min-w-0">
+          </label>}
+          {!loose && <div className="min-w-0">
             <span className={fieldLabel}>{tq("handle")}</span>
             {handleField(l, i, "h-10")}
-          </div>
+          </div>}
         </div>
+        {typeForgotten(l) && <p data-qtype-missing={i} className="text-xs text-destructive">{tq("typeMissing")}</p>}
         {noSash && (
           <p data-qsash-unpriced={i} className="text-xs text-destructive">
             {tq(noSash)}
           </p>
         )}
-        {l.glass === "double" && (
+        {!loose && l.glass === "double" && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={l.georgian} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
             {t("georgian")}
@@ -917,9 +961,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <label className="min-w-0 flex-1">
             <span className={fieldLabel}>
               {t("pricePerM2")}
-              {!manual && ` · ${t("listPrice")} ${fmtMoney(l.listPrice)}`}
+              {!manual && !loose && ` · ${t("listPrice")} ${fmtMoney(l.listPrice)}`}
             </span>
-            <div className="flex items-center gap-1">
+            {loose ? loosePrice(l, i, "h-10 text-base") : <div className="flex items-center gap-1">
               <input
                 data-qprice={i}
                 className={`${cell} h-10 text-base ${tooLow || noSash ? "border-destructive ring-1 ring-destructive" : ""}`}
@@ -930,11 +974,11 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                 onChange={(e) => patchLine(i, { price: num(e.target.value) })}
               />
               {changed && <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" aria-label={t("priceChanged")} />}
-            </div>
+            </div>}
           </label>
           <div className="pb-2 text-end">
             <div className="text-[11px] text-muted-foreground">{areaField(l, i, "h-8 w-20")} {t("sqm")}</div>
-            <div data-qtotal={i} className="font-semibold tabular-nums">{fmtMoney(lineTotal(l))}</div>
+            <div data-qtotal={i} className="font-semibold tabular-nums">{loose ? "—" : fmtMoney(lineTotal(l))}</div>
             {lineTurns(l) > 0 && (
               <div data-qturns={i} className="text-[11px] text-muted-foreground">
                 {tq("turnsTotal")} {fmtMoney(lineTurns(l))}
@@ -1273,12 +1317,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
               </tr>
             </thead>
             <tbody>
+              {/* Blackout sold on its own is a line above: its size and price are changed there. */}
               {totals.extras.map((x, n) => (
                 <tr key={x.item !== undefined ? `item-${x.item}` : `${x.kind}-${x.unitPrice}`} className="border-t border-border" data-quote-extra={x.kind}>
                   <td className="p-1">{tq(EXTRA_KEY[x.kind])}</td>
-                  <td className="p-1 tabular-nums">{x.item !== undefined ? "—" : `${t("poz")} ${x.pozs.join("، ")}`}</td>
+                  <td className="p-1 tabular-nums">{x.loose ? [x.loose.location, looseText(tq("looseSize"), x.loose)].filter(Boolean).join(" — ") : x.item !== undefined ? "—" : `${t("poz")} ${x.pozs.join("، ")}`}</td>
                   <td className="p-1 tabular-nums">
-                    {x.item !== undefined ? (
+                    {x.item !== undefined && !x.loose ? (
                       <input
                         data-qitem-qty={x.item}
                         className={`${cell} w-20`}
@@ -1296,7 +1341,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                   </td>
                   <td className="p-1">{tq(x.unit === "m2" ? "unitM2" : "unitPiece")}</td>
                   <td className="p-1">
-                    {x.item !== undefined ? (
+                    {x.item !== undefined && !x.loose ? (
                       // An item no window carries: its own price, typed or read from the message.
                       <input
                         data-qitem-price={x.item}
@@ -1307,7 +1352,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                         value={x.unitPrice || ""}
                         onChange={(e) => patchItem(x.item!, { unitPrice: num(e.target.value) })}
                       />
-                    ) : manual ? (
+                    ) : manual && !x.loose ? (
                       // No price list: the price is typed here and goes on every line of this row.
                       <input
                         data-qextra-price={n}
@@ -1329,7 +1374,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
                   <td className="p-1 text-end font-semibold tabular-nums">
                     <span className="inline-flex items-center gap-1">
                       {fmtMoney(x.total)}
-                      {x.item !== undefined && (
+                      {x.item !== undefined && !x.loose && (
                         <button
                           type="button"
                           data-qitem-remove={x.item}

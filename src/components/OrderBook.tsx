@@ -1,6 +1,6 @@
 import { ReferrerPicker, ReferrerTag } from "@/components/ReferrerPicker";
 import { CustomerPicker } from "@/components/CustomerPicker";
-import { quoteConfig } from "@/lib/quote";
+import { hasQuoteItems, quoteConfig } from "@/lib/quote";
 import { jobOperatingCost, operatingRate } from "@/lib/operating-cost";
 import { PendingForOrder } from "@/components/PurchaseLines";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -935,7 +935,7 @@ function QuoteDocButtons({ order, onDrawings, look = "full" }: { order: Order; o
   const pick = picked === "all" || options.some((o) => o.id === picked) ? picked : undefined;
   if (!order.quote) return null;
   // Once it is an order, its quotation is read only: open its page to see the lines (not on that page itself).
-  const showLines = order.status !== "quotation" && !!order.quote.lines?.length && path !== `/quotations/${order.id}`;
+  const showLines = order.status !== "quotation" && hasQuoteItems(order.quote) && path !== `/quotations/${order.id}`;
   return (
     <>
       {showLines && (
@@ -2032,7 +2032,7 @@ function EditOrderDialog({
   const { profile } = useAuth();
   const isMoney = profile?.role === "partner" || profile?.role === "accountant";
   // A confirmed quotation (now an order) keeps its customer and figures (0062 QUOTE_LOCKED).
-  const quoteFrozen = !!order.quote?.lines?.length && order.status !== "quotation";
+  const quoteFrozen = hasQuoteItems(order.quote) && order.status !== "quotation";
 
   // Re-sync the form whenever a different order is opened for editing.
   useMemo(() => {

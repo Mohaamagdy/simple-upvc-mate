@@ -14,14 +14,15 @@ import { findAmount, matchNames, norm } from "./money-bot";
 /**
  * What a price is: a profile colour per m² (or as a sash inside a sash), a
  * glass colour as single / double, georgian, tilt-and-turn, plissé with one / two handles,
+ * plissé with blackout, blackout,
  * دوران fixed / moving.
  */
-export type PriceTarget = "profile" | "sash" | "single" | "double" | "georgian" | "tiltTurn" | "plisse" | "plisse2" | "turnFixed" | "turnMoving";
-export const PRICE_TARGETS: PriceTarget[] = ["profile", "sash", "single", "double", "georgian", "tiltTurn", "plisse", "plisse2", "turnFixed", "turnMoving"];
+export type PriceTarget = "profile" | "sash" | "single" | "double" | "georgian" | "tiltTurn" | "plisse" | "plisse2" | "plisseBlackout" | "blackout" | "turnFixed" | "turnMoving";
+export const PRICE_TARGETS: PriceTarget[] = ["profile", "sash", "single", "double", "georgian", "tiltTurn", "plisse", "plisse2", "plisseBlackout", "blackout", "turnFixed", "turnMoving"];
 /** Targets with no colour name: one price per list. */
-const LIST_WIDE: PriceTarget[] = ["georgian", "tiltTurn", "plisse", "plisse2", "turnFixed", "turnMoving"];
+const LIST_WIDE: PriceTarget[] = ["georgian", "tiltTurn", "plisse", "plisse2", "plisseBlackout", "blackout", "turnFixed", "turnMoving"];
 export const isListWide = (t: PriceTarget | null) => !!t && LIST_WIDE.includes(t);
-const LIST_FIELD = { georgian: "georgianPrice", tiltTurn: "tiltTurnPrice", plisse: "plissePrice", plisse2: "plisse2Price", turnFixed: "turnFixedPrice", turnMoving: "turnMovingPrice" } as const;
+const LIST_FIELD = { georgian: "georgianPrice", tiltTurn: "tiltTurnPrice", plisse: "plissePrice", plisse2: "plisse2Price", plisseBlackout: "plisseBlackoutPrice", blackout: "blackoutPrice", turnFixed: "turnFixedPrice", turnMoving: "turnMovingPrice" } as const;
 
 export interface PriceEdit {
   mode: "set" | "percent";
@@ -71,6 +72,7 @@ const RE_NOT_PRICE = /(اشترينا|اشترنا|اشتريت|استلمنا|�
 const RE_TILT_TURN = /مفصل\S*\s*(?:و\s*)?قلاب|قلاب\S*\s*(?:و\s*)?مفصل/;
 const RE_GEORGIAN = /(جورجي|جورجيا|جورجيان|جورجين)/;
 const RE_PLISSE = /(بليس|بلسيه|بليسيه|بليسه)/;
+const RE_BLACKOUT = /(بلاك\s*(?:ا?وت|اوط)|black\s*out)/;
 /** Plissé with two handles: "2 يد", "اتنين يد", "يدين" (normalised text). */
 const RE_TWO_HANDLES = /(?:^|\s)(?:2|اتنين|اثنين|تنين)\s*(?:يد|ايد)(?:\s|$)|(?:^|\s)[بو]?(?:ال)?(?:يدين|ايدين)(?:\s|$)/;
 const RE_SINGLE = /(^|\s)[وب]?(ال)?(سنجل|سينجل|سنجيل|سنحل)(\s|$)/;
@@ -123,7 +125,7 @@ export function parsePriceEdit(text: string, cfg: QuoteConfig): PriceEdit | null
 
   let mode: PriceEdit["mode"] | null = null;
   if (pctM && (RE_UP.test(t) || RE_DOWN.test(t)) && (listWord || lists.length || profiles.length || RE_PRICE_WORD.test(t))) mode = "percent";
-  else if (findAmount(text) > 0 && RE_SET_VERB.test(t) && (listWord || ((RE_PRICE_WORD.test(t) || anyColor || RE_GEORGIAN.test(t) || RE_PLISSE.test(t)) && (lists.length || profiles.length))))
+  else if (findAmount(text) > 0 && RE_SET_VERB.test(t) && (listWord || ((RE_PRICE_WORD.test(t) || anyColor || RE_GEORGIAN.test(t) || RE_PLISSE.test(t) || RE_BLACKOUT.test(t)) && (lists.length || profiles.length))))
     mode = "set";
   else if (findAmount(text) > 0 && listWord && RE_PRICE_WORD.test(t)) mode = "set";
   if (!mode) return null;
@@ -155,6 +157,7 @@ export function parsePriceEdit(text: string, cfg: QuoteConfig): PriceEdit | null
   }
   if (RE_TILT_TURN.test(t)) edit.target = "tiltTurn";
   else if (RE_GEORGIAN.test(t)) edit.target = "georgian";
+  else if (RE_BLACKOUT.test(t)) edit.target = RE_PLISSE.test(t) ? "plisseBlackout" : "blackout";
   else if (RE_PLISSE.test(t)) edit.target = RE_TWO_HANDLES.test(t) ? "plisse2" : "plisse";
   if (edit.target) return edit;
   const sash = RE_SASH.test(t);
@@ -222,6 +225,8 @@ export function priceChanges(cfg: QuoteConfig, e: PriceEdit): PriceChange[] {
     { target: "tiltTurn" as const, name: "", old: list.tiltTurnPrice },
     { target: "plisse" as const, name: "", old: list.plissePrice },
     { target: "plisse2" as const, name: "", old: list.plisse2Price },
+    { target: "plisseBlackout" as const, name: "", old: list.plisseBlackoutPrice },
+    { target: "blackout" as const, name: "", old: list.blackoutPrice },
     { target: "turnFixed" as const, name: "", old: list.turnFixedPrice },
     { target: "turnMoving" as const, name: "", old: list.turnMovingPrice },
   ]
@@ -304,6 +309,8 @@ export function priceDiff(oldRaw: unknown, newRaw: unknown): { rows: PriceDiffRo
       [keyOf("tiltTurn", ""), { target: "tiltTurn" as const, name: "", price: l.tiltTurnPrice }] as const,
       [keyOf("plisse", ""), { target: "plisse" as const, name: "", price: l.plissePrice }] as const,
       [keyOf("plisse2", ""), { target: "plisse2" as const, name: "", price: l.plisse2Price }] as const,
+      [keyOf("plisseBlackout", ""), { target: "plisseBlackout" as const, name: "", price: l.plisseBlackoutPrice }] as const,
+      [keyOf("blackout", ""), { target: "blackout" as const, name: "", price: l.blackoutPrice }] as const,
       [keyOf("turnFixed", ""), { target: "turnFixed" as const, name: "", price: l.turnFixedPrice }] as const,
       [keyOf("turnMoving", ""), { target: "turnMoving" as const, name: "", price: l.turnMovingPrice }] as const,
     ]);

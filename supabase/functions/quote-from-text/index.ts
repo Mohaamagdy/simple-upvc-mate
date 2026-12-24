@@ -53,7 +53,7 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "ima
 const AUDIO_TYPES = ["audio/wav"];
 const MAX_AUDIO_B64 = 6_000_000; // two minutes of 16 kHz mono WAV is ~5.1 MB in base64
 
-const PRICE_KEYS = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"] as const;
+const PRICE_KEYS = ["perM2", "plisse", "plisse2", "plisseBlackout", "blackout", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"] as const;
 /** Order-wide prices as numbers (0 = not written). */
 const cleanPrices = (v: unknown) => {
   const p = (v ?? {}) as Record<string, unknown>;
@@ -79,7 +79,8 @@ const LINE_SCHEMA = {
           count: { type: "INTEGER", description: "How many of this item (default 1)" },
           glass: { type: "STRING", enum: ["single", "double", "panel", "unknown"] },
           glassColor: { type: "STRING", description: "One of the allowed glass colours exactly, or empty" },
-          mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "plisse2", "unknown"] },
+          mesh: { type: "STRING", enum: ["none", "fixed", "sliding", "plisse", "plisse2", "plisseBlackout", "blackout", "unknown"] },
+          noWindow: { type: "STRING", enum: ["yes", "no", "unknown"], description: "yes ONLY for a blackout sold on its own: a size with بلاك أوت and no window written for it; else no" },
           georgian: { type: "STRING", enum: ["yes", "no", "unknown"] },
           turn: { type: "STRING", enum: ["none", "fixed", "moving", "unknown"] },
           sashInSash: { type: "STRING", enum: ["yes", "no", "unknown"] },
@@ -94,17 +95,17 @@ const LINE_SCHEMA = {
           unsure: { type: "BOOLEAN", description: "true if anything in this line was hard to read or guessed" },
           note: { type: "STRING", description: "Short Arabic note on what is unclear, or empty" },
         },
-        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "georgian", "turn", "sashInSash", "handle", "handleCount", "priceM2", "lineTotal", "area", "profile", "profileColor", "notes", "unsure", "note"],
+        required: ["location", "type", "width", "height", "unit", "count", "glass", "glassColor", "mesh", "noWindow", "georgian", "turn", "sashInSash", "handle", "handleCount", "priceM2", "lineTotal", "area", "profile", "profileColor", "notes", "unsure", "note"],
       },
     },
     items: {
       type: "ARRAY",
-      description: "Rows that are not a window: no width/height, only a pricier handle, plissé or مفصلي قلاب (e.g. عدد 5 أكرة جامبو). Empty when none.",
+      description: "Rows that are not a window: no width/height, only a pricier handle, plissé, blackout or مفصلي قلاب (e.g. عدد 5 أكرة جامبو). Empty when none.",
       items: {
         type: "OBJECT",
         properties: {
-          kind: { type: "STRING", enum: ["jumbo", "superJumbo", "plisse", "plisse2", "tiltTurn"] },
-          qty: { type: "NUMBER", description: "Pieces for handles, m² for plissé / مفصلي قلاب, exactly as written" },
+          kind: { type: "STRING", enum: ["jumbo", "superJumbo", "plisse", "plisse2", "plisseBlackout", "blackout", "tiltTurn"] },
+          qty: { type: "NUMBER", description: "Pieces for handles, m² for plissé / blackout / مفصلي قلاب, exactly as written" },
           unitPrice: { type: "NUMBER", description: "Price of one piece (handles) or one m², exactly as written, else 0" },
           total: { type: "NUMBER", description: "The row's total exactly as written, else 0" },
         },
@@ -121,6 +122,8 @@ const LINE_SCHEMA = {
         perM2: { type: "NUMBER", description: "One price per m² for all the windows (سعر المتر ...), else 0" },
         plisse: { type: "NUMBER", description: "Plissé mesh price per m² (one handle, or plissé with no handle count), else 0" },
         plisse2: { type: "NUMBER", description: "Plissé mesh with two handles, price per m², else 0" },
+        plisseBlackout: { type: "NUMBER", description: "Plissé + blackout together (بليسيه + بلاك أوت), one price per m², else 0" },
+        blackout: { type: "NUMBER", description: "Blackout (بلاك أوت) price per m², else 0" },
         jumbo: { type: "NUMBER", description: "Jumbo handle price per piece, else 0" },
         superJumbo: { type: "NUMBER", description: "Super jumbo handle price per piece, else 0" },
         turnFixed: { type: "NUMBER", description: "Fixed دوران price per window, else 0" },
@@ -130,7 +133,7 @@ const LINE_SCHEMA = {
         discount: { type: "NUMBER", description: "Discount as an amount of money, else 0" },
         discountPct: { type: "NUMBER", description: "Discount as a percent (خصم 5%), else 0" },
       },
-      required: ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"],
+      required: ["perM2", "plisse", "plisse2", "plisseBlackout", "blackout", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"],
     },
     customer: {
       type: "OBJECT",
@@ -157,7 +160,8 @@ Rules:
 - Only report what is WRITTEN. Never infer glass, glass colour or mesh from the window type: the workshop fills its usual specs itself.
 - glass: دبل/double → "double", سنجل/سينجل/single → "single", a solid panel instead of glass (بانل/بانوه/بانيه/صاج/حشو) → "panel" (then glassColor ""), not said → "unknown".
 - glassColor: choose exactly from ${JSON.stringify(glassColors)} if said (شفاف، فاميه، عاكس، مصنفر...), else "".
-- mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه 1 يد/يد واحدة → "plisse", بليسيه 2 يد/يدين/اتنين يد → "plisse2", بدون سلك → "none"; "بليسيه" alone without the number of handles → "plisse" with unsure=true and an Arabic note asking 1 يد ولا 2 يد. Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
+- mesh: ONLY if a mesh word is written for that item (سلك/ناموسية/شبك/بليسيه/بلاك أوت): سلك ثابت → "fixed", سلك جرار/سحاب → "sliding", بليسيه 1 يد/يد واحدة → "plisse", بليسيه 2 يد/يدين/اتنين يد → "plisse2", بليسيه with بلاك أوت on the same item (بليسيه + بلاك أوت / بليسيه وبلاك أوت / بليسيه بلاك أوت) → "plisseBlackout" whatever the number of handles, بلاك أوت without بليسيه (بلاك اوت/بلاكاوت/blackout) → "blackout", بدون سلك → "none"; "بليسيه" alone without the number of handles → "plisse" with unsure=true and an Arabic note asking 1 يد ولا 2 يد. Otherwise "unknown" — the word "جرار" alone is the window type, not a mesh.
+- noWindow: بلاك أوت can be sold on its own, with no window. A row that has a size and بلاك أوت and NO window written for it (no type, glass, colour or the word شباك/باب; e.g. "بلاك أوت 120×150 عدد 2", "بلاك أوت لوحده 1.20 في 1.50") → a line with mesh "blackout", type "" and noWindow "yes"; its price per m² → priceM2, its row total → lineTotal. A window that has بلاك أوت on it, even when its type is not written ("شباك 120×150 بلاك أوت") → noWindow "no". Everything else → "no".
 - profile / profileColor (القطاع ولونه): usually written once at the top of the message for the whole order → the top-level "profile"/"profileColor", chosen exactly from profiles ${JSON.stringify(profiles)} and colours ${JSON.stringify(profileColors)}, else "". Put them on a line only if THAT item is written with a different one; otherwise leave the line's profile/profileColor "".
 - notes: shape details written for that item, rewritten in THESE standard phrases (the app draws the window from them), joined with "، ":
   • fan (شفاط): "شفاط مربع <size> <فوق|تحت> <يمين|شمال>" or "شفاط مدور <فوق|تحت> <يمين|شمال>" — مدور/دائري/متخرم في الزجاج → مدور; size in cm (20, 25, 30) only for مربع.
@@ -177,8 +181,8 @@ Rules:
 - sashInSash: "ضلفة داخل ضلفة" / "ضلفه جوه ضلفه" written for that item → "yes"; not said → "unknown".
 - location: the room if written (صالة، مطبخ، حمام، أوضة نوم، بلكونة...), else "".
 - customer: the customer's name and address/area if the text gives them (e.g. "الاسم: ...", "أ/ محمد ...", "العنوان: ...", "مدينة نصر"), else "". Never put a room in the address.
-- Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; the مفصلي قلاب extra per m² (زيادة المفصلي قلاب / المفصلي قلاب بند لوحده) → prices.tiltTurn; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
-- A row with NO window size that is only a pricier handle (أوكرة/أكرة جامبو, سوبر جامبو), plissé mesh or مفصلي قلاب (e.g. "عدد 5 اكره جامبو" with 0 width/height, price 150, total 750) is NOT a window: never put it in "lines". Put it in "items": kind (jumbo / superJumbo / plisse 1 handle / plisse2 2 handles / tiltTurn), qty = the count written (pieces for handles, m² for plissé or مفصلي قلاب), unitPrice = its price column (per piece for handles), total = its total; copy numbers as written, never compute. No such row → empty "items".
+- Prices: only when WRITTEN (a priced quotation photo, a price list, or the sales person's message). Copy each number exactly as written; never compute, total, divide or guess a price. An item's price per m² (سعر المتر / المتر ب / م²) → its priceM2; an item row's total (الإجمالي / القيمة) → its lineTotal; m² per window written for an item (المسطح / الأمتار), mostly for ضلفة داخل ضلفة → its area. One price per m² for the whole order → prices.perM2. Plissé mesh price per m² → prices.plisse (2 handles: prices.plisse2); بليسيه + بلاك أوت together per m² → prices.plisseBlackout; بلاك أوت per m² → prices.blackout; jumbo / super jumbo handle per piece → prices.jumbo / prices.superJumbo; دوران ثابت / متحرك per window → prices.turnFixed / prices.turnMoving; the مفصلي قلاب extra per m² (زيادة المفصلي قلاب / المفصلي قلاب بند لوحده) → prices.tiltTurn; نقل → prices.transport; خصم → prices.discount (money) or prices.discountPct (%). The order's grand total and subtotals are never an item's price. Not written → 0.
+- A row with NO window size that is only a pricier handle (أوكرة/أكرة جامبو, سوبر جامبو), plissé mesh, blackout or مفصلي قلاب (e.g. "عدد 5 اكره جامبو" with 0 width/height, price 150, total 750) is NOT a window: never put it in "lines". Put it in "items": kind (jumbo / superJumbo / plisse 1 handle / plisse2 2 handles / plisseBlackout / blackout / tiltTurn), qty = the count written (pieces for handles, m² for plissé, blackout or مفصلي قلاب), unitPrice = its price column (per piece for handles), total = its total; copy numbers as written, never compute. No such row → empty "items".
 - Ignore phone numbers (they are removed as "[رقم]"), greetings and anything else that is not an item, a price or the customer's name/address.
 - Never invent items or sizes. If a number cannot be read, give your best reading and set unsure=true with a short Arabic note.
 - Voice note: what is SAID counts as written. Spoken sizes: "متر وعشرين" → 1.2 with unit "m"; "متر ونص" → 1.5 "m"; "ميه وعشرين" → 120 with unit "unknown" (or "cm" if سم/سنتي is said); "ألف ومتين" → 1200 "unknown" (or "mm" if ملي is said). "في" between two sizes separates width and height. Put the whole speech in "heard" (Arabic, as said) and never write a phone number there or anywhere: use [رقم]. Not a voice note → "heard" is "". "عميل رقم ..."/"كود ..." said for the customer is customer.customerNo (a short number, never a size or a phone).

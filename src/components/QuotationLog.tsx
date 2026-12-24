@@ -4,8 +4,8 @@ import { fetchOrderLog } from "@/lib/db";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
-import { quoteInMm, quoteTotals } from "@/lib/quote";
-import { FIRST_OPTION, optionNames, unpackOptions } from "@/lib/quote-options";
+import { hasQuoteItems, quoteInMm, quoteTotals } from "@/lib/quote";
+import { FIRST_OPTION, optionNames, unpackOptions, withoutKeys } from "@/lib/quote-options";
 import { useStore } from "@/lib/store";
 import type { Order, OrderLogEntry, Quote, QuoteLine } from "@/lib/types";
 
@@ -55,7 +55,7 @@ function describe(
 
   let qa = asQuote(o.quote);
   let qb = asQuote(n.quote);
-  if (qa?.lines.length && qb?.lines.length && (qa.options || qb.options)) {
+  if (qa && qb && hasQuoteItems(qa) && hasQuoteItems(qb) && (qa.options || qb.options)) {
     // Options of one job: say what happened to each, then compare the main one with itself before.
     const a = unpackOptions(qa);
     const b = unpackOptions(qb);
@@ -65,7 +65,7 @@ function describe(
     for (const x of a.items) if (!nb[x.id]) out.push(fill("logOptionRemoved", { a: na[x.id] }));
     if ((qa.optionId ?? FIRST_OPTION) !== (qb.optionId ?? FIRST_OPTION)) out.push(fill("logOptionMain", { a: nb[b.mainId] }));
     // A line's key says nothing to a reader (a quotation gets them with its first copy).
-    const bare = (q: Quote) => ({ ...q, lines: q.lines.map((l) => ({ ...l, key: undefined })) });
+    const bare = withoutKeys;
     for (const x of b.items) {
       const was = a.items.find((y) => y.id === x.id)?.quote;
       if (!was || x.id === b.mainId || same(bare(was), bare(x.quote))) continue;

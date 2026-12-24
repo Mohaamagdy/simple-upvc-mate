@@ -1,5 +1,5 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, areaByHand, defaultListFor, isSashType, isTiltTurnType, listsFor, profilesOf, sashAreaFactor, windowM2 } from "./quote";
+import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, areaByHand, defaultListFor, isMeshExtra, isSashType, isTiltTurnType, listsFor, profilesOf, sashAreaFactor, windowM2 } from "./quote";
 import type { HandleType, MeshType, QuoteConfig, QuoteExtraItem, TurnType } from "./types";
 
 /**
@@ -29,6 +29,8 @@ export interface AiLine {
   turn?: TurnType | "unknown";
   /** «ضلفة داخل ضلفة» written: the line takes that window type. */
   sashInSash?: "yes" | "no" | "unknown";
+  /** Blackout sold on its own, by size, with no window (older function versions send none). */
+  noWindow?: "yes" | "no" | "unknown";
   /** A pricier handle (older function versions send none). */
   handle?: HandleType | "unknown";
   handleCount?: number;
@@ -50,6 +52,9 @@ export interface AiPrices {
   perM2: number;
   plisse: number;
   plisse2: number;
+  /** Plissé and blackout together, one price per m². */
+  plisseBlackout: number;
+  blackout: number;
   jumbo: number;
   superJumbo: number;
   turnFixed: number;
@@ -60,7 +65,7 @@ export interface AiPrices {
   discount: number;
   discountPct: number;
 }
-const PRICE_KEYS: (keyof AiPrices)[] = ["perM2", "plisse", "plisse2", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"];
+const PRICE_KEYS: (keyof AiPrices)[] = ["perM2", "plisse", "plisse2", "plisseBlackout", "blackout", "jumbo", "superJumbo", "turnFixed", "turnMoving", "tiltTurn", "transport", "discount", "discountPct"];
 export const toPrices = (raw: unknown): AiPrices => {
   const p = (raw ?? {}) as Record<string, unknown>;
   return Object.fromEntries(PRICE_KEYS.map((k) => [k, Math.max(0, Number(p[k]) || 0)])) as unknown as AiPrices;
@@ -81,6 +86,8 @@ export interface DraftLine {
   glass: "single" | "double" | "panel" | "";
   glassColor: string;
   mesh: MeshType;
+  /** Blackout sold on its own: a size and no window (isLooseDraft); its type stays "". */
+  noWindow?: boolean;
   georgian: boolean;
   turn: TurnType;
   /** Missing (drafts saved before) = none. */
@@ -94,6 +101,7 @@ export interface DraftLine {
   price?: number;
   /** The row's written total, if any: `price` follows it when the type is corrected. */
   rowTotal?: number;
+  /** Price per m² of the line's separate mesh (plissé, blackout). */
   plissePrice?: number;
   /** مفصلي قلاب extra per m² (separate item). */
   tiltTurnPrice?: number;
@@ -130,7 +138,7 @@ export const moneyOf = (p: AiPrices): Pick<DraftHeader, "transport" | "discount"
   ...(p.discountPct > 0 ? { discount: p.discountPct, discountType: "pct" as const } : p.discount > 0 ? { discount: p.discount, discountType: "amount" as const } : {}),
 });
 
-const ITEM_KINDS: QuoteExtraItem["kind"][] = ["jumbo", "superJumbo", "plisse", "plisse2", "tiltTurn"];
+const ITEM_KINDS: QuoteExtraItem["kind"][] = ["jumbo", "superJumbo", "plisse", "plisse2", "plisseBlackout", "blackout", "tiltTurn"];
 /**
  * The bot's separate items as the quotation keeps them. A unit price missing
  * but a total written: the unit price is the total ÷ the quantity, worked out
@@ -150,6 +158,9 @@ export function toItems(raw: unknown): QuoteExtraItem[] {
   }
   return out;
 }
+
+/** Blackout sold on its own: only its size (and its price) matter. */
+export const isLooseDraft = (d: Pick<DraftLine, "noWindow" | "mesh">) => !!d.noWindow && d.mesh === "blackout";
 
 /** A draft line carries a written price (so the quotation opens with no price list). */
 export const draftPriced = (d: DraftLine) =>
@@ -224,14 +235,16 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const saidColor = pick(a.glassColor, glassColors);
     const glassColor = glass === "panel" ? "" : saidColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : "");
     const mesh = MESH_TYPES.find((m) => m === a.mesh) ?? (rule.mesh || "none");
-    const turn = TURN_TYPES.find((m) => m === a.turn) ?? (rule.turn || "none");
+    // Blackout on its own only when the bot says so: a window whose type was not written still asks for it.
+    const loose = a.noWindow === "yes" && a.mesh === "blackout" && !type;
+    const turn = loose ? "none" : TURN_TYPES.find((m) => m === a.turn) ?? (rule.turn || "none");
     // A different profile/colour only when written next to this window.
     const profile = pick(a.profile, profilesOf(cfg)) || "";
     const lineProfile = profile && profile !== header.profile ? profile : "";
     const color = pick(a.profileColor, profileColorsOf(cfg, lineProfile || header.profile)) || "";
     const lineColor = color && (lineProfile || color !== header.profileColor) ? color : "";
     const count = Math.max(1, Math.round(Number(a.count) || 1));
-    const handle: HandleType = a.handle === "jumbo" || a.handle === "superJumbo" ? a.handle : "none";
+    const handle: HandleType = loose ? "none" : a.handle === "jumbo" || a.handle === "superJumbo" ? a.handle : "none";
     const handleCount = handle !== "none" ? Math.max(1, Math.round(Number(a.handleCount) || 1)) : undefined;
     // Written prices. A row's total becomes a price per m² on the billed m²
     // (priceFromTotal), worked out here, not by the AI.
@@ -245,12 +258,15 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       price = priceFromTotal(cfg, { type: type ?? "", width: w.mm, height: h.mm, count, area }, total);
       fromTotal = price !== undefined;
     }
-    if (price === undefined) price = pos(pr.perM2);
-    const plissePrice = mesh === "plisse" ? pos(pr.plisse) : mesh === "plisse2" ? pos(pr.plisse2 || pr.plisse) : undefined;
+    if (price === undefined && !loose) price = pos(pr.perM2);
+    const meshPrice = mesh === "plisse2" ? pos(pr.plisse2 || pr.plisse) : isMeshExtra(mesh) ? pos(pr[mesh]) : undefined;
+    // Its own row's price is the blackout's, not a window's.
+    const plissePrice = loose ? (price ?? meshPrice) : meshPrice;
+    if (loose) price = undefined;
     const handlePrice = handle === "jumbo" ? pos(pr.jumbo) : handle === "superJumbo" ? pos(pr.superJumbo) : undefined;
     const tiltTurnPrice = type && isTiltTurnType(cfg, type) ? pos(pr.tiltTurn) : undefined;
     const turnPrice = turn === "fixed" ? pos(pr.turnFixed) : turn === "moving" ? pos(pr.turnMoving) : undefined;
-    const missing = !(w.mm > 0 && h.mm > 0) || !type || !glass || (glass !== "panel" && !glassColor);
+    const missing = !(w.mm > 0 && h.mm > 0) || (!loose && (!type || !glass || (glass !== "panel" && !glassColor)));
     const noteText = [String(a.note ?? "").trim(), fromTotal ? "سعر المتر محسوب من إجمالي البند" : ""].filter(Boolean).join(" · ");
     return {
       location: String(a.location ?? "").trim(),
@@ -261,6 +277,7 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       glass,
       glassColor,
       mesh,
+      ...(loose ? { noWindow: true } : {}),
       georgian: a.georgian === "yes" && glass !== "single" && glass !== "panel",
       turn,
       handle,

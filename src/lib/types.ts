@@ -112,9 +112,9 @@ export interface QuoteLine {
   /** Price per m² actually offered. */
   price: number;
   /**
-   * Plissé price per m² from the list at the time of quoting: billed as a
-   * separate item under the windows, not in `price`. Missing = a line priced
-   * before that (its plissé is inside `price`).
+   * Price per m² of a mesh billed apart (MeshExtra: plissé, blackout) from the
+   * list at the time of quoting: a separate item under the windows, not in
+   * `price`. Missing = a line priced before that (its plissé is inside `price`).
    */
   plisseM2Price?: number;
   /** Priced as مفصلي قلاب when priced (the type is ticked as tilt-and-turn); missing on lines priced before that. */
@@ -197,11 +197,27 @@ export interface Quote {
   options?: QuoteOption[];
 }
 
-/** A separate item not tied to a window: pieces for handles, m² for plissé / مفصلي قلاب. */
+/** A separate item not tied to a window: pieces for handles, m² for plissé / blackout / مفصلي قلاب. */
 export interface QuoteExtraItem {
-  kind: "plisse" | "plisse2" | "tiltTurn" | "jumbo" | "superJumbo";
+  kind: MeshExtra | "tiltTurn" | "jumbo" | "superJumbo";
   qty: number;
   unitPrice: number;
+  /**
+   * Blackout sold on its own, by size (mm, for each piece): `qty` is its billed
+   * m². In the editor it is a line with no window type (see isLoose in quote.ts);
+   * the rest is what that line needs when it is opened again.
+   */
+  width?: number;
+  height?: number;
+  count?: number;
+  location?: string;
+  notes?: string;
+  profile?: string;
+  profileColor?: string;
+  priceListId?: string;
+  group?: number;
+  /** Only on a quotation with options: the same in every option (as QuoteLine.key). */
+  key?: string;
 }
 
 export interface PricedOption {
@@ -226,9 +242,10 @@ export interface GlassOption extends PricedOption {
   double: number;
 }
 
-/** Mesh on a window: fixed and sliding are in the price per m², plissé costs extra. */
-/** "plisse" = plissé with one handle (older quotes: plissé), "plisse2" = two handles. */
-export type MeshType = "none" | "fixed" | "sliding" | "plisse" | "plisse2";
+/** Mesh billed as a separate item per m² under the windows: "plisse" = plissé with one handle (older quotes: plissé), "plisse2" = two handles, "plisseBlackout" = plissé and blackout together at one price. */
+export type MeshExtra = "plisse" | "plisse2" | "plisseBlackout" | "blackout";
+/** Mesh on a window: fixed and sliding are in the price per m², the rest cost extra. */
+export type MeshType = "none" | "fixed" | "sliding" | MeshExtra;
 
 /** Handle on a window: normal (in the price per m²), jumbo or super jumbo (a separate item, per piece). */
 export type HandleType = "none" | "jumbo" | "superJumbo";
@@ -251,6 +268,10 @@ export interface PriceList {
   plissePrice: number;
   /** Plissé, two handles, per m² on top. */
   plisse2Price: number;
+  /** Plissé and blackout together (one item, one price), per m² on top. */
+  plisseBlackoutPrice: number;
+  /** Blackout, per m²: on a window or sold on its own. */
+  blackoutPrice: number;
   /** أوكرة جامبو / سوبر جامبو, per piece (0 = not priced). */
   jumboPrice: number;
   superJumboPrice: number;

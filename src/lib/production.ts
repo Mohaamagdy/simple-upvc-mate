@@ -1,5 +1,6 @@
 import type { AppState, OtherIncome, Order, Stocktake } from "./types";
 import { inPeriod, stocktakeVariance, type Period } from "./finance";
+import { hasQuoteItems } from "./quote";
 import { todayISO } from "./format";
 
 /**
@@ -221,7 +222,8 @@ export function productionReport(s: AppState, month: string): ProductionReport {
   let untyped = 0;
   for (const o of done) {
     if (!o.quote?.lines?.length) {
-      untyped++;
+      // Only separate items (blackout sold on its own): no windows, and none typed.
+      if (!hasQuoteItems(o.quote)) untyped++;
       continue;
     }
     for (const l of o.quote.lines) {
