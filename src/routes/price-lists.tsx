@@ -193,6 +193,8 @@ function PriceListsPage() {
     });
     const split = [num(g.split0), num(g.split1), num(g.split2)] as [number, number, number];
     if (split.some((p) => p < 0) || Math.abs(split[0] + split[1] + split[2] - 100) > 0.001) return toast.error(t("splitMust100"));
+    const sashAreaFactor = num(g.sashAreaFactor);
+    if (sashAreaFactor !== 0 && !(sashAreaFactor >= 1 && sashAreaFactor <= 3)) return toast.error(tq("sashAreaFactorBad"));
     const types = textToList(g.types);
     const typeDefaults = Object.fromEntries(types.filter((x) => typeDefs[x]).map((x) => [x, typeDefs[x]]));
     const names = new Set(priceLists.map((l) => l.profile));
@@ -209,6 +211,7 @@ function PriceListsPage() {
       manualByDefault: g.manualByDefault === "1",
       sizesInMetres: g.sizesInMetres === "1",
       drawClearanceMm: Math.max(0, Math.min(50, num(g.drawClearanceMm))),
+      sashAreaFactor: sashAreaFactor || undefined,
       defaultSplit: split,
       terms: g.terms.trim(),
       notes: g.notes.trim(),
@@ -392,6 +395,20 @@ function PriceListsPage() {
               {field("drawClearanceMm", tq("drawClearanceMm"))}
               <p className="mt-1 text-xs text-muted-foreground">{tq("drawClearanceHint")}</p>
             </div>
+            <div className="col-span-2" data-sash-factor>
+              <Label>{tq("sashAreaFactor")}</Label>
+              <Input
+                type="number"
+                inputMode="decimal"
+                min={1}
+                max={3}
+                step="any"
+                aria-label={tq("sashAreaFactor")}
+                value={g.sashAreaFactor}
+                onChange={(e) => setG({ ...g, sashAreaFactor: e.target.value })}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">{tq("sashAreaFactorHint")}</p>
+            </div>
             <label className="col-span-2 flex items-center gap-2 text-sm" data-manual-default>
               <input
                 type="checkbox"
@@ -541,6 +558,7 @@ function toForm(c: QuoteConfig) {
     manualByDefault: c.manualByDefault ? "1" : "",
     sizesInMetres: c.sizesInMetres ? "1" : "",
     drawClearanceMm: String(drawClearanceOf(c)),
+    sashAreaFactor: c.sashAreaFactor ? String(c.sashAreaFactor) : "",
     split0: String(c.defaultSplit[0]),
     split1: String(c.defaultSplit[1]),
     split2: String(c.defaultSplit[2]),

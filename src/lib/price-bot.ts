@@ -326,7 +326,7 @@ export function priceDiff(oldRaw: unknown, newRaw: unknown): { rows: PriceDiffRo
     for (const [k, o] of before) if (!after.has(k)) rows.push({ list: nl.name, target: o.target, name: o.name, old: o.price, price: null });
   }
   for (const ol of a.priceLists) if (!b.priceLists.some((l) => l.id === ol.id)) rows.push({ list: ol.name, target: "list", name: ol.profile, old: 0, price: null });
-  const other = (["types", "typeDefaults", "maxDiscountPct", "validityDays", "defaultSplit", "terms", "notes"] as const).filter(
+  const other = (["types", "typeDefaults", "maxDiscountPct", "sashAreaFactor", "validityDays", "defaultSplit", "terms", "notes"] as const).filter(
     (k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]),
   );
   // Renamed lists / moved profiles with no price change still count as a change.

@@ -66,6 +66,10 @@ export const QUOTE_T = rebrandStrings({
     sizesInMetres: "المقاسات في عرض السعر بالمتر (1.80)",
     drawClearanceMm: "خلوص التصنيع في ملف الرسم (مم)",
     drawClearanceHint: "بيتخصم من العرض ومن الارتفاع في ملف الرسم بس (5 مم: 1000 × 1000 تطلع 995 × 995). عرض السعر مايتغيرش. 0 = من غير خصم.",
+    sashAreaFactor: "معامل ضلفة داخل ضلفة",
+    sashAreaFactorHint:
+      "مساحة الضلفة داخل ضلفة بتتضرب فيه وتتحسب بسعر المتر العادي، بليستة أو من غيرها (1.5: شباك 1.20 × 1.50 يتحسب 2.70 م²). طول ما هو مكتوب، المساحة ماتتكتبش بالإيد، وسعر «ضلفة داخل ضلفة» اللي في الليستة مابيتستخدمش. العروض المحفوظة ماتتغيرش. فاضية = من غير معامل.",
+    sashAreaFactorBad: "معامل ضلفة داخل ضلفة لازم يكون من 1 لـ 3، أو سيب الخانة فاضية.",
     aiTransport: "النقل",
     aiAreaByHand: "المسطح للشباك (م²)",
     botGotPrices: "وخدت الأسعار المكتوبة، فعرض السعر هيفتح بدون ليستة والأسعار دي جواه.",
@@ -488,6 +492,10 @@ export const QUOTE_T = rebrandStrings({
     sizesInMetres: "Quotation sizes in metres (1.80)",
     drawClearanceMm: "Manufacturing clearance in the drawings file (mm)",
     drawClearanceHint: "Taken off the width and the height in the drawings file only (5 mm: 1000 × 1000 prints 995 × 995). The quotation does not change. 0 = none.",
+    sashAreaFactor: "Sash-inside-sash m² factor",
+    sashAreaFactorHint:
+      "The m² of a sash inside a sash is multiplied by it and charged at the normal price per m², with or without a price list (1.5: a 1.20 × 1.50 window counts as 2.70 m²). While it is set, the m² is not typed by hand and the list's sash-inside-sash price is not used. Saved quotations do not change. Empty = no factor.",
+    sashAreaFactorBad: "The sash-inside-sash factor must be between 1 and 3, or empty.",
     aiTransport: "Transport",
     aiAreaByHand: "m² per window",
     botGotPrices: "I took the prices written too, so the quotation opens with no price list and these prices in it.",

@@ -4,7 +4,9 @@ import type { CompanyInfo, GlassOption, HandleType, MeshType, PriceList, Profile
  * Quotation maths (0034). PURE — the builder, the print-out and the order
  * totals all read from here, so the three can never disagree.
  *
- *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة)
+ *   price per m² = profile colour (its sash-in-sash price for ضلفة داخل ضلفة,
+ *                  unless the settings have an m² factor for it: then the
+ *                  normal price, and the line's m² × the factor)
  *                  + glass colour (its single or double price),
  *                    or for a panel the profile colour's panel price
  *                  + (double glass: georgian)
@@ -124,7 +126,7 @@ export const listOf = (cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "pro
   cfg.priceLists.find((p) => p.id === l.priceListId) ?? defaultListFor(cfg, l.profile) ?? cfg.priceLists[0];
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-type PricedSpecs = Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh" | "type">;
+type PricedSpecs = Pick<QuoteLine, "priceListId" | "profile" | "profileColor" | "glass" | "glassColor" | "georgian" | "mesh" | "type" | "areaFactor">;
 
 /** A type named like «ضلفة داخل ضلفة» (also ضلفه جوه ضلفه...). */
 export const SASH_TYPE_NAME = /ضلف\S*\s+(?:داخل|جوه|جوا|في)\s+(?:ال)?ضلف/;
@@ -136,6 +138,24 @@ export const SASH_TYPE_NAME = /ضلف\S*\s+(?:داخل|جوه|جوا|في)\s+(?:
  */
 export function isSashType(cfg: QuoteConfig, type: string): boolean {
   return cfg.typeDefaults?.[type]?.sashInSash ?? SASH_TYPE_NAME.test(type);
+}
+
+/** The m² factor a window of this type is priced with today; undefined = none (not sash-in-sash, or the setting is empty). */
+export function sashAreaFactor(cfg: QuoteConfig, type: string): number | undefined {
+  const f = Number(cfg.sashAreaFactor) || 0;
+  return f > 0 && isSashType(cfg, type) ? f : undefined;
+}
+
+/** May the m² be typed by hand (no price list)? Only sash-in-sash, and only while no m² factor is set. */
+export const areaByHand = (cfg: QuoteConfig, type: string) => isSashType(cfg, type) && !sashAreaFactor(cfg, type);
+
+/**
+ * With an m² factor set, m² typed by hand on an older quotation stays only
+ * while the window does: a new size (`was` → `l`) is billed from today's factor.
+ */
+export function dropTypedArea(cfg: QuoteConfig, was: Pick<QuoteLine, "width" | "height">, l: QuoteLine): QuoteLine {
+  if (!l.areaOverride || areaByHand(cfg, l.type) || (was.width === l.width && was.height === l.height)) return l;
+  return { ...l, areaOverride: undefined, areaFactor: sashAreaFactor(cfg, l.type) };
 }
 
 /** A type named like «مفصلي قلاب» (also قلاب مفصلي, مفصلي وقلاب). */
@@ -155,7 +175,7 @@ export function listPricePerM2(cfg: QuoteConfig, l: PricedSpecs): number {
   const pl = listOf(cfg, l);
   if (!pl) return 0;
   const color = pl.profileColors.find((o) => o.name === l.profileColor);
-  let p = (isSashType(cfg, l.type) ? color?.sash : color?.price) ?? 0;
+  let p = (isSashType(cfg, l.type) && !sashAreaFactor(cfg, l.type) ? color?.sash : color?.price) ?? 0;
   const glass = pl.glassColors.find((o) => o.name === l.glassColor);
   if (l.glass === "panel") p += color?.panel ?? 0;
   else if (l.glass === "double") {
@@ -190,9 +210,12 @@ export function listHandlePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListI
   return l.handle === "jumbo" ? pl.jumboPrice : pl.superJumboPrice;
 }
 
-/** A sash-in-sash line whose colour has no sash price on its list (it would be priced too low). */
+/**
+ * A sash-in-sash line whose colour has no sash price on its list (it would be
+ * priced too low). With an m² factor, now or when the line was priced, that price is not used.
+ */
 export function sashUnpriced(cfg: QuoteConfig, l: PricedSpecs): boolean {
-  if (!isSashType(cfg, l.type)) return false;
+  if (!isSashType(cfg, l.type) || sashAreaFactor(cfg, l.type) || (l.areaFactor ?? 1) !== 1) return false;
   const pl = listOf(cfg, l);
   return !!pl && !(pl.profileColors.find((o) => o.name === l.profileColor)?.sash ?? 0);
 }
@@ -237,8 +260,12 @@ export function listTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId"
 /** Re-price a line from its list; without a list only the georgian rule applies. */
 export function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
   if (l.glass !== "double") l = { ...l, georgian: false };
-  // m² typed by hand only on a sash-in-sash line of a quotation without a price list.
-  if (l.areaOverride !== undefined && !(manual && isSashType(cfg, l.type))) l = { ...l, areaOverride: undefined };
+  // m² typed by hand only on a sash-in-sash line of a quotation without a price list, while no factor
+  // is set. Its price is the normal one, so without the typed m² the line gets today's factor.
+  if (l.areaOverride !== undefined && !(manual && areaByHand(cfg, l.type))) l = { ...l, areaOverride: undefined, areaFactor: undefined };
+  // Sash-in-sash m² factor: today's, except that a typed price keeps the factor it was typed against.
+  const factor = sashAreaFactor(cfg, l.type);
+  l = { ...l, areaFactor: manual && isSashType(cfg, l.type) ? (l.areaFactor ?? factor) : factor };
   // دوران is priced from the list even without list prices per m².
   // By hand (no list) a دوران price read from a message stays until the دوران is changed.
   l = manual && l.turnTyped ? l : { ...l, turnPrice: listTurnPrice(cfg, l), turnTyped: undefined };
@@ -287,10 +314,17 @@ export function groupsOf(lines: QuoteLine[]): { group: number; idx: number[] }[]
 
 /** Each window is billed at least 1 m² ("كسر المتر متر"). */
 export const MIN_WINDOW_M2 = 1;
+/** Billed m² of one window from its size in mm: raised to 1 m² first, then × the sash-in-sash factor. */
+export const windowM2 = (width: number, height: number, factor = 1) => {
+  const one = (width * height) / 1e6;
+  return one > 0 ? Math.max(MIN_WINDOW_M2, one) * factor : 0;
+};
 /**
  * Billed m², from a width and height in millimetres: per window, a window
- * under 1 m² counts as 1 m²; over that it is exact. A sash-in-sash line on a
- * quotation without a price list may have its m² per window typed by hand.
+ * under 1 m² counts as 1 m²; over that it is exact. A sash-in-sash line is
+ * multiplied by the factor it was priced with (areaFactor); on a quotation
+ * without a price list its m² per window may be typed by hand while no factor
+ * is set (areaByHand), and what was typed wins.
  * Lines saved from Dec 22 2026 (area3dp) are rounded to 3 decimals per window
  * (1.452, as on the Excel quotations), then × count. Lines saved earlier in
  * Dec 2026 (area2dp) are rounded to 2 decimals per window, so
@@ -298,8 +332,7 @@ export const MIN_WINDOW_M2 = 1;
  */
 export const lineArea = (l: QuoteLine) => {
   const typed = Number(l.areaOverride) || 0;
-  const one = typed > 0 ? typed : (l.width * l.height) / 1e6;
-  const billed = typed > 0 ? typed : one > 0 ? Math.max(MIN_WINDOW_M2, one) : 0;
+  const billed = typed > 0 ? typed : windowM2(l.width, l.height, l.areaFactor);
   if (l.area3dp) return Math.round(Math.round(billed * 1000) * (l.count || 0)) / 1000;
   if (l.area2dp) return Math.round(Math.round(billed * 100) * (l.count || 0)) / 100;
   return Math.round(billed * (l.count || 0) * 1000) / 1000;
@@ -486,6 +519,7 @@ export function newLine(cfg: QuoteConfig, poz: number): QuoteLine {
     listPrice: 0,
     price: 0,
   };
+  l.areaFactor = sashAreaFactor(cfg, l.type);
   l.listPrice = listPricePerM2(cfg, l);
   l.price = l.listPrice;
   l.tiltTurn = isTiltTurnType(cfg, l.type) || undefined;

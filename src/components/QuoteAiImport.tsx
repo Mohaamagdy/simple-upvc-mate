@@ -3,7 +3,7 @@ import { Camera, ClipboardPaste, Loader2, Mic, Sparkles, Square, Trash2, UserChe
 import { toast } from "sonner";
 import { useLang, useT } from "@/lib/i18n";
 import { EXTRA_KEY, HANDLE_KEY, MESH_KEY, QUOTE_T, TURN_KEY, type QuoteTKey } from "@/lib/i18n-quote";
-import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, isSashType, isTiltTurnType, profilesOf } from "@/lib/quote";
+import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, areaByHand, isTiltTurnType, profilesOf } from "@/lib/quote";
 import {
   aiLists,
   allGlassColors,
@@ -12,6 +12,7 @@ import {
   findSerial,
   hasDigits,
   normalizeMobile,
+  priceFromTotal,
   profileColorsOf,
   readQuoteLines,
   MAX_BOT_IMAGES,
@@ -412,12 +413,16 @@ export function AiLinesEditor({
     const d = drafts[i];
     const rule = cfg.typeDefaults[type] ?? {};
     const glass = d.glass || rule.glass || "";
+    // m² by hand only on a sash-in-sash window, while no factor is set.
+    const area = areaByHand(cfg, type) ? d.area : undefined;
+    // A price that gives the row's written total follows the m² this type is billed on.
+    const fromTotal = d.rowTotal && d.price === priceFromTotal(cfg, d, d.rowTotal) ? priceFromTotal(cfg, { ...d, type, area }, d.rowTotal) : undefined;
     patch(i, {
       type,
+      ...(fromTotal ? { price: fromTotal } : {}),
       glass,
       glassColor: glass === "panel" ? "" : d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
-      // m² by hand only on a sash-in-sash window.
-      area: isSashType(cfg, type) ? d.area : undefined,
+      area,
       mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
       turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
     });
@@ -466,7 +471,7 @@ export function AiLinesEditor({
       {drafts.map((d, i) => {
         const own = !!(header && (d.profile || d.profileColor));
         const handle = d.handle ?? "none";
-        const sash = !!d.type && isSashType(cfg, d.type);
+        const sash = !!d.type && areaByHand(cfg, d.type);
         const spec = header ? draftSpec(d, header) : null;
         return (
           <div

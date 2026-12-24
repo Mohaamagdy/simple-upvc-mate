@@ -133,6 +133,11 @@ export interface QuoteLine {
   handlePrice?: number;
   /** m² per window typed by hand (sash-in-sash lines on a quotation without a price list); missing = width × height. */
   areaOverride?: number;
+  /**
+   * Sash-in-sash lines: the billed m² is multiplied by this (QuoteConfig.sashAreaFactor
+   * when the line was priced). Missing or 1 = no factor, as on lines priced before it.
+   */
+  areaFactor?: number;
   /** m² per window rounded to 3 decimals, × count (lines saved from Dec 22 2026). */
   area3dp?: boolean;
   /** m² rounded to 2 decimals (lines saved Dec 2026, before area3dp); missing = 3 decimals on the total, as older quotations were priced. */
@@ -279,6 +284,13 @@ export interface QuoteConfig {
    * quotation and the saved sizes keep the opening size. Missing = 5, 0 = off.
    */
   drawClearanceMm?: number;
+  /**
+   * ضلفة داخل ضلفة: priced at the colour's normal price with the m² multiplied
+   * by this (1.5), with or without a price list; the colour's own sash-in-sash
+   * price is then not used. Missing / 0 = off. Saved lines keep the factor they
+   * were priced with (QuoteLine.areaFactor).
+   */
+  sashAreaFactor?: number;
   /** A small logo per profile name (data URL) for the drawing sheet (0059). */
   profileLogos?: Record<string, string>;
 }

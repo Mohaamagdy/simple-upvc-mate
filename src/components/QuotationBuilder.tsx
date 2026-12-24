@@ -20,7 +20,9 @@ import {
   inExtraRow,
   lineExtras,
   addDays,
+  areaByHand,
   defaultListFor,
+  dropTypedArea,
   fitTo,
   fmtArea,
   groupsOf,
@@ -38,6 +40,7 @@ import {
   quoteInMm,
   quoteTotals,
   reprice,
+  sashAreaFactor,
   totalDiscountPct,
   type QuoteTotals,
 } from "@/lib/quote";
@@ -86,7 +89,11 @@ function normalize(cfg: QuoteConfig, q: Quote): Quote {
     const m = l.mesh as any;
     const mesh: MeshType = m === true ? "fixed" : m === false || m == null ? "none" : m;
     // Saved again from here, m² is rounded to 3 decimals per window (confirmed quotations are not edited here).
-    return { ...l, mesh, area3dp: true, area2dp: undefined, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
+    // A sash-in-sash line saved before the m² factor: its typed price may already carry the increase,
+    // so it stays without one (1). Where the m² was typed by hand the price is the normal one: once the
+    // typed m² goes (a new size), today's factor works it out.
+    const areaFactor = isSashType(cfg, l.type) ? ((l.areaOverride ? sashAreaFactor(cfg, l.type) : l.areaFactor) ?? 1) : undefined;
+    return { ...l, mesh, areaFactor, area3dp: true, area2dp: undefined, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
   });
   const profile = q.profile ?? (same(lines.map((l) => l.profile)) ? (lines[0]?.profile ?? "") : MIX);
   const profileColor = q.profileColor ?? (same(lines.map((l) => l.profileColor)) ? (lines[0]?.profileColor ?? "") : MIX);
@@ -315,7 +322,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   const widthLabel = metres ? tq("widthMetres") : t("widthM");
   const heightLabel = metres ? tq("heightMetres") : t("heightM");
   const withPatch = (l: QuoteLine, patch: Partial<QuoteLine>) => {
-    const next = { ...l, ...patch };
+    const next = dropTypedArea(cfg, l, { ...l, ...patch });
     if ("turn" in patch) next.turnTyped = undefined;
     return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
   };
@@ -356,7 +363,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     setQuote((q) => ({
       ...q,
       manual: on,
-      lines: q.lines.map((l) => (on ? { ...reprice(cfg, l, true), price: 0 } : reprice(cfg, l))),
+      lines: q.lines.map((l) => (on ? { ...reprice(cfg, { ...l, areaFactor: undefined }, true), price: 0 } : reprice(cfg, l))),
     }));
   const setHeaderList = (id: string) => {
     if (id === MANUAL) return setManual(true);
@@ -405,7 +412,7 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       turn: prev.turn,
       handle: prev.handle,
       handleCount: prev.handleCount,
-      ...(manual ? { plisseM2Price: prev.plisseM2Price ?? 0, tiltTurnM2Price: prev.tiltTurnM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
+      ...(manual ? { areaFactor: prev.areaFactor, plisseM2Price: prev.plisseM2Price ?? 0, tiltTurnM2Price: prev.tiltTurnM2Price ?? 0, handlePrice: prev.handlePrice } : {}),
       group,
     }, manual);
     return manual ? { ...l, price: prev.price } : l;
@@ -687,10 +694,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   );
   /**
    * The line's m²: shown, or on a sash-in-sash line of a quotation without a price
-   * list typed by hand (for all its windows; empty = width × height again).
+   * list, while no m² factor is set, typed by hand (for all its windows; empty = width × height again).
    */
   const areaField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) =>
-    manual && isSashType(cfg, l.type) ? (
+    manual && areaByHand(cfg, l.type) ? (
       <AreaInput
         data-qarea={i}
         className={`${cell} ${h} inline-block w-20 text-foreground`}

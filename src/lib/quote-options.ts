@@ -1,6 +1,8 @@
 import {
   MIX,
+  areaByHand,
   defaultListFor,
+  dropTypedArea,
   fitTo,
   hasHandle,
   isPlisse,
@@ -215,14 +217,18 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
     const own = byKey.get(s.key);
     if (own) {
       let l: QuoteLine = { ...own, ...shared(s) };
-      // m² typed by hand is a size too, where the option may carry it.
-      if (manual && src.manual) l.areaOverride = s.areaOverride;
+      // m² typed by hand is a size too, where the option may carry it. With a factor set nothing is
+      // typed any more: what an older quotation has stays until the size changes.
+      if (manual && src.manual && areaByHand(cfg, s.type)) l.areaOverride = s.areaOverride;
+      l = dropTypedArea(cfg, own, l);
       if (own.type !== s.type) l = manual ? { ...reprice(cfg, l, true), price: 0 } : repriceAtRate(cfg, l, rateOf(own));
       above = l;
       return l;
     }
     const b = above ?? s;
     const glassColor = listOf(cfg, b)?.glassColors.some((c) => c.name === s.glassColor) ? s.glassColor : b.glassColor;
+    // The same kind of window as the one above it costs the same per m²; anything else is typed.
+    const alike = b.type === s.type && b.glass === s.glass && b.georgian === s.georgian;
     const base: QuoteLine = {
       ...s,
       profile: b.profile,
@@ -236,15 +242,13 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
             tiltTurnM2Price: isTiltTurnType(cfg, s.type) && b.tiltTurn ? (b.tiltTurnM2Price ?? 0) : 0,
             handlePrice: hasHandle(s.handle) && b.handle === s.handle ? (b.handlePrice ?? 0) : 0,
             areaOverride: src.manual ? s.areaOverride : undefined,
+            areaFactor: alike ? b.areaFactor : undefined,
           }
         : {}),
     };
     let l: QuoteLine;
-    if (manual) {
-      // The same kind of window as the one above it costs the same per m²; anything else is typed.
-      const alike = b.type === s.type && b.glass === s.glass && b.georgian === s.georgian && b.profileColor === base.profileColor;
-      l = { ...reprice(cfg, base, true), price: alike ? b.price : 0 };
-    } else l = reprice(cfg, base);
+    if (manual) l = { ...reprice(cfg, base, true), price: alike ? b.price : 0 };
+    else l = reprice(cfg, base);
     above = l;
     return l;
   });

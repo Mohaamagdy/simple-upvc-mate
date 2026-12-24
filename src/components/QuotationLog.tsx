@@ -95,7 +95,8 @@ function describe(
       if (num(a.price) !== num(b.price)) out.push(fill("logLinePrice", { n: b.poz, a: fmtMoney(num(a.price)), b: fmtMoney(num(b.price)) }));
       if (str(a.location) !== str(b.location)) out.push(fill("logLineLocation", { n: b.poz, a: str(a.location), b: str(b.location) }));
       if (!same(a.shape, b.shape)) out.push(fill("logLineShape", { n: b.poz }));
-      const rest = (l: QuoteLine) => Object.fromEntries(Object.entries(l).filter(([k]) => !known.has(k)).sort());
+      // areaFactor 1 = no factor: written when an older quotation is saved again.
+      const rest = (l: QuoteLine) => Object.fromEntries(Object.entries(l).filter(([k, v]) => !known.has(k) && !(k === "areaFactor" && v === 1)).sort());
       if (!same(rest(a), rest(b))) out.push(fill("logLineOther", { n: b.poz }));
     }
     const disc = (q: Quote | null) =>

@@ -1,5 +1,5 @@
 import { supabase, type Profile } from "./supabase";
-import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, defaultListFor, isSashType, isTiltTurnType, listsFor, profilesOf } from "./quote";
+import { MESH_TYPES, MIN_WINDOW_M2, TURN_TYPES, areaByHand, defaultListFor, isSashType, isTiltTurnType, listsFor, profilesOf, sashAreaFactor, windowM2 } from "./quote";
 import type { HandleType, MeshType, QuoteConfig, QuoteExtraItem, TurnType } from "./types";
 
 /**
@@ -92,6 +92,8 @@ export interface DraftLine {
    * them makes the quotation open with no price list, these prices in it.
    */
   price?: number;
+  /** The row's written total, if any: `price` follows it when the type is corrected. */
+  rowTotal?: number;
   plissePrice?: number;
   /** مفصلي قلاب extra per m² (separate item). */
   tiltTurnPrice?: number;
@@ -152,6 +154,18 @@ export function toItems(raw: unknown): QuoteExtraItem[] {
 /** A draft line carries a written price (so the quotation opens with no price list). */
 export const draftPriced = (d: DraftLine) =>
   d.price !== undefined || d.plissePrice !== undefined || d.tiltTurnPrice !== undefined || d.handlePrice !== undefined || d.turnPrice !== undefined;
+
+/**
+ * A row's written total → a price per m² on the m² the quotation will bill (at
+ * least 1 m² per window, the sash-in-sash factor, 3 decimals), so the row comes
+ * to the same total.
+ */
+export function priceFromTotal(cfg: QuoteConfig, d: Pick<DraftLine, "type" | "width" | "height" | "count" | "area">, total: number): number | undefined {
+  const factor = sashAreaFactor(cfg, d.type) ?? 1;
+  const one = d.area ?? (windowM2(d.width, d.height, factor) || MIN_WINDOW_M2 * factor);
+  const billed = Math.round(Math.round(one * 1000) * d.count) / 1000;
+  return billed > 0 ? Math.round((total / billed) * 100) / 100 : undefined;
+}
 
 /**
  * A size as written → millimetres. With a written unit it is exact; without,
@@ -220,18 +234,16 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
     const handle: HandleType = a.handle === "jumbo" || a.handle === "superJumbo" ? a.handle : "none";
     const handleCount = handle !== "none" ? Math.max(1, Math.round(Number(a.handleCount) || 1)) : undefined;
     // Written prices. A row's total becomes a price per m² on the billed m²
-    // (at least 1 m² per window, 2 decimals), worked out here, not by the AI.
-    const area = type && isSashType(cfg, type) ? pos(a.area) : undefined;
-    let price = pos(a.priceM2);
-    let fromTotal = false;
+    // (priceFromTotal), worked out here, not by the AI.
+    // With a sash-in-sash factor set the m² is never typed, and the written total
+    // goes before the written price per m² (which may be on another m²).
+    const area = type && areaByHand(cfg, type) ? pos(a.area) : undefined;
     const total = Number(a.lineTotal) || 0;
+    let price = total > 0 && type && sashAreaFactor(cfg, type) ? undefined : pos(a.priceM2);
+    let fromTotal = false;
     if (price === undefined && total > 0) {
-      const one = area ?? Math.max(MIN_WINDOW_M2, Math.round((w.mm * h.mm) / 1e3) / 1000);
-      const billed = Math.round(Math.round(one * 1000) * count) / 1000;
-      if (billed > 0) {
-        price = Math.round((total / billed) * 100) / 100;
-        fromTotal = true;
-      }
+      price = priceFromTotal(cfg, { type: type ?? "", width: w.mm, height: h.mm, count, area }, total);
+      fromTotal = price !== undefined;
     }
     if (price === undefined) price = pos(pr.perM2);
     const plissePrice = mesh === "plisse" ? pos(pr.plisse) : mesh === "plisse2" ? pos(pr.plisse2 || pr.plisse) : undefined;
@@ -254,6 +266,7 @@ export function toDrafts(lines: unknown[], cfg: QuoteConfig, header: DraftHeader
       handle,
       ...(handleCount ? { handleCount } : {}),
       ...(price !== undefined ? { price } : {}),
+      ...(total > 0 ? { rowTotal: total } : {}),
       ...(plissePrice !== undefined ? { plissePrice } : {}),
       ...(tiltTurnPrice !== undefined ? { tiltTurnPrice } : {}),
       ...(handlePrice !== undefined ? { handlePrice } : {}),
