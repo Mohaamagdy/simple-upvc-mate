@@ -21,6 +21,7 @@ import {
   lineExtras,
   addDays,
   areaByHand,
+  countDecor,
   defaultListFor,
   dropTypedArea,
   fitTo,
@@ -32,6 +33,7 @@ import {
   lineArea,
   lineTotal,
   lineTurns,
+  listDecorPrice,
   listOf,
   looseText,
   numbered,
@@ -88,6 +90,9 @@ const PRICED: (keyof QuoteLine)[] = ["profile", "priceListId", "profileColor", "
 const num = (v: string) => (v === "" ? 0 : Number(v));
 const same = <T,>(xs: T[]) => xs.every((x) => x === xs[0]);
 
+/** Special Georgian with nothing to put the decor on: no crossings in the drawing, and no count typed. */
+const decorEmpty = (l: QuoteLine) => !!l.georgianDecor && l.width > 0 && l.height > 0 && !((l.decorCount ?? 0) > 0);
+
 /** The header's price-list choice meaning "no list: prices typed by hand". */
 const MANUAL = "manual";
 
@@ -102,7 +107,8 @@ function normalize(cfg: QuoteConfig, q: Quote): Quote {
     // so it stays without one (1). Where the m² was typed by hand the price is the normal one: once the
     // typed m² goes (a new size), today's factor works it out.
     const areaFactor = isSashType(cfg, l.type) ? ((l.areaOverride ? sashAreaFactor(cfg, l.type) : l.areaFactor) ?? 1) : undefined;
-    return { ...l, mesh, areaFactor, area3dp: true, area2dp: undefined, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
+    // Its drawing may have changed on the drawings sheet since: the decor pieces are counted again.
+    return { ...countDecor(l), mesh, areaFactor, area3dp: true, area2dp: undefined, group: l.group ?? 0, priceListId: l.priceListId ?? listOf(cfg, { ...l, priceListId: "" })?.id ?? "" };
   });
   const profile = q.profile ?? (same(lines.map((l) => l.profile)) ? (lines[0]?.profile ?? "") : MIX);
   const profileColor = q.profileColor ?? (same(lines.map((l) => l.profileColor)) ? (lines[0]?.profileColor ?? "") : MIX);
@@ -343,7 +349,9 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
     // Plissé put now on a line that had none (one the bot read, an older one) is a separate item to price.
     // An older line that already had it keeps it inside its typed price.
     else if (next.plisseM2Price === undefined && isMeshExtra(next.mesh) && !isMeshExtra(l.mesh)) next.plisseM2Price = 0;
-    return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : next;
+    // Special Georgian picked now: its price from the list, without touching the window's price per m².
+    if (patch.georgianDecor) next.decorPrice = listDecorPrice(cfg, next);
+    return PRICED.some((k) => k in patch) ? reprice(cfg, next, manual) : countDecor(next);
   };
 
   const patchLine = (i: number, patch: Partial<QuoteLine>) =>
@@ -427,6 +435,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       glass: prev.glass,
       glassColor: prev.glassColor,
       georgian: prev.georgian,
+      georgianDecor: prev.georgianDecor,
+      decorPrice: prev.decorPrice,
       mesh: prev.mesh,
       turn: prev.turn,
       handle: prev.handle,
@@ -609,12 +619,14 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       if (low)
         return `${t("belowMinPrice")} ${fmtMoney(minPriceFor(cfg, low.listPrice))} (${t("poz")} ${low.poz})`;
     }
+    const noPieces = q.lines.find(decorEmpty);
+    if (noPieces) return `${tq("decorNone")} (${t("poz")} ${noPieces.poz})`;
     // Sash inside sash on a colour with no sash price: the list price is wrong (unless typed by hand).
     // A part with no list price (sash colour, 2-handle plissé) unless the price was typed by hand.
     const gap = q.manual ? undefined : q.lines.find((l) => unpricedKey(cfg, l) && Math.abs(l.price - l.listPrice) < 0.005);
     const gapKey = gap && unpricedKey(cfg, gap);
     if (gap && gapKey) return `${tq(gapKey)} (${t("poz")} ${gap.poz})`;
-    // A separate item (plissé, blackout, مفصلي قلاب, jumbo handle) with no price: missing from the list, or not typed yet.
+    // A separate item (plissé, blackout, مفصلي قلاب, jumbo handle, Georgian decor) with no price: missing from the list, or not typed yet.
     const noExtra = tot.extras.find((x) => !(x.unitPrice > 0));
     if (noExtra) return `${tq("extraZeroPrice")} ${tq(EXTRA_KEY[noExtra.kind])}${noExtra.pozs.length ? ` (${t("poz")} ${noExtra.pozs.join("، ")})` : ""} — ${tq("extraZeroHint")}`;
     if ((q.discount ?? 0) < 0 || tot.discount > tot.linesTotal + tot.extrasTotal) return tq("discountOverLines");
@@ -714,6 +726,53 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
       )}
     </div>
   );
+  const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
+  /** Under a ticked Georgian: ordinary or a special shape, and for a special one its pieces per window (empty = counted from the drawing). */
+  const decorField = (l: QuoteLine, i: number, h: string, k?: (e: React.KeyboardEvent) => void) =>
+    l.georgian && (
+      <>
+        <NSelect
+          data-qdecor={i}
+          className={`${cell} ${h}`}
+          value={l.georgianDecor ? "special" : ""}
+          options={[
+            { value: "", label: tq("georgianPlain") },
+            { value: "special", label: tq("georgianSpecial") },
+          ]}
+          onKeyDown={k}
+          onChange={(v) => patchLine(i, { georgianDecor: v ? true : undefined })}
+        />
+        {l.georgianDecor && (
+          <label className="block min-w-0">
+            {isMobile && <span className={fieldLabel}>{tq("decorPieces")}</span>}
+            <input
+              data-qdecor-count={i}
+              className={`${cell} ${h} text-center ${decorEmpty(l) ? "border-destructive ring-1 ring-destructive" : ""}`}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              placeholder={l.decorTyped ? "" : String(l.decorCount ?? 0)}
+              title={tq("decorPerWindow")}
+              aria-label={tq("decorPerWindow")}
+              value={l.decorTyped ? l.decorCount || "" : ""}
+              onKeyDown={k}
+              onChange={(e) => {
+                const v = Math.round(num(e.target.value));
+                patchLine(i, v > 0 ? { decorCount: v, decorTyped: true } : { decorTyped: undefined });
+              }}
+            />
+          </label>
+        )}
+      </>
+    );
+  /** The notes carry the special shape's name to the drawings: asked for while they are empty. */
+  const nameMissing = (l: QuoteLine) => !!l.georgianDecor && !l.notes?.trim();
+  const decorWarning = (l: QuoteLine, i: number) =>
+    decorEmpty(l) && (
+      <p data-qdecor-none={i} className="mt-1 text-xs text-destructive">
+        {tq("decorNone")}
+      </p>
+    );
   /**
    * The line's m²: shown, or on a sash-in-sash line of a quotation without a price
    * list, while no m² factor is set, typed by hand (for all its windows; empty = width × height again).
@@ -789,12 +848,13 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           <input data-qrow={i} className={cell} value={l.location} onKeyDown={k} onChange={(e) => patchLine(i, { location: e.target.value })} />
           <input
             data-qnotes={i}
-            className={`${cell} mt-1 h-7 text-xs`}
-            placeholder={tq("lineNotes")}
+            className={`${cell} mt-1 h-7 text-xs ${nameMissing(l) ? "border-amber-500 ring-1 ring-amber-500" : ""}`}
+            placeholder={tq(l.georgianDecor ? "decorName" : "lineNotes")}
             value={l.notes ?? ""}
             onKeyDown={k}
             onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
           />
+          {decorWarning(l, i)}
         </td>
         <td className="p-1"><SizeInput className={cell} mm={l.width} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { width: n })} /></td>
         <td className="p-1"><SizeInput className={cell} mm={l.height} metres={metres} onKeyDown={k} onMm={(n) => patchLine(i, { height: n })} /></td>
@@ -809,7 +869,10 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </td>
         <td className="p-1 text-center">
           {!loose && l.glass === "double" ? (
-            <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
+            <>
+              <input type="checkbox" className="h-4 w-4 accent-[color:var(--brand-gold)]" checked={l.georgian} onKeyDown={k} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
+              {l.georgian && <div className="mt-1 w-20 space-y-1">{decorField(l, i, "h-7 text-xs", k)}</div>}
+            </>
           ) : (
             <span className="text-muted-foreground">—</span>
           )}
@@ -862,7 +925,6 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
   };
 
   // ---- phones: one card per line instead of a wide table ----
-  const fieldLabel = "mb-0.5 block text-[11px] text-muted-foreground";
   const card = (l: QuoteLine, i: number, n = i) => {
     const noSash = manual ? "" : unpricedKey(cfg, l);
     const changed = !manual && Math.abs(l.price - l.listPrice) > 0.004;
@@ -908,8 +970,8 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
         </div>
         <input
           data-qnotes={i}
-          className={`${cell} h-9`}
-          placeholder={tq("lineNotes")}
+          className={`${cell} h-9 ${nameMissing(l) ? "border-amber-500 ring-1 ring-amber-500" : ""}`}
+          placeholder={tq(l.georgianDecor ? "decorName" : "lineNotes")}
           value={l.notes ?? ""}
           onChange={(e) => patchLine(i, { notes: e.target.value || undefined })}
         />
@@ -955,11 +1017,15 @@ export function QuotationEditor({ orderId }: { orderId?: string }) {
           </p>
         )}
         {!loose && l.glass === "double" && (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={l.georgian} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
-            {t("georgian")}
-          </label>
+          <div className="grid grid-cols-3 items-end gap-2">
+            <label className={`flex items-center gap-2 text-sm ${l.georgian ? "h-10" : ""}`}>
+              <input type="checkbox" className="h-5 w-5 accent-[color:var(--brand-gold)]" checked={l.georgian} onChange={(e) => patchLine(i, { georgian: e.target.checked })} />
+              {t("georgian")}
+            </label>
+            {decorField(l, i, "h-10")}
+          </div>
         )}
+        {decorWarning(l, i)}
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1">
             <span className={fieldLabel}>

@@ -1,4 +1,5 @@
 import type { CompanyInfo, GlassOption, HandleType, MeshExtra, MeshType, PriceList, ProfileOption, Quote, QuoteConfig, QuoteExtraItem, QuoteLine, TurnType } from "./types";
+import { georgianCrossings } from "./window-shape";
 
 /**
  * Quotation maths (0034). PURE — the builder, the print-out and the order
@@ -14,8 +15,9 @@ import type { CompanyInfo, GlassOption, HandleType, MeshExtra, MeshType, PriceLi
  *                  — all from the line's price list (one per profile, 0035)
  *   line total   = price per m² × width × height × count + دوران × count   (mm)
  *   extras       = plissé, blackout and مفصلي قلاب (per m² of the window) and
- *                  jumbo / super jumbo handles (per piece): separate items under
- *                  the windows, so the price per m² does not carry them. Lines
+ *                  jumbo / super jumbo handles and Georgian decor (per piece):
+ *                  separate items under the windows, so the price per m² does
+ *                  not carry them. Lines
  *                  priced before that (no plisseM2Price / tiltTurnM2Price)
  *                  keep theirs inside the price. Blackout sold on its own, with
  *                  no window, is one of these too (isLoose).
@@ -77,6 +79,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
         profileColors: raw.profileColors,
         glassColors: raw.glassColors ?? [],
         georgianPrice: raw.georgianPrice ?? 0,
+        georgianDecorPrice: 0,
         tiltTurnPrice: 0,
         plissePrice: 0,
         plisse2Price: 0,
@@ -96,6 +99,7 @@ export function quoteConfig(company: CompanyInfo): QuoteConfig {
     profileColors: (l.profileColors ?? []).map(profileOption),
     glassColors: (l.glassColors ?? []).map(glassOption),
     georgianPrice: Number(l.georgianPrice) || 0,
+    georgianDecorPrice: Number(l.georgianDecorPrice) || 0,
     tiltTurnPrice: Number(l.tiltTurnPrice) || 0,
     plissePrice: Number(l.plissePrice) || 0,
     plisse2Price: Number(l.plisse2Price) || 0,
@@ -229,6 +233,23 @@ export function listHandlePrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListI
   return l.handle === "jumbo" ? pl.jumboPrice : pl.superJumboPrice;
 }
 
+/** Price of one Georgian decor piece from the line's list (0 = ordinary Georgian or not priced). */
+export function listDecorPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId" | "profile" | "georgianDecor">): number {
+  return l.georgianDecor ? (listOf(cfg, l)?.georgianDecorPrice ?? 0) : 0;
+}
+
+/**
+ * The line with its decor pieces counted from its drawing again (a typed count
+ * stays), and with no decor once it has no Georgian. Run on every change of a
+ * line that is still being quoted; a saved line keeps the count it was priced with.
+ */
+export function countDecor(l: QuoteLine): QuoteLine {
+  if (!l.georgianDecor && l.decorCount === undefined) return l;
+  if (!l.georgianDecor || !l.georgian || l.glass !== "double")
+    return { ...l, georgianDecor: undefined, decorCount: undefined, decorTyped: undefined, decorPrice: undefined };
+  return l.decorTyped ? l : { ...l, decorCount: georgianCrossings(l) };
+}
+
 /**
  * A sash-in-sash line whose colour has no sash price on its list (it would be
  * priced too low). With an m² factor, now or when the line was priced, that price is not used.
@@ -278,13 +299,15 @@ export function listTurnPrice(cfg: QuoteConfig, l: Pick<QuoteLine, "priceListId"
 }
 
 /** Re-price a line from its list; without a list only the georgian rule applies. */
-export function reprice(cfg: QuoteConfig, l: QuoteLine, manual = false): QuoteLine {
+export function reprice(cfg: QuoteConfig, line: QuoteLine, manual = false): QuoteLine {
+  let l = countDecor(line);
+  // A decor price already typed stays by hand, as the other separate items' prices.
+  if (l.georgianDecor) l = { ...l, decorPrice: (manual && l.decorPrice) || listDecorPrice(cfg, l) };
   // Blackout on its own: only its own price per m²; by hand a price already typed stays.
   if (isLoose(l)) {
     const own = listMeshPrice(cfg, l);
     return {
-      ...l,
-      georgian: false,
+      ...countDecor({ ...l, georgian: false }),
       listPrice: 0,
       price: 0,
       areaOverride: undefined,
@@ -405,14 +428,17 @@ export const lineTiltTurn = (l: QuoteLine) => (isTiltTurnExtra(l) ? r2((l.tiltTu
 /** Handles on a line: per window × count. */
 export const lineHandleCount = (l: QuoteLine) => (hasHandle(l.handle) ? Math.max(1, Math.round(l.handleCount || 1)) * (l.count || 0) : 0);
 export const lineHandles = (l: QuoteLine) => r2(lineHandleCount(l) * (l.handlePrice || 0));
-/** Everything a line adds below the windows (plissé / blackout + مفصلي قلاب + handles). */
-export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineTiltTurn(l) + lineHandles(l));
+/** Georgian decor pieces on a line: per window × count. */
+export const lineDecorCount = (l: QuoteLine) => (l.georgianDecor ? Math.max(0, Math.round(l.decorCount || 0)) * (l.count || 0) : 0);
+export const lineDecor = (l: QuoteLine) => r2(lineDecorCount(l) * (l.decorPrice || 0));
+/** Everything a line adds below the windows (plissé / blackout + مفصلي قلاب + handles + Georgian decor). */
+export const lineExtras = (l: QuoteLine) => r2(linePlisse(l) + lineTiltTurn(l) + lineHandles(l) + lineDecor(l));
 
-export type ExtraKind = QuoteExtraItem["kind"];
+export type ExtraKind = QuoteExtraItem["kind"] | "georgianDecor";
 /** One separate item under the windows: lines with the same kind and unit price together. */
 export interface ExtraRow {
   kind: ExtraKind;
-  /** "m2" for plissé, blackout and مفصلي قلاب, "piece" for handles. */
+  /** "m2" for plissé, blackout and مفصلي قلاب, "piece" for handles and Georgian decor. */
   unit: "m2" | "piece";
   qty: number;
   unitPrice: number;
@@ -425,9 +451,9 @@ export interface ExtraRow {
 }
 
 /** Unit of a separate item's kind. */
-export const extraUnit = (kind: ExtraKind): ExtraRow["unit"] => (kind === "jumbo" || kind === "superJumbo" ? "piece" : "m2");
+export const extraUnit = (kind: ExtraKind): ExtraRow["unit"] => (kind === "jumbo" || kind === "superJumbo" || kind === "georgianDecor" ? "piece" : "m2");
 
-/** The quotation's separate items (plissé, blackout and مفصلي قلاب by m², handles by piece), in the order they first appear. */
+/** The quotation's separate items (plissé, blackout and مفصلي قلاب by m², handles and Georgian decor by piece), in the order they first appear. */
 export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): ExtraRow[] {
   const out: ExtraRow[] = [];
   const add = (kind: ExtraKind, unit: ExtraRow["unit"], qty: number, unitPrice: number, poz: number) => {
@@ -442,6 +468,7 @@ export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): Ext
     if (isMeshExtra(l.mesh) && l.plisseM2Price !== undefined) add(l.mesh, "m2", lineArea(l), r2(l.plisseM2Price), l.poz);
     if (isTiltTurnExtra(l)) add("tiltTurn", "m2", lineArea(l), r2(l.tiltTurnM2Price || 0), l.poz);
     if (hasHandle(l.handle)) add(l.handle, "piece", lineHandleCount(l), r2(l.handlePrice || 0), l.poz);
+    if (l.georgianDecor) add("georgianDecor", "piece", lineDecorCount(l), r2(l.decorPrice || 0), l.poz);
   }
   items.forEach((it, item) => {
     const qty = Math.max(0, Number(it.qty) || 0);
@@ -458,7 +485,7 @@ export function extraRows(lines: QuoteLine[], items: QuoteExtraItem[] = []): Ext
 
 /** The line field an extras row's unit price is kept in. */
 export const extraPriceKey = (kind: ExtraKind) =>
-  isMeshExtra(kind) ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : "handlePrice";
+  isMeshExtra(kind) ? "plisseM2Price" : kind === "tiltTurn" ? "tiltTurnM2Price" : kind === "georgianDecor" ? "decorPrice" : "handlePrice";
 
 /** Does a line belong to an extras row (for changing that row's unit price)? */
 export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice" | "item">): boolean {
@@ -466,6 +493,7 @@ export function inExtraRow(l: QuoteLine, row: Pick<ExtraRow, "kind" | "unitPrice
   if (isMeshExtra(row.kind))
     return l.mesh === row.kind && l.plisseM2Price !== undefined && r2(l.plisseM2Price) === row.unitPrice;
   if (row.kind === "tiltTurn") return isTiltTurnExtra(l) && r2(l.tiltTurnM2Price || 0) === row.unitPrice;
+  if (row.kind === "georgianDecor") return !!l.georgianDecor && r2(l.decorPrice || 0) === row.unitPrice;
   return l.handle === row.kind && r2(l.handlePrice || 0) === row.unitPrice;
 }
 
@@ -544,7 +572,7 @@ export interface QuoteTotals {
   count: number;
   /** Σ windows (with دوران), without the extras. */
   linesTotal: number;
-  /** Separate items under the windows (plissé, blackout, handles). */
+  /** Separate items under the windows (plissé, blackout, handles, Georgian decor). */
   extras: ExtraRow[];
   extrasTotal: number;
   /** Σ lines at their list prices (0 without a price list). */

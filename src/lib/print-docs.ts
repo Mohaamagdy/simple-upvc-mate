@@ -346,7 +346,7 @@ function quotationBody(s: AppState, order: Order, q: Quote, optionName: string, 
 
   // Only separate items (blackout sold on its own): no windows table, and no profile to name.
   const windows = q.lines.length > 0;
-  // Plissé, blackout and jumbo handles: their own table under the windows, so the price per m² does not carry them.
+  // Plissé, blackout, jumbo handles and Georgian decor: their own table under the windows, so the price per m² does not carry them.
   const extras = tot.extras.length
     ? `<div class="extras"><h3>${esc(tq.extrasTitle)}</h3><table>
     <thead><tr><th>${esc(tq.extraItem)}</th><th>${esc(tq.extraOn)}</th><th>${esc(tq.extraQty)}</th><th>${esc(tq.extraUnit)}</th><th>${esc(tq.extraUnitPrice)}</th><th>${esc(t("total"))}</th></tr></thead>
@@ -512,7 +512,7 @@ export function drawingsHtml(s: AppState, order: Order, t: T, lang: "ar" | "en")
           ${turn ? `<dt>${esc(tq.turn)}</dt><dd>${esc(turn)}</dd>` : ""}
           ${hasHandle(l.handle) ? `<dt>${esc(tq.handle)}</dt><dd>${esc(tq[HANDLE_KEY[l.handle]])}${(l.handleCount || 1) > 1 ? ` × ${l.handleCount}` : ""}</dd>` : ""}
         </dl>
-        ${l.notes ? `<div class="lnote">${esc(l.notes)}</div>` : ""}
+        ${l.notes || l.georgianDecor ? `<div class="lnote">${esc(l.notes || `${t("georgian")} ${tq.georgianSpecial}`)}</div>` : ""}
       </div>
       <div class="drw">${svg}</div>
     </div>

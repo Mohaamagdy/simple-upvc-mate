@@ -96,6 +96,18 @@ export interface QuoteLine {
   profileColor: string;
   /** Double glass only. */
   georgian: boolean;
+  /**
+   * Georgian «شكل خاص»: a decor piece (a rose, a star: its name is in the
+   * line's notes) on every crossing of the bars. The bars stay in the price per
+   * m²; the pieces are a separate item. Missing = ordinary Georgian.
+   */
+  georgianDecor?: boolean;
+  /** Decor pieces in one window (× count): the crossings in its drawing, or typed. */
+  decorCount?: number;
+  /** decorCount was typed: it stays when the size or the panes change. */
+  decorTyped?: boolean;
+  /** Price per decor piece from the list at the time of quoting. */
+  decorPrice?: number;
   mesh: MeshType;
   /** دوران. Missing = none. */
   turn?: TurnType;
@@ -144,7 +156,7 @@ export interface QuoteLine {
   area2dp?: boolean;
   /** Free text for this line (e.g. "فتحة شفاط يمين"); printed under the place. */
   notes?: string;
-  /** How the window looks, for the drawing sheet (0059). Never priced. */
+  /** How the window looks, for the drawing sheet (0059). Priced only through the Georgian decor's pieces. */
   shape?: WindowShape;
   /** Only on a quotation with options: which window this is, the same in every option. */
   key?: string;
@@ -261,6 +273,8 @@ export interface PriceList {
   /** Extra per m² by glass colour: `price` for single glass, `double` for double. */
   glassColors: GlassOption[];
   georgianPrice: number;
+  /** Georgian decor («شكل خاص»), per piece (0 = not priced). */
+  georgianDecorPrice: number;
   /** Tilt-and-turn, per m² on top of the colour's price, the same for every colour (0 = not priced). */
   tiltTurnPrice: number;
   /** Extra per m² for plissé mesh. */

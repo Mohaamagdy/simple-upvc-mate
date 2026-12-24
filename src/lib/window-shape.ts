@@ -7,7 +7,8 @@ import type { QuoteLine } from "./types";
  * (see notesShape), else with its type's
  * usual shape (sliding = two equal sashes, casement = one sash, tilt = one
  * sash, fixed = one pane; tilt-turn and sash-in-sash = one sash). The
- * quotation price never reads the shape.
+ * quotation price reads the shape for one thing: how many pieces a Georgian
+ * decor takes (georgianCrossings).
  *
  * Seen from inside the room. Sizes in mm.
  */
@@ -128,6 +129,8 @@ export interface Pane {
   fan?: number;
   /** A round fan hole in this pane's glass. */
   hole?: RoundFan;
+  /** Georgian panes of a fixed glass that does not follow the opening row (from its own size). */
+  bars?: { across: number; down: number };
 }
 export interface DrawRow {
   h: number;
@@ -171,7 +174,11 @@ export type ShapeProblem =
   | "shapeFixedNoSize"
   | "shapeTooSmall";
 
-type LineLike = Pick<QuoteLine, "type" | "width" | "height"> & Partial<Pick<QuoteLine, "turn" | "shape" | "notes" | "georgian">>;
+type LineLike = Pick<QuoteLine, "type" | "width" | "height"> &
+  Partial<Pick<QuoteLine, "turn" | "shape" | "notes" | "georgian" | "georgianDecor">> & {
+    /** A line with decor after withClearance: the line as sold, which its Georgian panes are counted on. */
+    sold?: LineLike;
+  };
 
 /** Georgian bars: the most panes across and down a glass can take. */
 export const GEORGIAN_MAX = { across: 6, down: 8 } as const;
@@ -373,8 +380,97 @@ export function layoutOf(l: LineLike): WindowLayout {
   } else rows.push(main);
   if (usePanels && below) rows.push(panelRow(W, below, sashWidths));
   const out: WindowLayout = { W, H, rows, arch, family: fam, opensOut: !!sh.opensOut };
-  if (l.georgian) out.georgian = georgianOf(l, out);
+  if (l.georgian) {
+    out.georgian = l.sold ? georgianOf(l.sold) : georgianOf(l, out);
+    const sold = l.sold ? georgianGlasses(layoutOf(l.sold)) : [];
+    georgianGlasses(out).forEach((g, i) => {
+      if (!g.main) g.pane.bars = sold[i]?.pane.bars ?? georgianDefault(g.w, g.h);
+    });
+  }
   return out;
+}
+
+/** Widths of the profiles in the drawing (mm): the frame, a sash, a mullion / transom, and how far sliding sashes overlap. */
+export const FRAME_MM = 62, SASH_MM = 52, MULLION_MM = 70, OVERLAP_MM = 34;
+
+/** A glass that takes Georgian bars, in mm from the window's top left corner. */
+interface GeorgianGlass {
+  pane: Pane;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** In the opening row: the panes chosen for the sashes. Otherwise its own (pane.bars). */
+  main: boolean;
+  /** Part of its height that something else is drawn over (the small sash of a sash in a sash, a glazing bar). */
+  covered?: [number, number];
+}
+
+/** The glasses windowSvg draws Georgian bars on, where it draws them. Not under a fan, in a pane with a hole, in a fixed arch, or on a type with no drawing. */
+function georgianGlasses(win: WindowLayout): GeorgianGlass[] {
+  const out: GeorgianGlass[] = [];
+  if (win.family === "custom") return out;
+  const F = FRAME_MM, S = SASH_MM, M = MULLION_MM;
+  const rise = win.arch?.kind === "fixed" ? win.arch.rise : 0;
+  const add = (g: GeorgianGlass) => g.w > 0 && g.h > 0 && out.push(g);
+  let yAt = win.arch?.rise ?? 0;
+  win.rows.forEach((row, ri) => {
+    const top = ri > 0 ? yAt + M / 2 : rise ? rise + M / 2 : F;
+    const bot = ri === win.rows.length - 1 ? win.H - F : yAt + row.h - M / 2;
+    const main = !!row.main;
+    const n = row.cols.length;
+    let xAt = 0;
+    row.cols.forEach((c, ci) => {
+      const p = c.pane;
+      const gap = (meets: boolean) => (row.sliding ? -OVERLAP_MM / 2 : meets ? 0 : M / 2);
+      const x1 = ci === 0 ? F : xAt + gap(!!p.meets);
+      xAt += c.w;
+      const x2 = ci === n - 1 ? win.W - F : xAt - gap(!!row.cols[ci + 1].pane.meets);
+      if (c.stack) {
+        let yy = yAt;
+        c.stack.forEach((cell, k) => {
+          const t = k === 0 ? top : yy + M / 2;
+          yy += cell.h;
+          const b = k === c.stack!.length - 1 ? bot : yy - M / 2;
+          if (cell.pane.kind === "fixed" && !cell.pane.hole) add({ pane: cell.pane, x: x1, y: t, w: x2 - x1, h: b - t, main: false });
+        });
+      } else if (p.kind === "fixed" || p.kind === "fan") {
+        if (p.kind === "fixed" && !p.hole) add({ pane: p, x: x1, y: top, w: x2 - x1, h: bot - top, main });
+      } else {
+        const y = top + S;
+        let covered: [number, number] | undefined;
+        if (row.sliding && row.bar) covered = [yAt + row.bar - M * 0.3, yAt + row.bar + M * 0.3];
+        if (p.kind === "sashInSash") covered = [y, Math.max(y + 2 * S, yAt + (p.inner ?? row.h * 0.66) - M / 2) + M];
+        add({ pane: p, x: x1 + S, y, w: x2 - x1 - 2 * S, h: bot - top - 2 * S, main, covered });
+      }
+    });
+    yAt += row.h;
+  });
+  return out;
+}
+
+/**
+ * How many times the Georgian bars cross in one window's drawing: where the
+ * decor pieces of a «شكل خاص» go. Only the crossings that show are counted.
+ */
+export function georgianCrossings(l: LineLike): number {
+  if (!l.georgian || !(l.width > 0 && l.height > 0)) return 0;
+  const win = layoutOf(l);
+  /** A moving arch cuts the top of its sashes' glass: the arch inside the frame and the sash. */
+  const rise = win.arch?.kind === "moving" ? win.arch.rise : 0;
+  const R = rise ? (win.W * win.W) / 8 / rise + rise / 2 : 0;
+  const r = R - FRAME_MM - SASH_MM;
+  const cut = (x: number, y: number) => rise > 0 && y < R && (x - win.W / 2) ** 2 + (y - R) ** 2 > r * r;
+  let n = 0;
+  for (const g of georgianGlasses(win)) {
+    const c = (g.main ? win.georgian : g.pane.bars) ?? { across: 1, down: 1 };
+    for (let j = 1; j < c.down; j++) {
+      const y = g.y + (g.h * j) / c.down;
+      if (g.covered && y >= g.covered[0] && y <= g.covered[1]) continue;
+      for (let i = 1; i < c.across; i++) if (!cut(g.x + (g.w * i) / c.across, y)) n++;
+    }
+  }
+  return n;
 }
 
 /**
@@ -431,7 +527,9 @@ export function withClearance<T extends LineLike>(l: T, mm: number): T {
   if (sh.heights?.length) shape.heights = lessLast(sh.heights);
   if (sh.above?.widths?.length) shape.above = { ...sh.above, widths: lessLast(sh.above.widths) };
   if (sh.below?.widths?.length) shape.below = { ...sh.below, widths: lessLast(sh.below.widths) };
-  return { ...l, width: Math.round((W - c) * 10) / 10, height: Math.round((H - c) * 10) / 10, shape };
+  // Decor is priced by the crossings: the few mm taken off must not change them.
+  const sold = l.georgianDecor ? { sold: l } : {};
+  return { ...l, ...sold, width: Math.round((W - c) * 10) / 10, height: Math.round((H - c) * 10) / 10, shape };
 }
 
 /** A shape with nothing in it is stored as no shape. */

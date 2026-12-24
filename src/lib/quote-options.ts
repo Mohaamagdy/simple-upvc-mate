@@ -1,6 +1,7 @@
 import {
   MIX,
   areaByHand,
+  countDecor,
   defaultListFor,
   dropTypedArea,
   fitTo,
@@ -16,6 +17,7 @@ import {
   settleLoose,
 } from "./quote";
 import type { Quote, QuoteConfig, QuoteLine, QuoteOption } from "./types";
+import type { WindowShape } from "./window-shape";
 
 /**
  * One quotation, more than one option: the same windows priced on two or three
@@ -27,7 +29,7 @@ import type { Quote, QuoteConfig, QuoteLine, QuoteOption } from "./types";
  * reads the main one and needs to know nothing about options.
  *
  *   shared     sizes, count, type, place, notes, drawing, transport, validity, payments
- *   its own    profile, colour, price list, glass, mesh, دوران, handles, prices, discount
+ *   its own    profile, colour, price list, glass, mesh, دوران, handles, Georgian decor, prices, discount
  *
  * Saved: an option's lines hold only what is its own; the rest is read from
  * the main option's line with the same `key`. Blackout sold on its own is
@@ -155,6 +157,35 @@ export function withMainOption(q: Quote, id: string): { quote: Quote; total: num
   return { quote, total: t.grandTotal, totalArea: t.area, itemCount: t.count };
 }
 
+/**
+ * New drawings on an open quotation with Georgian decor: when they change how
+ * many pieces it takes (in any option), the quotation to save, drawings and
+ * figures together. null = the price does not move, only the drawings are to be saved.
+ */
+export function withShapes(q: Quote, shapes: { i: number; shape: WindowShape | null }[]): { quote: Quote; total: number; totalArea: number; itemCount: number } | null {
+  const lines = q.lines.map((l, i) => {
+    const s = shapes.find((x) => x.i === i);
+    return s ? { ...l, shape: s.shape ?? undefined } : l;
+  });
+  const { mainId, items } = unpackOptions({ ...q, lines });
+  let moved = false;
+  const next = items.map((x) => ({
+    ...x,
+    quote: {
+      ...x.quote,
+      lines: x.quote.lines.map((l) => {
+        const c = countDecor(l);
+        if (c.decorCount !== l.decorCount) moved = true;
+        return c;
+      }),
+    },
+  }));
+  if (!moved) return null;
+  const quote = packOptions(next, mainId);
+  const t = quoteTotals(quote);
+  return { quote, total: t.grandTotal, totalArea: t.area, itemCount: t.count };
+}
+
 /** Each option's name: its profile, with the colour, then a number, when two would read the same. */
 export function optionNames(items: OptionItem[], mixLabel: string): Record<string, string> {
   const say = (v: string) => (v === MIX ? mixLabel : v);
@@ -237,6 +268,8 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
       if (manual && src.manual && areaByHand(cfg, s.type)) l.areaOverride = s.areaOverride;
       l = dropTypedArea(cfg, own, l);
       if (loose || own.type !== s.type) l = manual ? { ...reprice(cfg, l, true), price: 0 } : repriceAtRate(cfg, l, rateOf(own));
+      // The drawing and the size are shared, so an option's decor pieces follow them.
+      l = countDecor(l);
       if (!isLoose(l)) above = l;
       return l;
     }
@@ -256,6 +289,7 @@ export function syncWindows(cfg: QuoteConfig, src: Quote, dst: Quote): Quote {
             plisseM2Price: isMeshExtra(s.mesh) && b.mesh === s.mesh ? (b.plisseM2Price ?? 0) : 0,
             tiltTurnM2Price: isTiltTurnType(cfg, s.type) && b.tiltTurn ? (b.tiltTurnM2Price ?? 0) : 0,
             handlePrice: hasHandle(s.handle) && b.handle === s.handle ? (b.handlePrice ?? 0) : 0,
+            ...(s.georgianDecor ? { decorPrice: b.georgianDecor ? b.decorPrice : 0 } : {}),
             areaOverride: src.manual ? s.areaOverride : undefined,
             areaFactor: alike ? b.areaFactor : undefined,
           }

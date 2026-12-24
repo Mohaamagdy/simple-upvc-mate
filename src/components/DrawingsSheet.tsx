@@ -6,10 +6,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WindowDrawing, WindowShapeDialog } from "@/components/WindowShapeDialog";
 import { DrawingsApprovalStatus, SendApprovalButton } from "@/components/DrawingsApproval";
-import { confirmDrawings, reopenDrawings, setLineShapes } from "@/lib/db";
+import { confirmDrawings, reopenDrawings, setLineShapes, updateOrder } from "@/lib/db";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog } from "@/lib/confirm";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtMoney } from "@/lib/format";
 import { useLang, useT, type TKey } from "@/lib/i18n";
 import { QUOTE_T, type QuoteTKey } from "@/lib/i18n-quote";
 import { printDrawings } from "@/lib/print-docs";
@@ -18,6 +18,7 @@ import { useStore } from "@/lib/store";
 import type { Order, UserRole } from "@/lib/types";
 import { drawClearanceOf, fromNotes, parseShapeFixes, shapeProblems, withClearance, type ShapeFixes, type WindowShape } from "@/lib/window-shape";
 import { quoteConfig } from "@/lib/quote";
+import { withShapes } from "@/lib/quote-options";
 
 /** Any job with lines gets a drawings sheet, quotations too (print before approval). */
 export const hasDrawings = (o: Pick<Order, "status" | "quote">) =>
@@ -50,7 +51,8 @@ export const canConfirmDrawings = (o: Pick<Order, "status" | "quote" | "drawings
  * Review every Poz's drawing before printing the drawings sheet: lines with
  * missing details are flagged (they still print, with the type's usual shape).
  * `canEdit`: see canEditDrawings (the database checks it again). Only the
- * shapes are saved; prices and totals are never touched here.
+ * shapes are saved, with one exception: on an open quotation, Georgian decor
+ * is priced by the crossings in the drawing, so its count and the total follow.
  */
 export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order; open: boolean; onClose: () => void; canEdit: boolean }) {
   const s = useStore((st) => st);
@@ -71,12 +73,24 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
   const clearance = drawClearanceOf(quoteConfig(s.company));
   const flagged = issues.filter((p) => p.length).length;
 
+  const saveShapes = async (shapes: { i: number; shape: WindowShape | null }[], done: string) => {
+    const moved = order.quote ? withShapes(order.quote, shapes) : null;
+    // The price of a contract is agreed: only its drawings change.
+    if (moved && order.status === "quotation") {
+      await updateOrder(order.id, moved);
+      toast.success(`${done} · ${tq("decorRepriced")} ${fmtMoney(moved.total)}`);
+      return;
+    }
+    await setLineShapes(order.id, shapes);
+    toast.success(done);
+    if (moved) toast.info(tq("decorKept"));
+  };
+
   const saveShape = async (i: number, shape: WindowShape | undefined) => {
     if (!order.quote) return;
     setSaving(true);
     try {
-      await setLineShapes(order.id, [{ i, shape: shape ?? null }]);
-      toast.success(tq("shapeSaved"));
+      await saveShapes([{ i, shape: shape ?? null }], tq("shapeSaved"));
       setEditIdx(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -116,8 +130,7 @@ export function DrawingsSheet({ order, open, onClose, canEdit }: { order: Order;
     if (!fix?.fixes.length) return;
     setSaving(true);
     try {
-      await setLineShapes(order.id, fix.fixes.map((f) => ({ i: f.idx, shape: f.after })));
-      toast.success(tq("fixSaved"));
+      await saveShapes(fix.fixes.map((f) => ({ i: f.idx, shape: f.after })), tq("fixSaved"));
       setFix(null);
       setFixText("");
     } catch (e) {

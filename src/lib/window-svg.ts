@@ -1,4 +1,4 @@
-import { georgianDefault, type Pane, type WindowLayout } from "./window-shape";
+import { FRAME_MM, georgianDefault, MULLION_MM, OVERLAP_MM, SASH_MM, type Pane, type WindowLayout } from "./window-shape";
 
 /**
  * Draws a window as an SVG string (0059): frame, sashes, opening marks,
@@ -75,7 +75,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
   const ox = padL, oy = padT;
   const X = (mm: number) => ox + mm * s, Y = (mm: number) => oy + mm * s;
   const minF = compact ? 1.6 : 5;
-  const F = Math.max(minF, 62 * s), S = Math.max(compact ? 1.4 : 4, 52 * s), M = Math.max(minF, 70 * s);
+  const F = Math.max(minF, FRAME_MM * s), S = Math.max(compact ? 1.4 : 4, SASH_MM * s), M = Math.max(minF, MULLION_MM * s);
   const { fill, tone } = profileTone(o.color ?? "");
   // Lines stay visible on a black or anthracite frame.
   const line = tone === "deep" ? "#9AA1A8" : tone === "dark" ? "#2b2b2b" : "#4B5563";
@@ -203,7 +203,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
     const cy0 = (top + bot) / 2;
 
     if (row.sliding) {
-      const n = row.cols.length, ov = 34 * s;
+      const n = row.cols.length, ov = OVERLAP_MM * s;
       let xAt = 0;
       const sashes = row.cols.map((c, i) => {
         const x1 = i === 0 ? left : X(xAt) - ov / 2;
@@ -254,7 +254,7 @@ export function windowSvg(win: WindowLayout, o: SvgOptions): string {
         const fixedPane = (p: Pane, x1: number, x2: number, top: number, bot: number, own = false) => {
           const w = x2 - x1, h = bot - top, cx = x1 + w / 2, cy = top + h / 2;
           rect(x1, top, w, h, glass, glassClip);
-          if (p.kind === "fixed" && !p.hole && win.family !== "custom") bars({ gx: x1, gy: top, gw: w, gh: h }, own && row.main ? win.georgian : undefined);
+          if (p.kind === "fixed" && !p.hole && win.family !== "custom") bars({ gx: x1, gy: top, gw: w, gh: h }, own && row.main ? win.georgian : p.bars);
           hole(x1, top, w, h, p.hole);
           if (p.kind === "fixed" && win.family === "custom" && !compact)
             out.push(`<text x="${f1(cx)}" y="${f1(cy + 6)}" font-size="16" font-weight="700" text-anchor="middle" fill="#B45309" font-family="Cairo, Arial, sans-serif">${o.customWord ?? "?"}</text>`);

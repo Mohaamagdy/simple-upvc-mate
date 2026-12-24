@@ -12,6 +12,7 @@ import {
   defaultInner,
   fanCellWidth,
   familyOf,
+  georgianCrossings,
   georgianOf,
   GEORGIAN_MAX,
   layoutOf,
@@ -27,7 +28,8 @@ import { windowSvg } from "@/lib/window-svg";
 /**
  * The window's drawing on a quotation line (0059): a thumbnail that opens the
  * shape editor, and the editor itself with a live preview. The shape is
- * optional and never changes the price.
+ * optional and never changes the price, except the Georgian decor: its pieces
+ * are the crossings in the drawing.
  */
 
 const svgId = (raw: string) => "w" + raw.replace(/[^a-zA-Z0-9]/g, "");
@@ -552,6 +554,11 @@ export function WindowShapeDialog({
                 )}
                 {line.georgian && (
                   <GeorgianEditor value={georgianOf(draft)} auto={!sh.georgian} onChange={(g) => set({ georgian: g })} tq={tq} />
+                )}
+                {line.georgianDecor && (
+                  <p data-shape-crossings className="text-sm">
+                    {tq("decorInDrawing")}: <b className="tabular-nums">{georgianCrossings(draft)}</b>
+                  </p>
                 )}
                 {!hasTurn && (
                   <PanelEditor name="above" label={tq("shapeAbove")} panel={sh.above} onChange={(p) => set({ above: p })} tq={tq} width={line.width} sashes={panelSashes} />

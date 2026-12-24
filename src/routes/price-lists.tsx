@@ -163,6 +163,7 @@ function PriceListsPage() {
         profileColors: base ? structuredClone(base.profileColors) : [],
         glassColors: base ? structuredClone(base.glassColors) : [],
         georgianPrice: base?.georgianPrice ?? 0,
+        georgianDecorPrice: base?.georgianDecorPrice ?? 0,
         tiltTurnPrice: base?.tiltTurnPrice ?? 0,
         plissePrice: base?.plissePrice ?? 0,
         plisse2Price: base?.plisse2Price ?? 0,
@@ -359,6 +360,10 @@ function PriceListsPage() {
               <div>
                 <Label>{t("georgianPrice")}</Label>
                 <Input type="number" min={0} value={pl.georgianPrice || ""} onChange={(e) => patchList(pl.id, { georgianPrice: num(e.target.value) })} />
+              </div>
+              <div>
+                <Label>{tq("georgianDecorPrice")}</Label>
+                <Input data-p="georgianDecor" type="number" min={0} value={pl.georgianDecorPrice || ""} onChange={(e) => patchList(pl.id, { georgianDecorPrice: num(e.target.value) })} />
               </div>
               <div>
                 <Label>{tq("tiltTurnPrice")}</Label>
