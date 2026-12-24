@@ -5,8 +5,11 @@ import { backupJson, type AiPart } from "../_shared/backup-ai.ts";
 /**
  * The money assistant's fallback reader. The app understands most messages by
  * itself ("صرفنا 300 نقل", "حصلنا 5000 من أحمد"); only a message it could not
- * read, a voice note or a supplier invoice photo comes here. For a photo the
- * answer also lists the invoice lines (name, quantity, unit price). The answer is the kind of entry, the
+ * read, a voice note or a photo comes here. A supplier invoice's photo also
+ * gives its lines (name, quantity, unit price); a cheque's or a transfer's
+ * gives only the amount, who paid whom and the date: account, card, phone,
+ * cheque and reference numbers are neither returned nor logged.
+ * The answer is the kind of entry, the
  * amount and the name AS SAID: the app matches the name against its own
  * customers/suppliers/employees, so no list of names is ever sent to the AI.
  * Nothing is saved from here; the user confirms every entry in the app.
@@ -76,12 +79,28 @@ const SCHEMA = {
         required: ["name", "qty", "price"],
       },
     },
+    doc: { type: "STRING", enum: ["invoice", "cheque", "transfer", "none"], description: "Photo only: what it shows; none without a photo or for anything else" },
+    from: { type: "STRING", description: "Cheque/transfer photo only: name of who pays, else empty" },
+    to: { type: "STRING", description: "Cheque/transfer photo only: name of who is paid, else empty" },
+    date: { type: "STRING", description: "Cheque/transfer photo only: its date as YYYY-MM-DD, else empty" },
   },
-  required: ["intent", "amount", "party", "category", "months", "heard", "items"],
+  required: ["intent", "amount", "party", "category", "months", "heard", "items", "doc", "from", "to", "date"],
 };
 
+const PHOTO = `Photo. First decide what it is and say it in doc:
+- invoice: a supplier's invoice, a receipt for goods or a list of materials. intent is purchase, with its items.
+- cheque: a bank cheque (شيك), printed or handwritten, possibly turned sideways. intent is collect.
+- transfer: a screenshot or slip of a money transfer (InstaPay, a mobile wallet, a bank app or a deposit slip). intent is collect.
+- none: anything else.
+For a cheque or a transfer: amount is the sum paid, without fees. On a cheque read both the figure and the sum in words (تفقيط) and give the amount only if they agree and you can read it surely; otherwise 0. The amount is never a cheque number, an account number, a phone or a reference. from is the name of who pays (on a cheque the account holder printed on it), to is the name of who is paid (on a cheque the name after "ادفعوا لأمر"). A name printed in English is also given in Arabic letters after it. date is the date written on the cheque or of the transfer. items is empty and party is the same as from.
+Never write an account, card, phone, cheque, national ID or reference number, or a payment address such as name@bank, in any field.`;
+
+/** A name with no number or payment address in it, whatever the model wrote. */
+const nameOnly = (x: unknown) =>
+  String(x ?? "").split(/\s+/).filter((w) => w && !/[\d٠-٩۰-۹@*]/.test(w)).join(" ").slice(0, 80);
+
 const prompt = (cats: string[]) => `You read one short message (Egyptian Arabic) from the accountant of a uPVC windows workshop and say which entry it is.
-intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier against what we owe), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), purchase (we bought materials/goods from a supplier, or a supplier invoice photo), custody_out (cash handed to an employee as عهدة), custody_spend (an employee spent from his عهدة), custody_back (an employee returned عهدة money), salary (salaries paid), overtime (overtime/bonus/deduction on an employee's salary), obligation_pay (paid a fixed monthly obligation such as rent or an installment), other_income (money WE received that is not from a customer, mainly selling scrap/إسكراب/خردة; the amount is the total received), other.
+intent: expense (money spent on transport, a service, rent...), supplier (money paid to a supplier against what we owe), collect (money received from a customer), advance (سلفة to an employee), start_production / end_production (a customer's job started/finished manufacturing), position (a question about balances, what customers owe us or what we owe), purchase (we bought materials/goods from a supplier, or a supplier invoice photo), custody_out (cash handed to an employee as عهدة), custody_spend (an employee spent from his عهدة), custody_back (an employee returned عهدة money), salary (salaries paid), overtime (overtime/bonus/deduction on an employee's salary), obligation_pay (paid a fixed monthly obligation such as rent or an installment), other_income (money WE received that is not from a customer, mainly selling scrap/إسكراب/خردة, or making windows for someone else: تصنيع للغير / لحساب الغير / المصنعية; the amount is the total received), other.
 amount: the money amount as a number (for a purchase: the invoice total). party: the person's or company's name exactly as said or printed (for a purchase: the supplier; no title like "العميل"/"المورد"). category (expense/custody_spend only) exactly from ${JSON.stringify(cats)} or "". months (advance only). items (purchase only): each line with its name as written, quantity and unit price. Never invent a name, a line or an amount.`;
 
 Deno.serve(async (req: Request) => {
@@ -115,7 +134,7 @@ Deno.serve(async (req: Request) => {
     const parts: unknown[] = [{ text: prompt(cats) }];
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasAudio) parts.push({ text: "Voice note:" }, { inline_data: { mime_type: audio!.mimeType, data: audio!.data } });
-    if (hasImage) parts.push({ text: "Photo of a supplier invoice (intent is purchase unless clearly not):" }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
+    if (hasImage) parts.push({ text: PHOTO }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
 
     const started = Date.now();
     const fallback = Deno.env.get("GEMINI_FALLBACK_MODEL") || "gemini-flash-lite-latest";
@@ -206,16 +225,20 @@ Deno.serve(async (req: Request) => {
     try {
       p = JSON.parse(raw);
     } catch {
-      console.error("not json", usedModel, raw.slice(0, 300));
+      // Only its length: a photo's answer could hold what is printed on a cheque.
+      console.error("not json", usedModel, raw.length);
       return json({ error: "ai_error" }, 502);
     }
-    const intent = INTENTS.includes(String(p.intent)) ? String(p.intent) : "other";
-    console.log("money", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
+    const doc = hasImage && ["invoice", "cheque", "transfer"].includes(String(p.doc)) ? String(p.doc) : "";
+    const slip = doc === "cheque" || doc === "transfer";
+    const said = INTENTS.includes(String(p.intent)) ? String(p.intent) : "other";
+    const intent = slip && said === "purchase" ? "collect" : said;
+    console.log("money", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, doc, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
     const amount = Number(p.amount);
     return json({
       intent,
       amount: Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0,
-      party: String(p.party ?? "").slice(0, 120),
+      party: slip ? nameOnly(p.party || p.from) : String(p.party ?? "").slice(0, 120),
       category: String(p.category ?? "").slice(0, 40),
       months: Math.max(0, Math.min(60, Math.round(Number(p.months) || 0))),
       heard: hasAudio ? String(p.heard ?? "").slice(0, 2000) : "",
@@ -229,6 +252,10 @@ Deno.serve(async (req: Request) => {
             }))
             .filter((x) => x.name && x.qty > 0)
         : [],
+      doc,
+      from: slip ? nameOnly(p.from) : "",
+      to: slip ? nameOnly(p.to) : "",
+      date: slip && /^20\d{2}-\d{2}-\d{2}$/.test(String(p.date)) ? String(p.date) : "",
     });
   } catch (e) {
     console.error(e);

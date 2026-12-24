@@ -70,6 +70,8 @@ import {
   salaryRows,
   stageOrders,
   needsDrawingsConfirmed,
+  findAmount,
+  type AiMoney,
   type Line,
   type MoneyDraft,
   type MoneyKind,
@@ -78,6 +80,7 @@ import {
   type Query,
   type Section,
 } from "@/lib/money-bot";
+import { alreadySaved, dated, isWorkValue, readPart, slipDraft, slipTarget, splitMoney, textTarget, withSlip, type PairCard, type Part } from "@/lib/money-paste";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
 import { DEFAULT_LIFE_MONTHS } from "@/lib/fixed-assets";
 import type { AssetCategory } from "@/lib/types";
@@ -117,8 +120,12 @@ import type { AppState } from "@/lib/types";
  * and confirm. Confirming records it through the same functions (and database
  * rules) as the app's pages.
  *
+ * WhatsApp messages can be pasted as they are, all at once: one card for each
+ * operation, and a cheque or transfer photo joins the card of the text that
+ * explains it (money-paste).
+ *
  * Messages are understood here, without AI; only one the local reader could
- * not understand (or a voice note, or an invoice photo) goes to the
+ * not understand (or a voice note, or a photo) goes to the
  * money-from-text function, and that sends no customer/supplier names.
  * Questions (position, custody, production, shortages) are computed here.
  * The chat stays on this device (localStorage, per user); photos are not kept.
@@ -127,7 +134,17 @@ export const Route = createFileRoute("/money-bot")({
   component: MoneyBotPage,
 });
 
-type Card = { draft: MoneyDraft; status: "open" | "done" | "cancelled"; ai?: boolean; print?: PrintRef; undone?: boolean };
+type Card = {
+  draft: MoneyDraft;
+  status: "open" | "done" | "cancelled";
+  ai?: boolean;
+  print?: PrintRef;
+  undone?: boolean;
+  /** When it was made, for joining a photo with its text. */
+  at?: number;
+  /** From a cheque / transfer photo: new = no text explained it yet, joined = photo and text are both on it. */
+  slip?: "new" | "joined";
+};
 type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
 type Msg = {
   id: string;
@@ -151,6 +168,8 @@ type Msg = {
   /** A price-list edit ("في ليستة الجملة سعر الأبيض بقى 450"). */
   price?: PriceCardState;
   preview?: string;
+  /** «55800 وليد زجاج» with nothing owed to him: paid to him, or his bill? */
+  ask?: { supplierId: string; amount: number; text: string; date: string; done?: boolean };
   /** A failed read that can be sent again (its message is kept in memory). */
   retry?: boolean;
 };
@@ -160,6 +179,8 @@ type Shot = { data: string; mimeType: string; preview: string };
 type Item = { body: string; voice?: Voice; shot?: Shot | null; voiceId: string; voiceLabel: string };
 /** How long an unfinished request («دفعنا للصفوة») waits for the rest («5000»). */
 const PENDING_MS = 15 * 60_000;
+/** Lines of one paste sent to the AI, at most. */
+const MAX_AI_LINES = 4;
 
 const KINDS: MoneyKind[] = [
   "expense",
@@ -208,7 +229,7 @@ function MoneyBotPage() {
   /** Failed reads, by their error message, for the "send again" button. */
   const failed = useRef(new Map<string, Item>());
   /** A request that was missing something, waiting for the next message to complete it. */
-  const pending = useRef<{ text: string; at: number } | null>(null);
+  const pending = useRef<{ text: string; at: number; date?: string; ask?: string } | null>(null);
   const msgsRef = useRef(msgs);
   msgsRef.current = msgs;
   const textRef = useRef(text);
@@ -320,11 +341,63 @@ function MoneyBotPage() {
     scrollDown();
   };
 
-  const answer = (p: Parsed, viaAi = false): Msg => {
+  const cardMsg = (d: MoneyDraft, text: string, more: Partial<Card> = {}): Msg => ({
+    id: newId(),
+    from: "bot",
+    text,
+    card: { draft: withAccount(d), status: "open", at: Date.now(), ...more },
+  });
+
+  /** Nothing is owed to him: says so, with a payment already recorded or a bill waiting for approval, and asks. */
+  const askMsg = (supplierId: string, amount: number, text: string, date = todayISO()): Msg => {
+    const name = s.suppliers.find((x) => x.id === supplierId)?.name.trim() ?? "";
+    const before = alreadySaved({ ...blankDraft("supplier", s), supplierId, amount, date }, s);
+    const lines = [
+      fill(tm("ask_noDebt"), { name }),
+      ...(before ? [fill(tm("ask_before"), { amount: fmtMoney(amount), date: fmtDate(before) })] : []),
+      ...(s.pendingPurchases.some((p) => p.supplierId === supplierId) ? [tm("ask_pendingBill")] : []),
+      fill(tm("ask_which"), { amount: fmtMoney(amount) }),
+    ];
+    return { id: newId(), from: "bot", text: lines.join("\n"), ask: { supplierId, amount, text, date } };
+  };
+  const answerAsk = (id: string, a: NonNullable<Msg["ask"]>, bill: boolean) => {
+    pending.current = null;
+    const base = { ...blankDraft(bill ? "purchase" : "supplier", s), supplierId: a.supplierId, amount: a.amount, note: a.text.slice(0, 200), date: a.date };
+    setMsgs((m) => m.map((x) => (x.id === id && x.ask ? { ...x, ask: { ...x.ask, done: true } } : x)));
+    // Money to him with no bill open is an advance (0072): it is applied when his bill comes.
+    say(cardMsg(bill ? base : { ...base, prepay: true }, tm("readyCard")));
+  };
+
+  /** The open cards of the last minutes a photo and a text can meet on. */
+  const pairCards = (): PairCard[] =>
+    msgsRef.current
+      .filter((m) => m.card?.at && Date.now() - m.card.at < PENDING_MS)
+      .map((m) => ({ id: m.id, draft: m.card!.draft, open: m.card!.status === "open", slip: m.card!.slip === "new", paired: m.card!.slip === "joined" }));
+  /** Photo and text of one operation: one card, moved down to the end of the chat. */
+  const join = (id: string, draft: MoneyDraft, text: string) => {
+    setMsgs((m) => {
+      const old = m.find((x) => x.id === id);
+      if (!old?.card) return m;
+      return [...m.filter((x) => x.id !== id), { ...old, text, card: { ...old.card, draft: withAccount(draft), slip: "joined" as const } }];
+    });
+    scrollDown();
+  };
+  /** A text whose photo is already here goes on the photo's card. */
+  const joinText = (d: MoneyDraft): boolean => {
+    const cards = pairCards();
+    const id = textTarget(cards, d);
+    if (!id) return false;
+    pending.current = null;
+    join(id, withSlip(d, cards.find((c) => c.id === id)!.draft), tm("joinedSlip"));
+    return true;
+  };
+
+  const answer = (p: Parsed, viaAi = false, date?: string): Msg => {
     if (p.type === "position") return { id: newId(), from: "bot", text: "", pos: position(s, p.sections) };
     if (p.type === "query") return queryMsg(p.query);
     if (p.type === "payrollMoved") return { id: newId(), from: "bot", text: tm("payrollAdjMoved") };
-    if (p.type === "draft") return { id: newId(), from: "bot", text: `${tm("readyCard")}${viaAi ? ` ${tm("aiUsed")}` : ""}`, card: { draft: withAccount(p.draft), status: "open", ai: viaAi } };
+    if (p.type === "askSupplier") return askMsg(p.supplierId, p.amount, p.text, date);
+    if (p.type === "draft") return cardMsg(p.draft, `${tm("readyCard")}${viaAi ? ` ${tm("aiUsed")}` : ""}`, { ai: viaAi });
     return { id: newId(), from: "bot", text: ai ? tm("notUnderstood") : `${tm("notUnderstood")}\n${tm("aiOffNote")}`, error: true };
   };
 
@@ -383,6 +456,15 @@ function MoneyBotPage() {
    */
   const followUp = (said: string, heardAmount = 0): boolean => {
     const last = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    const asked = pending.current?.ask ? msgsRef.current.find((m) => m.id === pending.current!.ask) : undefined;
+    if (asked?.ask && !asked.ask.done && Date.now() - pending.current!.at < PENDING_MS) {
+      const w = norm(said);
+      const bill = /فاتور/.test(w);
+      if (bill || /(دفع|سدد|حول|اديناه)/.test(w)) {
+        answerAsk(asked.id, asked.ask, bill);
+        return true;
+      }
+    }
     if (last?.card?.status === "open") {
       const filled = fillDraft(last.card.draft, said, s, heardAmount);
       if (filled) {
@@ -392,13 +474,26 @@ function MoneyBotPage() {
         return true;
       }
     }
+    // «71638» after several cards: the only one still waiting for its amount.
+    if (!(last?.card?.status === "open" && !(last.card.draft.amount > 0)) && !norm(said).replace(/\d[\d.,]*|الف|الاف|جنيه/g, "").trim()) {
+      const waiting = pairCards().filter((c) => c.open && draftProblems(c.draft, s).includes("amount"));
+      const filled = waiting.length === 1 ? fillDraft(waiting[0].draft, said, s, heardAmount) : null;
+      if (filled) {
+        setMsgs((m) => {
+          const old = m.find((x) => x.id === waiting[0].id)!;
+          return [...m.filter((x) => x !== old), { ...old, text: tm("filledCard"), card: { ...old.card!, draft: filled } }];
+        });
+        scrollDown();
+        return true;
+      }
+    }
     const p = pending.current;
-    if (p && Date.now() - p.at < PENDING_MS) {
+    if (p && !p.ask && Date.now() - p.at < PENDING_MS) {
       let combo = parseMoney(`${p.text}\n${said}`, s);
       if (combo.type !== "draft" && heardAmount > 0) combo = parseMoney(`${p.text}\n${said} ${heardAmount}`, s);
-      if (combo.type === "draft") {
+      if (combo.type === "draft" || combo.type === "askSupplier") {
         pending.current = null;
-        say(answer(combo));
+        reply(answer(combo), `${p.text}\n${said}`);
         return true;
       }
     }
@@ -407,8 +502,75 @@ function MoneyBotPage() {
 
   /** The answer to a request, remembering it when it could not be understood (the next message may complete it). */
   const reply = (ans: Msg, said: string) => {
-    pending.current = ans.error && !ans.card ? { text: said, at: Date.now() } : ans.card ? null : pending.current;
+    pending.current = ans.ask ? { text: said, at: Date.now(), ask: ans.id } : ans.error && !ans.card ? { text: said, at: Date.now() } : ans.card ? null : pending.current;
     say(ans);
+  };
+
+  /** Several messages pasted together: one card for each operation, in their order. */
+  const readMany = async (parts: Part[], left: Part[]) => {
+    pending.current = null;
+    // Lines not understood here go to the AI one by one, as a message of their own would.
+    const read: { part: Part; p: Parsed; viaAi?: boolean }[] = parts.map((part) => ({ part, p: readPart(part, s, true) }));
+    const lost: Part[] = [];
+    for (const [i, part] of left.entries()) {
+      if (!ai || i >= MAX_AI_LINES) {
+        lost.push(part);
+        continue;
+      }
+      setBusy(true);
+      const res = await withRetry(() => readMoney({ text: part.text, categories: s.expenseCategories }));
+      setBusy(false);
+      const p = "error" in res ? null : dated(fromAi(res, part.text, s), part);
+      if (p?.type === "draft") read.push({ part, p, viaAi: true });
+      else lost.push(part);
+    }
+    const cards = pairCards();
+    const used = new Set<string>();
+    const n = read.length;
+    const out: Msg[] = [];
+    const joined: { id: string; draft: MoneyDraft; text: string }[] = [];
+    for (const [i, { part, p, viaAi }] of read.entries()) {
+      const no = `${fill(tm("manyNo"), { i: i + 1, n })}${viaAi ? ` ${tm("aiUsed")}` : ""}`;
+      if (p.type !== "draft") {
+        const m = answer(p, false, part.date);
+        out.push({ ...m, text: [no, m.text].filter(Boolean).join("\n") });
+        continue;
+      }
+      let d = p.draft;
+      // «دفعة من العميل …» with no amount: a card that waits for it (or for the cheque's photo).
+      const id = textTarget(cards.filter((c) => !used.has(c.id)), d);
+      if (id) {
+        used.add(id);
+        d = withSlip(d, cards.find((c) => c.id === id)!.draft);
+        joined.push({ id, draft: d, text: `${no}. ${tm("joinedSlip")}` });
+      } else out.push(cardMsg(d, d.amount > 0 || !draftProblems(d, s).includes("amount") ? no : `${no}. ${tm("manyNoAmount")}`, { ai: viaAi }));
+    }
+    if (n > 1) say({ id: newId(), from: "bot", text: fill(tm("manyFound"), { n }) });
+    setMsgs((m) => [...m, ...out]);
+    for (const j of joined) join(j.id, j.draft, j.text);
+    if (lost.length) say({ id: newId(), from: "bot", error: true, text: `${tm("manyLost")}\n${lost.map((x) => `• ${x.text}`).join("\n")}` });
+    scrollDown();
+  };
+
+  /** A cheque or a transfer photo: on the card of its text if that came first, else a card of its own. */
+  const readSlip = (res: AiMoney, body: Part | null) => {
+    const waits = pending.current && !pending.current.ask && Date.now() - pending.current.at < PENDING_MS ? pending.current : null;
+    const { parsed, differs, future } = slipDraft(res, body ?? (waits ? { text: waits.text, date: waits.date } : null), s);
+    const notes = [
+      ...(differs ? [fill(tm("slipDiffers"), { amount: fmtMoney(differs) })] : []),
+      ...(future ? [fill(tm("slipFuture"), { date: fmtDate(future) })] : []),
+    ];
+    const withNotes = (text: string) => [text, ...notes].join("\n");
+    if (parsed.type !== "draft") {
+      const m = answer(parsed, false, body?.date);
+      return reply({ ...m, text: withNotes(m.text) }, body?.text ?? "");
+    }
+    pending.current = null;
+    const cards = pairCards();
+    const id = slipTarget(cards, parsed.draft);
+    const card = cards.find((c) => c.id === id);
+    if (card && (!body || body.text === card.draft.note || card.draft.kind === parsed.draft.kind)) return join(card.id, withSlip(card.draft, parsed.draft), withNotes(tm("joinedSlip")));
+    say(cardMsg(parsed.draft, withNotes(tm(res.amount > 0 ? "slipCard" : "slipNoAmount")), { ai: true, slip: body || waits ? "joined" : "new" }));
   };
 
   runner.current = async (batch) => {
@@ -419,19 +581,40 @@ function MoneyBotPage() {
   };
 
   const readItem = async (item: Item) => {
-    const { body, voice: recorded, shot, voiceId, voiceLabel } = item;
+    const { voice: recorded, shot, voiceId, voiceLabel } = item;
+    let body = item.body;
     // Typed: understood here first, free. Only what is not understood goes to the AI.
     if (!recorded && !shot) {
       const pe = parsePriceEdit(body, quoteConfig(s.company));
       if (pe) return say(priceMsg(pe));
-      const local = parseMoney(body, s);
-      if (local.type === "draft") return reply(answer(local), body);
+      const { parts, left } = splitMoney(body, s);
+      if (parts.length > 1 || left.length) return readMany(parts, left);
+      const [part] = parts;
+      body = part.text;
+      if (!body) return;
+      // «قيمة المصنعية 8000» after «وصل 8000 … لحساب الغير»: the same money, already on its card.
+      if (isWorkValue(body)) {
+        const amount = findAmount(body);
+        const card = pairCards().find((c) => c.open && c.draft.kind === "otherIncome" && c.draft.oiKind === "for_others" && (c.draft.amount === amount || !(c.draft.amount > 0)));
+        if (card) {
+          if (!(card.draft.amount > 0)) setCard(card.id, (c) => ({ ...c, draft: { ...c.draft, amount } }));
+          return botSays(tm("sameWork"));
+        }
+      }
+      const local = readPart(part, s);
+      if (local.type === "draft") return joinText(local.draft) ? undefined : reply(answer(local), body);
+      if (local.type === "askSupplier") return reply(answer(local, false, part.date), body);
+      // «دفعة من العميل ديجي برينت» after the cheque's photo: the photo has the amount.
+      if (local.type === "unknown" && !(local.amount > 0)) {
+        const probe = parseMoney(`${body} 1`, s);
+        if (probe.type === "draft" && probe.draft.amount === 1 && joinText({ ...probe.draft, amount: 0, note: body.slice(0, 200) })) return;
+      }
       if (followable(local, body) && followUp(body)) return;
       // «دفعنا للصفوة»: everything but the amount. Ask for it; the next message completes it.
       if (local.type === "unknown" && !(local.amount > 0)) {
         const probe = parseMoney(`${body} 1`, s);
         if (probe.type === "draft" && probe.draft.amount === 1) {
-          pending.current = { text: body, at: Date.now() };
+          pending.current = { text: body, at: Date.now(), date: part.date };
           return botSays(tm("askAmount"));
         }
       }
@@ -439,6 +622,19 @@ function MoneyBotPage() {
       if (local.type !== "unknown" || !ai || !(local.amount > 0)) return reply(answer(local), body);
     }
     if (!ai) return;
+    // A photo sent with its text: several operations in the text are read first, then the photo finds its card.
+    let slipPart: Part | null = null;
+    if (shot && body) {
+      const { parts, left } = splitMoney(body, s);
+      if (parts.length > 1) {
+        await readMany(parts, left);
+        await settle();
+        body = "";
+      } else {
+        slipPart = parts[0];
+        body = slipPart.text;
+      }
+    }
     setBusy(true);
     const res = await withRetry(() =>
       readMoney({
@@ -452,10 +648,11 @@ function MoneyBotPage() {
     if ("error" in res) {
       const id = newId();
       const again = RETRYABLE.includes(res.error);
-      if (again) failed.current.set(id, item);
+      if (again) failed.current.set(id, { ...item, body });
       return say({ id, from: "bot", text: QUOTE_T[lang][AI_ERR[res.error] ?? "aiErrFailed"], error: true, retry: again || undefined });
     }
     if (recorded && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
+    if (shot && (res.doc === "cheque" || res.doc === "transfer")) return readSlip(res, slipPart?.text ? slipPart : null);
     // A voice note is read like typed text first (the names and amounts as heard).
     const said = [body, res.heard].filter(Boolean).join(" ");
     const heardPrice = recorded ? parsePriceEdit(said, quoteConfig(s.company)) : null;
@@ -973,6 +1170,24 @@ function MoneyBotPage() {
         false,
         true,
       );
+    if (m.ask && !m.ask.done) {
+      const a = m.ask;
+      return botRow(
+        m.id,
+        "ask",
+        <>
+          {m.text}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" data-ask="paid" onClick={() => answerAsk(m.id, a, false)}>
+              {tm("ask_paid")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" data-ask="bill" onClick={() => answerAsk(m.id, a, true)}>
+              {tm("ask_bill")}
+            </Button>
+          </div>
+        </>,
+      );
+    }
     if (m.retry && failed.current.has(m.id))
       return botRow(
         m.id,
@@ -1184,6 +1399,7 @@ function DraftCard({
   const d = card.draft;
   const set = (patch: Partial<MoneyDraft>) => onChange({ ...d, ...patch });
   const problems = useMemo(() => draftProblems(d, s), [d, s]);
+  const before = useMemo(() => (card.status === "open" ? alreadySaved(d, s, card.slip === "new") : null), [card.status, card.slip, d, s]);
   const locked = card.status !== "open" || saving;
   const name = (list: { id: string; name: string }[], id: string | null) => list.find((x) => x.id === id)?.name ?? "—";
 
@@ -1756,6 +1972,12 @@ function DraftCard({
         <Field label={tm("note")}>
           <input data-f="note" className={fieldCls} dir="auto" value={d.note} disabled={locked} onChange={(e) => set({ note: e.target.value })} />
         </Field>
+      )}
+
+      {before && (
+        <p data-saved-before className={warnCls}>
+          {fill(tm("savedBefore"), { date: fmtDate(before) })}
+        </p>
       )}
 
       {problems.length > 0 && (

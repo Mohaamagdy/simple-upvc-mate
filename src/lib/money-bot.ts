@@ -152,7 +152,9 @@ export type Parsed =
   | { type: "query"; query: Query }
   | { type: "unknown"; amount: number }
   /** Overtime / deductions now live in the fingerprint sheet on the payroll page. */
-  | { type: "payrollMoved" };
+  | { type: "payrollMoved" }
+  /** «55800 وليد زجاج», and we owe him nothing: paid to him, or his bill? */
+  | { type: "askSupplier"; supplierId: string; amount: number; text: string };
 
 // ---------- months ----------
 
@@ -271,6 +273,60 @@ export function matchNames<T>(text: string, items: T[], name: (x: T) => string):
   return found;
 }
 
+/**
+ * Consonants only, one letter per sound, so a name kept in English letters
+ * ("Digi Print") and said in Arabic («ديجي برينت») compare equal.
+ */
+const SOUNDS: Record<string, string> = {
+  ب: "b", p: "b", ت: "t", ط: "t", ث: "s", ج: "g", j: "g", غ: "g", ح: "h", خ: "h", د: "d", ض: "d", ذ: "z", ر: "r", ز: "z", ظ: "z",
+  س: "s", ص: "s", ش: "s", ف: "f", v: "f", ق: "k", ك: "k", c: "k", q: "k", ل: "l", م: "m", ن: "n", ه: "h",
+};
+const sound = (w: string) =>
+  [...w.replace(/ph/g, "f").replace(/sh|ch/g, "s").replace(/th/g, "t").replace(/ck/g, "k").replace(/[aeiouwyاويعء]/g, "")]
+    .map((ch) => SOUNDS[ch] ?? ch)
+    .join("")
+    .replace(/(.)\1+/g, "$1");
+const isLatin = (w: string) => /^[a-z]+$/.test(w);
+const isArabic = (w: string) => /^[ء-ي]+$/.test(w);
+
+/** Names said in the other alphabet: at least two words of the name, one after the other, with the same sounds. */
+function matchSound<T>(text: string, items: T[], name: (x: T) => string): T[] {
+  const tw = words(text);
+  const hit = (from: (w: string) => boolean, to: (w: string) => boolean, nw: string[]) => {
+    for (let n = 0; n + 2 <= nw.length; n++) {
+      if (!from(nw[n]) || !from(nw[n + 1])) continue;
+      const [a, b] = [sound(nw[n]), sound(nw[n + 1])];
+      if (a.length + b.length < 4 || !a || !b) continue;
+      for (let i = 0; i + 2 <= tw.length; i++) if (to(tw[i]) && to(tw[i + 1]) && variants(tw[i]).some((v) => sound(v) === a) && sound(tw[i + 1]) === b) return true;
+    }
+    return false;
+  };
+  return items.filter((x) => {
+    const nw = words(name(x));
+    return hit(isLatin, isArabic, nw) || hit(isArabic, isLatin, nw);
+  });
+}
+
+/** A customer or a supplier named in the text, in either alphabet. */
+export function matchParty<T>(text: string, items: T[], name: (x: T) => string): T[] {
+  const m = matchNames(text, items, name);
+  return m.length ? m : matchSound(text, items, name);
+}
+
+/**
+ * The same, but sure: two words of the name, or the only real word it has.
+ * For a full name off a transfer, where «محمد» in the middle proves nothing.
+ */
+export function sureParty<T>(text: string, items: T[], name: (x: T) => string): T[] {
+  const real = (x: string) => words(x).filter((w) => !WEAK_FIRST.has(w));
+  const said = real(text).map(variants);
+  return matchParty(text, items, name).filter((x) => {
+    const nw = real(name(x));
+    const hits = nw.filter((w) => said.some((v) => v.includes(w))).length;
+    return hits >= 2 || (nw.length === 1 && !!said[0]?.includes(nw[0])) || matchSound(text, [x], name).length > 0;
+  });
+}
+
 const THOUSAND = /^(الف|الاف|االف|k|ك)$/;
 
 /**
@@ -281,6 +337,9 @@ const THOUSAND = /^(الف|الاف|االف|k|ك)$/;
 export function findAmount(text: string): number {
   const t = norm(text)
     .replace(/(?:#|(?:العميل|عميل|كود)\s*(?:رقم|نمره)?\s*#?)\s*\d{1,7}/g, " ")
+    // «شيك رقم 123456», a phone or a transfer's reference: never money.
+    .replace(/رقم\s*\d{3,}/g, " ")
+    .replace(/(?<![\d.,])\d{10,}(?![\d.,])/g, " ")
     .replace(/\d+\s*(?:شهر|شهور|اشهر|اقساط|قسط)/g, " ")
     .replace(/(?:شهر|سنه)\s*\d+/g, " ")
     .replace(/\d{4}-\d{2}(?:-\d{2})?/g, " ")
@@ -334,6 +393,8 @@ const RE_ADVANCE = /(^|\s)[وفب]?(سلفه|سلف|سلفيه|السلفه)(\s|
 const RE_PREPAY = /((^|\s)[وكب]?(مقدمه|مقدم|مقدما|المقدم|المقدمه)(\s|$)|تحت الحساب)/;
 const RE_COLLECT = /(حصلنا|حصلت|تحصيل|حصلنا|استلمنا|استلمت|قبضنا|قبضت|اتحصل|عربون|دفعلنا|دفع لنا|دفعولنا|ادانا|ادالنا|جالنا|وصلنا من|دفعه من|قسط من|حول لنا|حولنا من)/;
 const RE_THEY_PAID = /(^|\s)(دفع|دفعوا|حول|حولوا|سدد|سددوا)(\s|$)/;
+/** «وصل 8000 من أحمد», «دفعة 5000 من أحمد». */
+const RE_CAME_FROM = /(^|\s)(وصل|وصلت|وصلنا|دفعه)\s+(\S+\s+){1,3}?من\s/;
 const RE_PAY = /(دفعنا|دفعت|سددنا|سددت|سداد|سدد|ادينا|اديت|صرفنا|صرفت|اصرف|حولنا|حولت|اتصرف|اتدفع|مصروف|مصاريف|دفع)/;
 const RE_QUERY = /(وضع\S*\s+المالي|الوضع|المركز المالي|ملخص|رصيد|ارصده|الخزن|معانا كام|فلوسنا|لينا كام|لينا فلوس|علينا|متحصلش|لم تحصل|مش متحصل|لم تسدد|متسددش|مستحق|مديونيه|ديون|سلف مفتوحه|السلف|التزامات|الالتزامات|السيوله|يغطي|هنغطي|نغطي)/;
 const RE_CUSTODY = /(^|\s)[وبل]?(ال)?عهد(ه|ته|تي|تك|تهم|ات)?(\s|$)/;
@@ -366,7 +427,8 @@ const CATEGORY_WORDS: [RegExp, RegExp][] = [
   [/(اكل|غدا|فطار|عشا|شاي|بوفيه|ضيافه)/, /(ضيافه|بوفيه|اكل)/],
 ];
 
-export function guessCategory(t: string, cats: string[]): string {
+/** The expense category the words name, or null. */
+export function namedCategory(t: string, cats: string[]): string | null {
   // A category written by its own name ("مصروف صيانة") wins.
   for (const c of cats) {
     const n = norm(c).replace(/^ال/, "");
@@ -377,6 +439,12 @@ export function guessCategory(t: string, cats: string[]): string {
     const c = cats.find((x) => cat.test(norm(x)));
     if (c) return c;
   }
+  return null;
+}
+
+export function guessCategory(t: string, cats: string[]): string {
+  const c = namedCategory(t, cats);
+  if (c) return c;
   return cats.find((c) => /اخري|متنوع|نثري/.test(norm(c))) ?? cats[0] ?? "";
 }
 
@@ -444,7 +512,7 @@ function pickCustomer(s: AppState, text: string): { id: string | null; ambiguous
     const c = s.customers.find((x) => x.customerNo === serial.no);
     if (c) return { id: c.id, ambiguous: [] };
   }
-  const m = matchNames(text, s.customers, (c) => c.name);
+  const m = matchParty(text, s.customers, (c) => c.name);
   if (m.length === 1) return { id: m[0].id, ambiguous: [] };
   return { id: null, ambiguous: m.map((c) => c.id) };
 }
@@ -454,14 +522,65 @@ function pickOne<T extends { id: string }>(text: string, items: T[], name: (x: T
   return m.length === 1 ? { id: m[0].id, ambiguous: [] as string[] } : { id: null, ambiguous: m.map((x) => x.id) };
 }
 
+const pickSupplier = (s: AppState, text: string) => {
+  const m = matchParty(text, s.suppliers, (x) => x.name);
+  return m.length === 1 ? { id: m[0].id, ambiguous: [] as string[] } : { id: null, ambiguous: m.map((x) => x.id) };
+};
+
+/** What a supplier sells, said beside his name («وليد زجاج») though it isn't in it. */
+const TRADE = new Set(
+  "زجاج ازاز قزاز الوميتال المونيوم الومنيوم حديد اكسسوار اكسسوارات خشب رخام سلك بليسيه كاوتش قطاع قطاعات بروفايل خامات مفصلات كوالين ستاير سيليكون مسامير نقل".split(" "),
+);
+const BARE_FILLER = /^(ج|جم|جنيه|جنيها|مصري|egp|le|الف|الاف|مليون|k|ل|الي|لي|بتاع|بتاعت|مبلغ|قيمه|يا|م)$/;
+const NAME_LEAD = new Set([...WEAK_FIRST, "وكيل", "عم", "سيارات", "سيارت"]);
+/** Below this a number beside a name is more likely a quantity («10 كومبين»). */
+const BARE_MIN = 100;
+
+/**
+ * «55800 وليد زجاج»: an amount and a supplier's name and nothing else, the way
+ * the messages reach the accountant. A trade word that isn't in his name is
+ * allowed; a name that fits a customer or an employee just as well is not.
+ */
+export function bareSupplier(text: string, amount: number, s: AppState): string[] {
+  if (amount < BARE_MIN) return [];
+  const w = words(text);
+  if (w.filter((x) => /\d/.test(x)).length !== 1) return [];
+  const rest = w.filter((x) => !/\d/.test(x) && !BARE_FILLER.test(x));
+  const isTrade = (x: string) => variants(x).some((v) => TRADE.has(v));
+  const core = rest.filter((x) => !isTrade(x));
+  const inName = (list: string[], name: string) => {
+    const nw = words(name);
+    const lead = nw.filter((x) => !NAME_LEAD.has(x)).slice(0, 2);
+    return list.every((x) => variants(x).some((v) => nw.includes(v))) && list.some((x) => variants(x).some((v) => lead.includes(v)));
+  };
+  if (!core.length) return s.suppliers.filter((x) => rest.length > 0 && words(x.name).join(" ") === rest.join(" ")).map((x) => x.id);
+  let found = s.suppliers.filter((x) => inName(rest, x.name));
+  if (!found.length && core.length < rest.length) return s.suppliers.filter((x) => inName(core, x.name)).map((x) => x.id);
+  if (!found.length) found = matchSound(rest.join(" "), s.suppliers, (x) => x.name).filter(() => rest.length === 2);
+  if (found.length && [...s.customers, ...s.employees.filter((e) => e.active)].some((x) => inName(rest, x.name))) return [];
+  return found.map((x) => x.id);
+}
+
 /** Scrap sold, or another income outside sales ("بعنا إسكراب بـ 3000 كاش"). */
 const RE_SCRAP = /(اسكراب|سكراب|اسكرب|خرده|scrap)/;
 const RE_OTHER_INCOME = /(اسكراب|سكراب|اسكرب|خرده|scrap|ايراد(ات)?\s+(اخر|اخري|تانيه|تاني)|دخل\s+(اخر|تاني))/;
 /** «تصنيع للغير 45 متر 12 شباك بـ 18000 كاش»: windows made for someone else (0078). Not what we spent on it. */
-const RE_FOR_OTHERS = /(تصنيع|صنعنا|انتاج)\S*\s+(?:\S+\s+){0,6}?(للغير|لغيرنا)(\s|$)/;
+const OTHERS = "(?:للغير|لغيرنا|[لب]?حساب\\s+(?:ال)?غير(?:نا)?)";
+const RE_FOR_OTHERS = new RegExp(
+  `(تصنيع|صنعنا|انتاج|مصنعيه)\\S*\\s+(?:\\S+\\s+){0,6}?${OTHERS}(\\s|$)|(^|\\s)${OTHERS}\\s+(?:\\S+\\s+){0,4}?(ال)?(تصنيع|مصنعيه)(\\s|$)`,
+);
+/** «وصل 8000 من إبراهيم مصنعية»: the price of making windows for someone else, when nothing says it is ours. */
+const RE_LABOUR = /(^|\s)[وب]?(ال)?مصنعيه(\s|$)/;
+const RE_LABOUR_IN = /(^|\s)(وصل|وصلت|وصلنا|جالنا|حصلنا|حصلت|استلمنا|استلمت|قبضنا|قبضت|حول لنا|قيمه|من)(\s|$)/;
 const RE_WE_PAID = /(دفعنا|سددنا|صرفنا|صرفت|اصرف|ادينا|مصروف|مصاريف)/;
-const isForOthers = (t: string) => RE_FOR_OTHERS.test(t) && !RE_WE_PAID.test(t) && !RE_BOUGHT.test(t);
 const RE_BOUGHT = /(اشترينا|شرينا|اشتري|شراء)/;
+const isForOthers = (t: string) => RE_FOR_OTHERS.test(t) && !RE_WE_PAID.test(t) && !RE_BOUGHT.test(t);
+/** «المصنعية» alone: money in, with no job, supplier or customer of ours in the message. */
+const isLabourIncome = (t: string, text: string, s: AppState) => {
+  if (!RE_LABOUR.test(t) || !RE_LABOUR_IN.test(t) || RE_WE_PAID.test(t) || RE_BOUGHT.test(t) || /(دفعت|سددت|حولت|تركيب|مورد|فاتوره)/.test(t) || RE_JOB_WORD.test(t)) return false;
+  const sup = pickSupplier(s, text);
+  return !sup.id && !sup.ambiguous.length && !findSerial(text) && !/(عميل)/.test(t) && !sureParty(text, s.customers, (c) => c.name).length;
+};
 const num = (v: string, k?: string) => Number(v) * (k ? 1000 : 1);
 
 /** "2 طن" / "نص طن" / "500 كيلو" and "الطن بـ 6000" from a normalised message. */
@@ -492,7 +611,9 @@ export function forOthersWork(text: string): { area: number; windows: number; am
   let rest = t;
   for (const m of [am, wm, pm]) if (m) rest = rest.replace(m[0], " ");
   const area = am ? Number(am[1]) : 0;
-  const amount = findAmount(rest) || (pm ? Math.round(area * Number(pm[1]) * 100) / 100 : 0);
+  // «وصل 5000 … قيمة المصنعية 8000»: what came in is the money, not the price of the work.
+  const received = findAmount(rest.replace(/قيمه\s+(?:ال)?(?:مصنعيه|تصنيع)\s*(?:ب\s*)?\d[\d.,]*(?:\s*(?:الف|الاف|k)(?=\s|$))?/g, " "));
+  const amount = received || findAmount(rest) || (pm ? Math.round(area * Number(pm[1]) * 100) / 100 : 0);
   return { area, windows: wm ? Number(wm[1]) : /(^|\s)شباكين(\s|$)/.test(t) ? 2 : 0, amount };
 }
 
@@ -693,13 +814,13 @@ function findQuery(t: string, text: string, s: AppState): Query | null {
 /** What the money message is, and its draft. `hint` forces a kind (from the AI). */
 export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "position" | ""): Parsed {
   const t = norm(text);
-  const others = isForOthers(t) ? forOthersWork(text) : null;
+  const others = isForOthers(t) || ((!hint || hint === "otherIncome" || hint === "collect") && isLabourIncome(t, text, s)) ? forOthersWork(text) : null;
   const amount = others ? others.amount : findAmount(text);
 
   let kind: MoneyKind | null = null;
   let stage: Stage = "in_production";
   let prepay = false;
-  const supplier = pickOne(text, s.suppliers, (x) => x.name);
+  let supplier = pickSupplier(s, text);
   const employee = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
   const activeObl = s.fixedObligations.filter((o) => o.active);
   const obligation = pickOne(text, activeObl, (x) => x.name);
@@ -751,11 +872,21 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   } else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
   else if (amount > 0 && has(t, RE_COLLECT)) kind = "collect";
   // "العميل أحمد دفع 3000": a customer named, paying us.
-  else if (amount > 0 && has(t, RE_THEY_PAID) && !supplier.id && !supplier.ambiguous.length && pickCustomer(s, text).id) kind = "collect";
+  else if (amount > 0 && (has(t, RE_THEY_PAID) || has(t, RE_CAME_FROM)) && !supplier.id && !supplier.ambiguous.length && pickCustomer(s, text).id) kind = "collect";
   else if (amount > 0 && (supplier.id || supplier.ambiguous.length) && (has(t, RE_PAY) || /مورد/.test(t))) kind = "supplier";
   else if (amount > 0 && /(للمورد|المورد)/.test(t)) kind = "supplier";
   else if (amount > 0 && has(t, RE_PAY)) kind = "expense";
   else if (amount <= 0 && has(t, RE_QUERY)) return { type: "position", sections: querySections(t) };
+
+  // «55800 وليد زجاج»: an amount and a supplier. Money to him if we owe him, else ask.
+  if (!kind) {
+    const bare = bareSupplier(text, amount, s);
+    if (bare.length === 1 && !openPurchases(s, bare[0]).length) return { type: "askSupplier", supplierId: bare[0], amount, text: text.trim() };
+    if (bare.length) {
+      kind = "supplier";
+      supplier = bare.length === 1 ? { id: bare[0], ambiguous: [] } : { id: null, ambiguous: bare };
+    }
+  }
 
   // Equipment of 5,000 or more is an asset (depreciated), not a month's expense or stock.
   if ((kind === "expense" || kind === "purchase") && assetWord && (buysAsset || !has(t, RE_NOT_ASSET))) kind = "asset";
@@ -1099,7 +1230,7 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
     }
   }
   if (missing.has("supplier")) {
-    const p = pickOne(text, s.suppliers, (x) => x.name);
+    const p = pickSupplier(s, text);
     if (p.id) {
       out.supplierId = p.id;
       out.ambiguous = undefined;
@@ -1343,7 +1474,20 @@ export interface AiMoney {
   months: number;
   heard: string;
   items: { name: string; qty: number; price: number }[];
+  /** A photo: what it is. A cheque or a transfer also gives who paid whom, and its date. */
+  doc: "invoice" | "cheque" | "transfer" | "";
+  from: string;
+  to: string;
+  date: string;
 }
+
+/** A name off a cheque or a transfer: no account, phone or reference number, no payment address. */
+export const nameOnly = (x: unknown) =>
+  latinDigits(String(x ?? ""))
+    .split(/\s+/)
+    .filter((w) => w && !/[\d@*]/.test(w))
+    .join(" ")
+    .slice(0, 80);
 
 const AI_INTENT: Record<string, AiMoney["intent"]> = {
   expense: "expense",
@@ -1386,6 +1530,7 @@ export async function readMoney(input: {
       return { error: code ?? "network" };
     }
     const items = Array.isArray(data?.items) ? data.items : [];
+    const doc = ["invoice", "cheque", "transfer"].includes(String(data?.doc)) ? (data.doc as AiMoney["doc"]) : "";
     return {
       intent: AI_INTENT[String(data?.intent)] ?? "",
       end: data?.intent === "end_production",
@@ -1397,6 +1542,10 @@ export async function readMoney(input: {
       items: items
         .map((x: { name?: unknown; qty?: unknown; price?: unknown }) => ({ name: String(x?.name ?? "").trim(), qty: Number(x?.qty) || 0, price: Number(x?.price) || 0 }))
         .filter((x: { name: string; qty: number }) => x.name && x.qty > 0),
+      doc,
+      from: nameOnly(data?.from),
+      to: nameOnly(data?.to),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(data?.date)) ? String(data.date) : "",
     };
   } catch {
     return { error: "network" };
