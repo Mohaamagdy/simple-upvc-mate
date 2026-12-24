@@ -4,6 +4,7 @@ import { assetObligationIds, depreciationIn } from "./fixed-assets";
 import { monthISO } from "./format";
 import { addMonths } from "./obligations";
 import { payrollSplit } from "./payroll-split";
+import { madeForOthers } from "./production";
 
 /**
  * Operating cost per job (تكلفة التشغيل). Wages, rent, electricity and the
@@ -14,6 +15,9 @@ import { payrollSplit } from "./payroll-split";
  * Rate per m² = (payroll + overhead expenses + depreciation) of the last 3
  * finished months ÷ m² of the jobs closed «completed» in those months. Three
  * months so one quiet month does not make a metre look ten times dearer.
+ * Windows made for others (0078) used the same wages, rent and electricity, so
+ * their m² share the rate too; they have no sale price or direct cost here, so
+ * the averages per m² sold leave them out.
  * Selling costs (social media, commissions) are left out: they win jobs, they
  * do not build them. Installment interest is financing, also left out.
  */
@@ -47,6 +51,8 @@ export interface OperatingRate {
   /** m² of the jobs closed «completed» in those months. */
   area: number;
   jobsCount: number;
+  /** m² made for others in those months: they carry their share of the pool (0078). */
+  othersArea: number;
   /** The rate used per m² (null: no data and no manual rate). */
   rate: number | null;
   /**
@@ -108,13 +114,14 @@ export function operatingRate(s: AppState, today = new Date()): OperatingRate {
   const revenue = delivered.reduce((a, o) => a + o.total, 0);
   const direct = delivered.reduce((a, o) => a + orderCost(s, o.id).spent, 0);
 
+  const othersArea = madeForOthers(s, (d) => inWindow.has(d.slice(0, 7))).area;
   const pool = payroll + overhead + depreciation;
   const manual = manualOperatingRate(s);
-  const rate = area > 0 ? pool / area : manual > 0 ? manual : null;
+  const rate = area > 0 ? pool / (area + othersArea) : manual > 0 ? manual : null;
   const source = area > 0 ? "actual" : manual > 0 ? "manual" : null;
   // Labor is carried by each job once technicians are marked and the rate is measured.
   const splitWages = techs.size > 0 && source === "actual";
-  const overheadRate = splitWages ? Math.max(0, pool - techPayroll) / area : rate;
+  const overheadRate = splitWages ? Math.max(0, pool - techPayroll) / (area + othersArea) : rate;
   const pricePerM2 = area > 0 ? revenue / area : null;
   const directPerM2 = area > 0 ? direct / area : null;
   const monthlyPool = pool / OPERATING_WINDOW_MONTHS;
@@ -129,6 +136,7 @@ export function operatingRate(s: AppState, today = new Date()): OperatingRate {
     pool,
     area,
     jobsCount: delivered.length,
+    othersArea,
     rate,
     overheadRate,
     overheadHasWages: !splitWages,
@@ -152,7 +160,7 @@ export interface LaborMonth {
   /** Technicians' payroll of the month (salary + overtime + bonus − deductions). */
   pool: number;
   overtime: number;
-  /** m² that finished production in the month. */
+  /** m² that finished production in the month, made for others included (0078). */
   area: number;
   rate: number | null;
   /** The month's payroll is in and something was produced: the rate is real. */
@@ -166,7 +174,9 @@ export function laborMonth(s: AppState, month: string): LaborMonth {
   const pool = rows.reduce((a, r) => a + r.salary + r.bonus - r.deduction, 0);
   const overtime = rows.reduce((a, r) => a + payrollSplit(r).overtime, 0);
   const area = Math.round(
-    s.orders.filter((o) => o.productionEndedAt && monthOfIso(o.productionEndedAt) === month).reduce((a, o) => a + (o.totalArea ?? 0), 0) * 100,
+    (s.orders.filter((o) => o.productionEndedAt && monthOfIso(o.productionEndedAt) === month).reduce((a, o) => a + (o.totalArea ?? 0), 0) +
+      madeForOthers(s, (d) => d.startsWith(month)).area) *
+      100,
   ) / 100;
   const final = rows.length > 0 && area > 0;
   return { month, pool, overtime, area, rate: final ? pool / area : null, final };

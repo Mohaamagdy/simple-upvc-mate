@@ -68,6 +68,9 @@ function Production() {
       </Button>
     ) : null;
 
+  // Of the metres above: made for others, no installation (0078).
+  const othersHint = (area: number) => (area > 0 ? `${t("oiForOthers")} ${area.toFixed(2)} m²` : undefined);
+
   const custName = (id: string) =>
     s.customers.find((c) => c.id === id)?.name ?? "—";
 
@@ -95,12 +98,13 @@ function Production() {
         <StatCard
           label={`${t("producedArea")} · ${t("thisWeek")}`}
           value={`${week.area.toFixed(2)} m²`}
+          hint={othersHint(week.othersArea)}
           tone="success"
         />
         <StatCard
           label={`${t("producedArea")} · ${t("thisMonth")}`}
           value={`${month.area.toFixed(2)} m²`}
-          hint={`${month.jobs} ${t("jobs")}`}
+          hint={[`${month.jobs} ${t("jobs")}`, othersHint(month.othersArea)].filter(Boolean).join(" · ")}
           tone="success"
         />
         <StatCard

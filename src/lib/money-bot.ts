@@ -9,6 +9,7 @@ import { supabase } from "./supabase";
 import { addDaysISO, monthISO, todayISO } from "./format";
 import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } from "./obligations";
 import { linePlan } from "./materials";
+import { forOthersProblem } from "./production";
 import { receivablesAging } from "./aging";
 
 /**
@@ -87,10 +88,13 @@ export interface MoneyDraft {
   assetName: string;
   assetCategory: AssetCategory;
   assetPay: "account" | "supplier" | "installment";
-  /** otherIncome: scrap (sold by the ton) or anything else; tons and price per ton are optional. */
+  /** otherIncome: scrap (sold by the ton), windows made for others (0078) or anything else; the quantities are optional. */
   oiKind: OtherIncomeKind;
   tons: number;
   pricePerTon: number;
+  area: number;
+  windows: number;
+  madeOn: string;
   /** Names that matched more than one record: the card asks which. */
   ambiguous?: string[];
   /**
@@ -453,6 +457,10 @@ function pickOne<T extends { id: string }>(text: string, items: T[], name: (x: T
 /** Scrap sold, or another income outside sales ("بعنا إسكراب بـ 3000 كاش"). */
 const RE_SCRAP = /(اسكراب|سكراب|اسكرب|خرده|scrap)/;
 const RE_OTHER_INCOME = /(اسكراب|سكراب|اسكرب|خرده|scrap|ايراد(ات)?\s+(اخر|اخري|تانيه|تاني)|دخل\s+(اخر|تاني))/;
+/** «تصنيع للغير 45 متر 12 شباك بـ 18000 كاش»: windows made for someone else (0078). Not what we spent on it. */
+const RE_FOR_OTHERS = /(تصنيع|صنعنا|انتاج)\S*\s+(?:\S+\s+){0,6}?(للغير|لغيرنا)(\s|$)/;
+const RE_WE_PAID = /(دفعنا|سددنا|صرفنا|صرفت|اصرف|ادينا|مصروف|مصاريف)/;
+const isForOthers = (t: string) => RE_FOR_OTHERS.test(t) && !RE_WE_PAID.test(t) && !RE_BOUGHT.test(t);
 const RE_BOUGHT = /(اشترينا|شرينا|اشتري|شراء)/;
 const num = (v: string, k?: string) => Number(v) * (k ? 1000 : 1);
 
@@ -468,6 +476,24 @@ export function otherIncomeWeights(t: string): { tons: number; pricePerTon: numb
   else if (km) tons = Number(km[1]) / 1000;
   const pm = t.match(/(?:الطن|سعر\s+الطن)\s*(?:ب|بسعر|بـ)?\s*(\d+(?:\.\d+)?)\s*(الف|الاف|k)?/);
   return { tons: Math.round(tons * 1000) / 1000, pricePerTon: pm ? num(pm[1], pm[2]) : 0 };
+}
+
+/**
+ * The m², windows and money of a "made for others" message. The quantities are
+ * taken out before the money is looked for, so «45 متر» is never an amount.
+ * «المتر بـ 400» with the metres gives the total.
+ */
+export function forOthersWork(text: string): { area: number; windows: number; amount: number } {
+  // «٫» is the Arabic keyboard's decimal point; «9000 شهر 11» is 9000 for November's work, not 9000 months.
+  const t = norm(text.replace(/٫/g, ".")).replace(/م²/g, "م2").replace(/شهر\s*\d{1,2}(?!\d)/g, " ");
+  const am = t.match(/(\d+(?:\.\d+)?)\s*(?:متر|امتار|م2|م)(?![\p{L}\p{N}])(?:\s*مربع)?/u);
+  const wm = t.match(/(\d+)\s*(?:شباك|شبابيك|قطعه|قطع|وحده|وحدات)(?![\p{L}])/u);
+  const pm = t.match(/(?:المتر|سعر\s+المتر)\s*(?:ب|بسعر)?\s*(\d+(?:\.\d+)?)/);
+  let rest = t;
+  for (const m of [am, wm, pm]) if (m) rest = rest.replace(m[0], " ");
+  const area = am ? Number(am[1]) : 0;
+  const amount = findAmount(rest) || (pm ? Math.round(area * Number(pm[1]) * 100) / 100 : 0);
+  return { area, windows: wm ? Number(wm[1]) : /(^|\s)شباكين(\s|$)/.test(t) ? 2 : 0, amount };
 }
 
 export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
@@ -502,6 +528,9 @@ export function blankDraft(kind: MoneyKind, s: AppState): MoneyDraft {
     oiKind: "scrap",
     tons: 0,
     pricePerTon: 0,
+    area: 0,
+    windows: 0,
+    madeOn: todayISO(),
   };
 }
 
@@ -664,7 +693,8 @@ function findQuery(t: string, text: string, s: AppState): Query | null {
 /** What the money message is, and its draft. `hint` forces a kind (from the AI). */
 export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "position" | ""): Parsed {
   const t = norm(text);
-  const amount = findAmount(text);
+  const others = isForOthers(t) ? forOthersWork(text) : null;
+  const amount = others ? others.amount : findAmount(text);
 
   let kind: MoneyKind | null = null;
   let stage: Stage = "in_production";
@@ -684,13 +714,15 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
     const sp = findSpecial(t, text, s);
     if (sp) return { type: "query", query: sp };
   }
-  if (!hint && amount <= 0) {
+  if (!hint && amount <= 0 && !others?.area) {
     const q = findQuery(t, text, s);
     if (q) return { type: "query", query: q };
   }
   const assetWord = amount >= ASSET_MIN_COST && has(t, RE_ASSET_WORD) && !has(t, RE_MONTHLY);
   const buysAsset = assetWord && has(t, RE_BUY) && !has(t, /(صيانه|تصليح|اصلاح|غيار)/);
-  if (hint) kind = hint;
+  // Before the hint and the production words: «خلصنا تصنيع للغير» is not a job's stage.
+  if (others) kind = "otherIncome";
+  else if (hint) kind = hint;
   else if (has(t, RE_END)) {
     kind = "stage";
     stage = "ready_for_installation";
@@ -832,6 +864,14 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
       break;
     }
     case "otherIncome": {
+      if (others) {
+        d.oiKind = "for_others";
+        d.area = others.area;
+        d.windows = others.windows;
+        // «شغل شهر 11»: made in an earlier month than the money.
+        d.madeOn = named && named < d.date.slice(0, 7) ? addDaysISO(`${addMonths(named, 1)}-01`, -1) : d.date;
+        break;
+      }
       d.oiKind = has(t, RE_SCRAP) ? "scrap" : "other";
       const w = otherIncomeWeights(t);
       d.tons = w.tons;
@@ -1017,7 +1057,9 @@ export type Missing =
   | "sameAccount"
   | "assetName"
   | "assetMin"
-  | "assetInstallment";
+  | "assetInstallment"
+  | "forOthersBoth"
+  | "forOthersDate";
 
 const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset"];
 
@@ -1033,8 +1075,17 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
   const t = norm(text);
   const out: MoneyDraft = { ...d };
   let changed = false;
+  const others = d.kind === "otherIncome" && d.oiKind === "for_others" ? forOthersWork(text) : null;
+  if (others && !d.area && others.area) {
+    out.area = others.area;
+    changed = true;
+  }
+  if (others && !d.windows && others.windows) {
+    out.windows = others.windows;
+    changed = true;
+  }
   if (missing.has("amount")) {
-    const a = findAmount(text) || heardAmount;
+    const a = (others ? others.amount : findAmount(text)) || heardAmount;
     if (a > 0) {
       out.amount = a;
       changed = true;
@@ -1164,6 +1215,10 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
     if (d.assetPay === "installment") out.push("assetInstallment");
     else if (d.assetPay === "supplier" && !d.supplierId) out.push("supplier");
     else if (d.assetPay === "account" && !d.accountId && anyAccount) out.push("account");
+  }
+  if (d.kind === "otherIncome" && d.oiKind === "for_others") {
+    const p = forOthersProblem(d);
+    if (p) out.push(p);
   }
   if (d.kind === "obligationPay" && !d.obligationId) out.push("obligation");
   if (d.kind === "obligationAdd" && !d.oblName.trim()) out.push("oblName");

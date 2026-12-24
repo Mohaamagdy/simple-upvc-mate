@@ -1,4 +1,4 @@
-import type { AppState, Order, Stocktake } from "./types";
+import type { AppState, OtherIncome, Order, Stocktake } from "./types";
 import { inPeriod, stocktakeVariance, type Period } from "./finance";
 import { todayISO } from "./format";
 
@@ -83,6 +83,32 @@ export const installationTime = (o: Order) =>
 // ---------- what the workshop actually made ----------
 
 /**
+ * Windows made for someone else, no installation (تصنيع للغير, 0078). They are
+ * an other income, not a job, but the same people made them on the same floor:
+ * their m² count in the month (or window) their manufacturing ended.
+ */
+export function madeForOthers(s: Pick<AppState, "otherIncome">, when: (madeOn: string) => boolean) {
+  const done = (s.otherIncome ?? []).filter((x) => x.kind === "for_others" && x.madeOn && when(x.madeOn));
+  return {
+    area: Math.round(done.reduce((a, x) => a + (x.area ?? 0), 0) * 100) / 100,
+    windows: done.reduce((a, x) => a + (x.windows ?? 0), 0),
+  };
+}
+
+/**
+ * What stops a "made for others" entry from being saved: m² without windows
+ * (or the reverse), or an end date that has not come yet. Both empty is fine:
+ * a deposit, or a later instalment of work already counted.
+ */
+export function forOthersProblem(x: Pick<OtherIncome, "area" | "windows" | "madeOn">): "forOthersBoth" | "forOthersDate" | null {
+  const area = (x.area ?? 0) > 0;
+  const windows = (x.windows ?? 0) > 0;
+  if (area !== windows) return "forOthersBoth";
+  if (area && (!x.madeOn || x.madeOn > todayISO())) return "forOthersDate";
+  return null;
+}
+
+/**
  * m² and jobs whose production ENDED inside this window. Not what was sold,
  * not what was promised: what came off the floor finished.
  */
@@ -90,8 +116,12 @@ export function producedInPeriod(s: AppState, p: Period) {
   const done = s.orders.filter(
     (o) => o.productionEndedAt && inPeriod(o.productionEndedAt, p),
   );
+  const others = madeForOthers(s, (d) => inPeriod(`${d}T00:00:00`, p));
   return {
-    area: done.reduce((a, o) => a + (o.totalArea ?? 0), 0),
+    /** Our jobs and what was made for others. */
+    area: done.reduce((a, o) => a + (o.totalArea ?? 0), 0) + others.area,
+    /** Of which made for others (0078). */
+    othersArea: others.area,
     jobs: done.length,
     /** Average time on the floor, across jobs finished in this window. */
     avgProductionMs:
@@ -163,8 +193,11 @@ export function workingDays(month: string): number {
 export interface ProductionReport {
   month: string;
   jobs: number;
+  /** Our jobs and what was made for others. */
   area: number;
   windows: number;
+  /** Of which made for others, no installation (0078). */
+  others: { area: number; windows: number };
   byType: { type: string; windows: number; area: number }[];
   days: number;
   areaPerDay: number;
@@ -199,7 +232,8 @@ export function productionReport(s: AppState, month: string): ProductionReport {
       types.set(k, t);
     }
   }
-  const area = Math.round(done.reduce((a, o) => a + (o.totalArea ?? 0), 0) * 100) / 100;
+  const others = madeForOthers(s, (d) => d.startsWith(month));
+  const area = Math.round((done.reduce((a, o) => a + (o.totalArea ?? 0), 0) + others.area) * 100) / 100;
   const days = workingDays(month);
   const staff = s.employees.filter((e) => e.active).length;
   // A worked day = present on a workday, or overtime on a Friday/holiday.
@@ -212,7 +246,8 @@ export function productionReport(s: AppState, month: string): ProductionReport {
     month,
     jobs: done.length,
     area,
-    windows: done.reduce((a, o) => a + windowsOf(o), 0),
+    windows: done.reduce((a, o) => a + windowsOf(o), 0) + others.windows,
+    others,
     byType: [...types.entries()].map(([type, v]) => ({ type, windows: v.windows, area: Math.round(v.area * 100) / 100 })).sort((a, b) => b.area - a.area),
     days,
     areaPerDay: days ? Math.round((area / days) * 100) / 100 : 0,

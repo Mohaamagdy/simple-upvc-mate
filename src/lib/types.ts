@@ -709,8 +709,11 @@ export interface Expense {
   voucherNo?: number | null;
 }
 
-/** Other income (0056): money in that is not a sale — scrap sold by the ton, or other. */
-export type OtherIncomeKind = "scrap" | "other";
+/**
+ * Other income (0056): money in that is not a sale — scrap sold by the ton,
+ * windows made for someone else with no installation (0078), or other.
+ */
+export type OtherIncomeKind = "scrap" | "for_others" | "other";
 export interface OtherIncome {
   id: string;
   date: string;
@@ -719,6 +722,13 @@ export interface OtherIncome {
   /** Scrap: tons sold and the price per ton (optional). */
   tons?: number | null;
   pricePerTon?: number | null;
+  /**
+   * Made for others (0078): m², windows and the day they were finished, which
+   * decides the productivity month. All three or none (a later instalment).
+   */
+  area?: number | null;
+  windows?: number | null;
+  madeOn?: string | null;
   accountId: string;
   note: string;
   /** Receipt number, set by the database. */

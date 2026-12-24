@@ -42,6 +42,7 @@ import type {
   SupplierPayment,
   Expense,
   OtherIncome,
+  OtherIncomeKind,
   Employee,
   PayrollEntry,
   EmployeeAdvance,
@@ -283,10 +284,13 @@ const mapExpense = (r: any): Expense => ({
 const mapOtherIncome = (r: any): OtherIncome => ({
   id: r.id,
   date: r.date,
-  kind: r.kind === "other" ? "other" : "scrap",
+  kind: r.kind === "other" || r.kind === "for_others" ? r.kind : "scrap",
   amount: Number(r.amount),
   tons: r.tons == null ? null : Number(r.tons),
   pricePerTon: r.price_per_ton == null ? null : Number(r.price_per_ton),
+  area: r.area_m2 == null ? null : Number(r.area_m2),
+  windows: r.window_count == null ? null : Number(r.window_count),
+  madeOn: r.made_on ?? null,
   accountId: r.account_id,
   note: r.note ?? "",
   voucherNo: r.voucher_no == null ? null : Number(r.voucher_no),
@@ -478,8 +482,11 @@ async function selectAll(
  * `production_jobs` view, which contains no prices at all.
  */
 async function refreshForTechnician(): Promise<void> {
-  const [jobs, comp, profs] = await Promise.all([
+  const [jobs, forOthers, comp, profs] = await Promise.all([
     selectAll("production_jobs", "date"),
+    // m² and windows made for others (0078), no money. An error (the function
+    // not there yet) means none, never a broken load.
+    supabase.rpc("made_for_others"),
     supabase.from("company_settings").select("*").limit(1),
     selectAll("profiles", "created_at"),
   ]);
@@ -554,7 +561,10 @@ async function refreshForTechnician(): Promise<void> {
     purchases: [],
     supplierPayments: [],
     expenses: [],
-    otherIncome: [],
+    // Amounts are zero because this user is never given them, as on the jobs.
+    otherIncome: (forOthers.error ? [] : (forOthers.data ?? [])).map((r: any) =>
+      mapOtherIncome({ ...r, kind: "for_others", date: r.made_on, amount: 0, account_id: "" }),
+    ),
     employees: [],
     payroll: [],
     advances: [],
@@ -1937,7 +1947,8 @@ export async function deleteExpense(id: string) {
 
 // ---------- other income (0056) ----------
 
-const otherIncomeRow = (x: Omit<OtherIncome, "id" | "voucherNo">) => ({
+/** `was` = the kind before an edit: leaving "made for others" clears its metres. */
+const otherIncomeRow = (x: Omit<OtherIncome, "id" | "voucherNo">, was?: OtherIncomeKind) => ({
   date: x.date,
   kind: x.kind,
   amount: x.amount,
@@ -1945,6 +1956,10 @@ const otherIncomeRow = (x: Omit<OtherIncome, "id" | "voucherNo">) => ({
   price_per_ton: x.pricePerTon ?? null,
   account_id: x.accountId,
   note: x.note.trim(),
+  // Sent only when they matter, so scrap still saves on a database without 0078.
+  ...(x.kind === "for_others" || was === "for_others"
+    ? { area_m2: x.area ?? null, window_count: x.windows ?? null, made_on: x.madeOn ?? null }
+    : {}),
 });
 
 export async function addOtherIncome(x: Omit<OtherIncome, "id" | "voucherNo">): Promise<string> {
@@ -1955,7 +1970,8 @@ export async function addOtherIncome(x: Omit<OtherIncome, "id" | "voucherNo">): 
 }
 
 export async function updateOtherIncome(id: string, x: Omit<OtherIncome, "id" | "voucherNo">) {
-  const { error } = await supabase.from("other_income").update(otherIncomeRow(x)).eq("id", id);
+  const was = getState().otherIncome.find((o) => o.id === id)?.kind;
+  const { error } = await supabase.from("other_income").update(otherIncomeRow(x, was)).eq("id", id);
   fail(error);
   await refreshAll();
 }

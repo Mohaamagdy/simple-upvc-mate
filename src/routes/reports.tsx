@@ -1130,6 +1130,7 @@ function Reports() {
           <span>{t("monthlyWorkshopCost")}: {fmtMoney(op.monthlyPool)}</span>
           {op.directPerM2 != null && <span>{t("directPerM2")}: {fmtMoney(op.directPerM2)}</span>}
           <span>{t("opDeliveredArea")}: {op.area.toFixed(1)} {t("m2Unit")} ({op.jobsCount} {t("opJobs")})</span>
+          {op.othersArea > 0 && <span data-op-others>{t("oiForOthers")}: {op.othersArea.toFixed(1)} {t("m2Unit")}</span>}
         </div>
         {isPartner && op.source !== "actual" && (
           <div className="mt-3 flex flex-wrap items-end gap-2" data-op-manual>

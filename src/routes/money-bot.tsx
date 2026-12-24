@@ -4,7 +4,7 @@ import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, L
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
-import { translateDbError, useLang, useT, type TKey } from "@/lib/i18n";
+import { OI_KINDS, oiLabel, translateDbError, useLang, useT, type TKey } from "@/lib/i18n";
 import { printAdvanceForm, printReceipt } from "@/lib/print-docs";
 import { custodyReceiptHtml, expenseVoucherHtml, printHtml, salaryReceiptsHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { MONEY_T, type MoneyTKey } from "@/lib/i18n-money";
@@ -600,12 +600,13 @@ function MoneyBotPage() {
           amount: d.amount,
           tons: d.oiKind === "scrap" && d.tons > 0 ? d.tons : undefined,
           pricePerTon: d.oiKind === "scrap" && d.tons > 0 && d.pricePerTon > 0 ? d.pricePerTon : undefined,
+          ...(d.oiKind === "for_others" && d.area > 0 ? { area: d.area, windows: d.windows, madeOn: d.madeOn } : {}),
           accountId: d.accountId!,
           note: d.note,
         });
         const row = getState().otherIncome.find((x) => x.id === oid);
         result = fill(tm("r_otherIncome"), {
-          what: t(d.oiKind === "scrap" ? "oiScrap" : "oiOther"),
+          what: t(oiLabel(d.oiKind)),
           amount: fmtMoney(d.amount),
           account: name(st.accounts, d.accountId),
           no: row?.voucherNo ?? "—",
@@ -1207,7 +1208,7 @@ function DraftCard({
                     : d.kind === "asset"
                       ? d.assetName
                       : d.kind === "otherIncome"
-                        ? t(d.oiKind === "scrap" ? "oiScrap" : "oiOther")
+                        ? t(oiLabel(d.oiKind))
                         : name(s.customers, d.customerId);
     const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
     return (
@@ -1387,8 +1388,11 @@ function DraftCard({
         <>
           <Field label={t("otherIncomeKind")}>
             <select data-f="oiKind" className={fieldCls} value={d.oiKind} disabled={locked} onChange={(e) => set({ oiKind: e.target.value as MoneyDraft["oiKind"] })}>
-              <option value="scrap">{t("oiScrap")}</option>
-              <option value="other">{t("oiOther")}</option>
+              {OI_KINDS.map((k) => (
+                <option key={k.kind} value={k.kind}>
+                  {t(k.label)}
+                </option>
+              ))}
             </select>
           </Field>
           {d.oiKind === "scrap" && (
@@ -1423,6 +1427,22 @@ function DraftCard({
                 />
               </Field>
             </div>
+          )}
+          {d.oiKind === "for_others" && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label={t("oiArea")}>
+                  <input data-f="area" type="number" min={0} step="0.001" className={fieldCls} value={d.area || ""} disabled={locked} onChange={(e) => set({ area: Math.max(0, Number(e.target.value) || 0) })} />
+                </Field>
+                <Field label={t("oiWindows")}>
+                  <input data-f="windows" type="number" min={0} step="1" className={fieldCls} value={d.windows || ""} disabled={locked} onChange={(e) => set({ windows: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+                </Field>
+              </div>
+              <Field label={t("oiMadeOn")}>
+                <input data-f="madeOn" type="date" max={todayISO()} className={fieldCls} value={d.madeOn} disabled={locked} onChange={(e) => set({ madeOn: e.target.value })} />
+              </Field>
+              <p className="text-xs text-muted-foreground">{t("oiForOthersHint")}</p>
+            </>
           )}
           <p className="text-xs text-muted-foreground" data-oi-hint>
             {tm("oiHint")}
@@ -2073,6 +2093,7 @@ function CustodyCard({ snap, tm }: { snap: CustodySnap; tm: (k: MoneyTKey) => st
 }
 
 function ProductionCard({ r, prev, tm }: { r: ProductionReport; prev: ProductionReport; tm: (k: MoneyTKey) => string }) {
+  const t = useT();
   const diff = (a: number, b: number) => (b > 0 ? ` (${a >= b ? "+" : ""}${Math.round(((a - b) / b) * 100)}%)` : "");
   const row = (label: string, v: string, key: string) => (
     <div data-prod={key} className="flex justify-between gap-3">
@@ -2098,6 +2119,7 @@ function ProductionCard({ r, prev, tm }: { r: ProductionReport; prev: Production
           ))}
         </div>
       )}
+      {r.others.area > 0 && row(t("oiForOthers"), `${r.others.windows} · ${r.others.area} m²`, "others")}
       {row(tm("prodPerDay"), `${r.areaPerDay} m² / ${fill(tm("daysN"), { n: r.days })}`, "perDay")}
       {r.staffDays > 0 && row(r.fromAttendance ? tm("prodPerStaffAtt") : tm("prodPerStaff"), `${r.areaPerStaffDay} m²`, "perStaff")}
       <p className="pt-1 text-[11px] text-muted-foreground">

@@ -102,7 +102,7 @@ export function buildLedger(s: AppState): LedgerEntry[] {
     });
   }
 
-  // Other income (0056): scrap sold by the ton, or other.
+  // Other income (0056): scrap sold by the ton, windows made for others (0078), or other.
   for (const x of s.otherIncome ?? []) {
     entries.push({
       id: `oinc-${x.id}`,
@@ -111,7 +111,7 @@ export function buildLedger(s: AppState): LedgerEntry[] {
       direction: "in",
       amount: x.amount,
       accountId: x.accountId,
-      label: x.tons ? `${x.tons} t` : "—",
+      label: x.tons ? `${x.tons} t` : x.area ? `${x.area} m²` : "—",
       note: x.note,
     });
   }

@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { addOtherIncome, deleteOtherIncome, updateOtherIncome } from "@/lib/db";
-import { useLang, useT } from "@/lib/i18n";
+import { OI_KINDS, oiLabel, useLang, useT } from "@/lib/i18n";
+import { forOthersProblem } from "@/lib/production";
 import { confirmDialog } from "@/lib/confirm";
 import { fmtDate, fmtMoney, monthISO, todayISO } from "@/lib/format";
 import type { OtherIncome, OtherIncomeKind } from "@/lib/types";
@@ -18,17 +19,18 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /**
- * Other income (0056): scrap sold by the ton, and other money in that is not a
- * window sale. It adds to the account and to the net profit (below the
+ * Other income (0056): scrap sold by the ton, windows made for someone else with
+ * no installation (0078: their m² and count go to the month's productivity), and
+ * other money in that is not a window sale. It adds to the account and to the net profit (below the
  * operating profit), never to the sales. A tab of the expenses page.
  */
 export const Route = createFileRoute("/other-income")({
   component: OtherIncomePage,
 });
 
-type Form = { date: string; kind: OtherIncomeKind; tons: string; pricePerTon: string; amount: string; accountId: string | null; note: string };
+type Form = { date: string; kind: OtherIncomeKind; tons: string; pricePerTon: string; area: string; windows: string; madeOn: string; amount: string; accountId: string | null; note: string };
 
-const blank = (accountId: string | null): Form => ({ date: todayISO(), kind: "scrap", tons: "", pricePerTon: "", amount: "", accountId, note: "" });
+const blank = (accountId: string | null): Form => ({ date: todayISO(), kind: "scrap", tons: "", pricePerTon: "", area: "", windows: "", madeOn: todayISO(), amount: "", accountId, note: "" });
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmtTons = (n: number) => String(Math.round(n * 1000) / 1000);
 
@@ -48,7 +50,9 @@ function OtherIncomePage() {
   const shown = useMemo(() => rows.filter((x) => x.date.startsWith(month)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.voucherNo ?? 0) - (a.voucherNo ?? 0))), [rows, month]);
   const total = shown.reduce((a, x) => a + x.amount, 0);
   const tons = shown.reduce((a, x) => a + (x.kind === "scrap" ? (x.tons ?? 0) : 0), 0);
-  const kindLabel = (k: OtherIncomeKind) => t(k === "scrap" ? "oiScrap" : "oiOther");
+  // Scrap in tons; made for others in m² and windows, with the day they were finished.
+  const qty = (x: OtherIncome) =>
+    x.tons ? `${fmtTons(x.tons)} ${t("oiTonUnit")}` : x.area ? `${fmtTons(x.area)} ${t("m2Unit")} · ${x.windows ?? 0} ${t("oiWindowsUnit")}` : "—";
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? "—";
 
   const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
@@ -74,6 +78,9 @@ function OtherIncomePage() {
       kind: x.kind,
       tons: x.tons ? String(x.tons) : "",
       pricePerTon: x.pricePerTon ? String(x.pricePerTon) : "",
+      area: x.area ? String(x.area) : "",
+      windows: x.windows ? String(x.windows) : "",
+      madeOn: x.madeOn ?? todayISO(),
       amount: String(x.amount),
       accountId: x.accountId,
       note: x.note,
@@ -86,12 +93,20 @@ function OtherIncomePage() {
     if (!(amount > 0)) return toast.error(t("amount"));
     if (!form.accountId) return toast.error(t("chooseAccount"));
     const scrap = form.kind === "scrap";
+    const others = form.kind === "for_others";
+    const area = others && num(form.area) > 0 ? num(form.area) : null;
+    const windows = others && num(form.windows) > 0 ? Math.round(num(form.windows)) : null;
+    const problem = forOthersProblem({ area, windows, madeOn: form.madeOn });
+    if (problem) return toast.error(t(problem));
     const data = {
       date: form.date,
       kind: form.kind,
       amount: r2(amount),
       tons: scrap && num(form.tons) > 0 ? num(form.tons) : null,
       pricePerTon: scrap && num(form.pricePerTon) > 0 ? num(form.pricePerTon) : null,
+      area,
+      windows,
+      madeOn: area ? form.madeOn : null,
       accountId: form.accountId,
       note: form.note,
     };
@@ -155,7 +170,7 @@ function OtherIncomePage() {
                 <th className="p-3 text-start">{t("oiReceiptNo")}</th>
                 <th className="p-3 text-start">{t("date")}</th>
                 <th className="p-3 text-start">{t("otherIncomeKind")}</th>
-                <th className="p-3 text-start">{t("oiTons")}</th>
+                <th className="p-3 text-start">{t("oiQty")}</th>
                 <th className="p-3 text-start">{t("oiPricePerTon")}</th>
                 <th className="p-3 text-start">{t("account")}</th>
                 <th className="p-3 text-start">{t("notes")}</th>
@@ -168,8 +183,15 @@ function OtherIncomePage() {
                 <tr key={x.id} className="border-t border-border" data-oi-row={x.voucherNo ?? x.id}>
                   <td className="p-3 tabular-nums text-muted-foreground">{x.voucherNo ?? "—"}</td>
                   <td className="p-3 text-muted-foreground">{fmtDate(x.date)}</td>
-                  <td className="p-3">{kindLabel(x.kind)}</td>
-                  <td className="p-3 tabular-nums">{x.tons ? fmtTons(x.tons) : "—"}</td>
+                  <td className="p-3">{t(oiLabel(x.kind))}</td>
+                  <td className="p-3 tabular-nums" data-oi-qty>
+                    {qty(x)}
+                    {x.madeOn && (
+                      <div className="text-xs text-muted-foreground">
+                        {t("oiMadeOn")}: {fmtDate(x.madeOn)}
+                      </div>
+                    )}
+                  </td>
                   <td className="p-3 tabular-nums">{x.pricePerTon ? fmtMoney(x.pricePerTon) : "—"}</td>
                   <td className="p-3 text-muted-foreground">{accountName(x.accountId)}</td>
                   <td className="p-3">{x.note}</td>
@@ -210,8 +232,11 @@ function OtherIncomePage() {
                   value={form.kind}
                   onChange={(e) => patch({ kind: e.target.value as OtherIncomeKind })}
                 >
-                  <option value="scrap">{t("oiScrap")}</option>
-                  <option value="other">{t("oiOther")}</option>
+                  {OI_KINDS.map((k) => (
+                    <option key={k.kind} value={k.kind}>
+                      {t(k.label)}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -224,6 +249,23 @@ function OtherIncomePage() {
                 <div>
                   <Label>{t("oiPricePerTon")}</Label>
                   <Input data-oi-ppt type="number" inputMode="decimal" min={0} value={form.pricePerTon} onChange={(e) => patch({ pricePerTon: e.target.value })} />
+                </div>
+              </div>
+            )}
+            {form.kind === "for_others" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>{t("oiArea")}</Label>
+                  <Input data-oi-area type="number" inputMode="decimal" min={0} step="0.001" value={form.area} onChange={(e) => patch({ area: e.target.value })} />
+                </div>
+                <div>
+                  <Label>{t("oiWindows")}</Label>
+                  <Input data-oi-windows type="number" inputMode="numeric" min={0} step="1" value={form.windows} onChange={(e) => patch({ windows: e.target.value })} />
+                </div>
+                <div className="col-span-2">
+                  <Label>{t("oiMadeOn")}</Label>
+                  <Input data-oi-made type="date" max={todayISO()} value={form.madeOn} onChange={(e) => patch({ madeOn: e.target.value })} />
+                  <p className="mt-1 text-xs text-muted-foreground">{t("oiForOthersHint")}</p>
                 </div>
               </div>
             )}

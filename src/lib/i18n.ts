@@ -1,5 +1,6 @@
 import { rebrandStrings } from "./brand";
 import { useStore, getState } from "./store";
+import type { OtherIncomeKind } from "./types";
 
 const dict = rebrandStrings({
   ar: {
@@ -927,7 +928,7 @@ const dict = rebrandStrings({
     dueToday: "مستحق النهاردة",
     oldestSince: "أقدم دفعة من",
     operatingCost: "تكلفة التشغيل على التعاقد",
-    operatingCostHint: "المرتبات والمصاريف العامة وإهلاك المكن في آخر 3 شهور خلصت، مقسومة على الأمتار اللي اتسلمت «مكتمل» فيهم. السوشيال ميديا والعمولات مش داخلين (مصاريف بيع). ده للمتابعة بس: الأرباح والخسائر مش بتتغير.",
+    operatingCostHint: "المرتبات والمصاريف العامة وإهلاك المكن في آخر 3 شهور خلصت، مقسومة على الأمتار اللي اتسلمت «مكتمل» وأمتار التصنيع للغير فيهم. السوشيال ميديا والعمولات مش داخلين (مصاريف بيع). ده للمتابعة بس: الأرباح والخسائر مش بتتغير.",
     operatingRate: "تكلفة تشغيل المتر (م²)",
     opPayroll: "مرتبات",
     opOverhead: "مصاريف عامة",
@@ -1049,15 +1050,24 @@ const dict = rebrandStrings({
     kAssetSale: "بيع أصل",
     kOtherIncome: "إيراد آخر",
     otherIncome: "إيرادات أخرى",
-    otherIncomeHint: "إسكراب وغيره — مش مبيعات",
+    otherIncomeHint: "إسكراب وتصنيع للغير وغيره — مش مبيعات",
     otherIncomeNew: "إيراد جديد",
     otherIncomeEdit: "تعديل إيراد",
     otherIncomeKind: "النوع",
     oiScrap: "بيع إسكراب",
+    oiForOthers: "تصنيع للغير",
     oiOther: "أخرى",
+    oiQty: "الكمية",
+    oiArea: "الأمتار (م²)",
+    oiWindows: "عدد الشبابيك",
+    oiWindowsUnit: "شباك",
+    oiMadeOn: "تاريخ انتهاء التصنيع",
+    oiForOthersHint: "الأمتار والشبابيك بتدخل في إنتاجية شهر انتهاء التصنيع. لو الفلوس على دفعات، اكتبهم مرة واحدة وسيبهم فاضيين في باقي الدفعات.",
+    forOthersBoth: "اكتب الأمتار وعدد الشبابيك مع بعض، أو سيب الاتنين فاضيين.",
+    forOthersDate: "تاريخ انتهاء التصنيع لازم يكون النهارده أو قبله. لو الشغل لسه ماخلصش، سيب الأمتار والشبابيك فاضيين دلوقتي.",
     oiTons: "الكمية (طن)",
     oiPricePerTon: "سعر الطن",
-    oiPageHint: "الفلوس اللي بتدخل من غير بيع شبابيك: الإسكراب وغيره. بتزوّد رصيد الخزنة وصافي الربح، ومش بتدخل في المبيعات.",
+    oiPageHint: "الفلوس اللي بتدخل من غير بيع شبابيك لعملاءك: الإسكراب والتصنيع للغير وغيره. بتزوّد رصيد الخزنة وصافي الربح، ومش بتدخل في المبيعات.",
     oiReceiptNo: "إيصال",
     oiTotalPeriod: "إجمالي الفترة",
     oiTonsPeriod: "إسكراب مباع",
@@ -2284,7 +2294,7 @@ const dict = rebrandStrings({
     dueToday: "Due today",
     oldestSince: "oldest part due",
     operatingCost: "Operating cost per job",
-    operatingCostHint: "Payroll, overhead expenses and machine depreciation of the last 3 finished months, divided by the m² closed «completed» in them. Social media and commissions are left out (selling costs). For management only: the P&L does not change.",
+    operatingCostHint: "Payroll, overhead expenses and machine depreciation of the last 3 finished months, divided by the m² closed «completed» and the m² made for others in them. Social media and commissions are left out (selling costs). For management only: the P&L does not change.",
     operatingRate: "Operating cost per m²",
     opPayroll: "Payroll",
     opOverhead: "Overhead",
@@ -2406,15 +2416,24 @@ const dict = rebrandStrings({
     kAssetSale: "Asset sold",
     kOtherIncome: "Other income",
     otherIncome: "Other income",
-    otherIncomeHint: "Scrap and the like — not sales",
+    otherIncomeHint: "Scrap, windows made for others and the like — not sales",
     otherIncomeNew: "New income",
     otherIncomeEdit: "Edit income",
     otherIncomeKind: "Kind",
     oiScrap: "Scrap sold",
+    oiForOthers: "Made for others",
     oiOther: "Other",
+    oiQty: "Quantity",
+    oiArea: "Area (m²)",
+    oiWindows: "Number of windows",
+    oiWindowsUnit: "windows",
+    oiMadeOn: "Manufacturing finished on",
+    oiForOthersHint: "The m² and windows count in the productivity of the month they were finished. If the money comes in instalments, enter them once and leave them empty on the others.",
+    forOthersBoth: "Enter both the m² and the number of windows, or leave both empty.",
+    forOthersDate: "The finishing date must be today or earlier. If the work is not finished yet, leave the m² and windows empty for now.",
     oiTons: "Quantity (tons)",
     oiPricePerTon: "Price per ton",
-    oiPageHint: "Money in that is not a window sale: scrap and the like. It adds to the account and to the net profit, never to the sales.",
+    oiPageHint: "Money in that is not a window sale to your customers: scrap, windows made for others and the like. It adds to the account and to the net profit, never to the sales.",
     oiReceiptNo: "Receipt",
     oiTotalPeriod: "Total for the period",
     oiTonsPeriod: "Scrap sold",
@@ -2720,6 +2739,14 @@ const dict = rebrandStrings({
 } as const);
 
 export type TKey = keyof typeof dict.ar;
+
+/** The kinds of other income (0056, 0078), in the order they are offered. */
+export const OI_KINDS: { kind: OtherIncomeKind; label: TKey }[] = [
+  { kind: "scrap", label: "oiScrap" },
+  { kind: "for_others", label: "oiForOthers" },
+  { kind: "other", label: "oiOther" },
+];
+export const oiLabel = (kind: OtherIncomeKind): TKey => OI_KINDS.find((k) => k.kind === kind)!.label;
 
 export function useT() {
   const lang = useStore((s) => s.language);
