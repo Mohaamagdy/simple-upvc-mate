@@ -15,6 +15,7 @@ import {
   type MoneyKind,
   type Parsed,
 } from "./money-bot";
+import { isSupplierLine } from "./money-supplier";
 import { latinDigits } from "./quote-ai";
 import { addDaysISO, todayISO } from "./format";
 
@@ -134,7 +135,7 @@ function factsOf(text: string, s: AppState): Facts {
   if (p.type === "draft") {
     const d = p.draft;
     if (LISTS.includes(d.kind)) return { k: "list", d };
-    if (d.amount > 0 || d.area > 0 || d.kind === "stage" || d.kind === "salary") return { k: "op", d };
+    if (d.amount > 0 || d.area > 0 || d.kind === "stage" || d.kind === "salary" || d.kind === "supplierAdd") return { k: "op", d };
     return { k: "partial", d };
   }
   if (p.type === "unknown" && !(p.amount > 0)) {
@@ -201,6 +202,13 @@ export function splitMoney(body: string, s: AppState): { parts: Part[]; left: Pa
     let line = u.text;
     if (g?.k === "list" && g.d && inList(g.d, f, u.text, s)) {
       g.lines.push(line);
+      continue;
+    }
+    // «مورد جديد النور» then his phone, his balance or «ودفعنا له 5000» on lines of their own.
+    if (g?.d && f.d?.kind !== "supplierAdd" && isSupplierLine(u.text, g.d)) {
+      g.lines.push(line);
+      const j = parseMoney(text(g), s);
+      if (j.type === "draft") g.d = j.draft;
       continue;
     }
     const amount = findAmount(u.text);
@@ -293,7 +301,7 @@ export function dated(p: Parsed, part: Part): Parsed {
     d.date = shift;
   }
   if (part.note) d.note = `${d.note}\n${part.note}`.slice(0, 200);
-  return { type: "draft", draft: d };
+  return { ...p, draft: d, ...(p.then ? { then: { ...p.then, date: d.date } } : {}) };
 }
 
 // ---------- a photo and its text are one operation ----------
@@ -388,6 +396,7 @@ export function slipDraft(ai: AiMoney, body: Part | null, s: AppState): { parsed
   const pays = isUs(ai.from) || (paid.length > 0 && !payer.length);
   const d = blankDraft(pays ? "supplier" : "collect", s);
   const ids = pays ? paid : payer;
+  if (pays && !ids.length && ai.to) d.said = ai.to;
   if (ids.length > 1) d.ambiguous = ids;
   else if (ids.length && pays) d.supplierId = ids[0];
   else if (ids.length) {

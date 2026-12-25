@@ -15,6 +15,7 @@ import {
   type MoneyKind,
   type Parsed,
 } from "./money-bot";
+import { applySupplier, supplierFields, type SupplierFields } from "./money-supplier";
 import { latinDigits } from "./quote-ai";
 import { addDaysISO, fmtDate, fmtMoney, todayISO } from "./format";
 import { MONEY_T, type MoneyTKey } from "./i18n-money";
@@ -46,6 +47,8 @@ export interface CardFix {
   note?: string;
   /** The customer whose job an expense goes on. */
   job?: string;
+  /** What changes on a new supplier's card. */
+  sup?: Partial<SupplierFields>;
 }
 
 /** A card in the chat, oldest first. */
@@ -253,6 +256,15 @@ export function readCard(text: string, d: MoneyDraft, s: AppState): Reading {
     else out.fix.date = x;
     return true;
   };
+  // «الموبايل 010…», «خليه خدمة», «ليه عندنا 15000»: a new supplier's own fields first.
+  if (d.kind === "supplierAdd") {
+    const { rest, ...f } = supplierFields(raw, false);
+    if (Object.keys(f).length) {
+      out.fix.sup = f;
+      if (f.name !== undefined || f.amount !== undefined || f.address !== undefined || f.owesUs || (f.phone && /(موب[اي]|تل[يف]|رقم|نمر|واتس)/.test(norm(raw)))) out.cue = true;
+    }
+    raw = rest;
+  }
   // «البيان: ...»: the rest of the message, as written.
   const note = raw.match(/(?:^|[\s،,])(?:ال)?(?:ملاحظ[ةه]|ملاحظات|بيان)\s*[:：]?\s*(?:تبقى|يبقى|خليها|خليه)?\s*(\S[\s\S]*)$/);
   if (note) {
@@ -276,7 +288,7 @@ export function readCard(text: string, d: MoneyDraft, s: AppState): Reading {
       i++;
       continue;
     }
-    if (NO.test(x) || CHANGE.test(x)) {
+    if (NO.test(x) || CHANGE.test(x.replace(/^و(?=..)/, ""))) {
       out.cue = true;
       i++;
       continue;
@@ -413,7 +425,7 @@ export function readCard(text: string, d: MoneyDraft, s: AppState): Reading {
 // ---------- the change itself ----------
 
 const NO_AMOUNT: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj"];
-const NO_ACCOUNT: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "custodySpend"];
+const NO_ACCOUNT: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "custodySpend", "supplierAdd"];
 const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
 /** The card with what was said on it, the rest as it was; null when this kind of card can't take it. */
@@ -445,6 +457,7 @@ export function applyFix(d: MoneyDraft, f: CardFix, s: AppState): MoneyDraft | n
     out.months = f.months;
   }
   if (f.note !== undefined) out.note = f.note;
+  if (f.sup) out = applySupplier(out, f.sup);
   if (f.job) {
     const orderId = jobsOf(s, f.job)[0]?.id;
     if ((d.kind !== "expense" && d.kind !== "custodySpend") || !orderId) return null;
@@ -475,14 +488,24 @@ function otherKind(text: string, d: MoneyDraft, r: Reading, s: AppState): MoneyD
     .join(" ")
     .replace(/(^|\s)(مش|وليس)\s+\S+/g, " ")
     .trim();
-  if (!said) return null;
+  if (!said || d.kind === "supplierAdd") return null;
   const amount = r.fix.amount ?? d.amount;
   const p = [said, `${said} ${amount > 0 ? amount : 1}`].map((x) => parseMoney(x, s)).find((x): x is Extract<Parsed, { type: "draft" }> => x.type === "draft");
-  if (!p || p.draft.kind === d.kind || ["purchase", "materials", "issue", "stage", "salary", "obligationAdd"].includes(p.draft.kind)) return null;
+  if (!p || p.draft.kind === d.kind || ["purchase", "materials", "issue", "stage", "salary", "obligationAdd", "supplierAdd"].includes(p.draft.kind)) return null;
   return { ...p.draft, amount: NO_AMOUNT.includes(p.draft.kind) ? 0 : amount, date: r.fix.date ?? d.date, madeOn: r.fix.date ?? d.date, accountId: p.draft.accountId ?? r.fix.accountId ?? d.accountId, note: d.note };
 }
 
 // ---------- which card ----------
+
+/** A new supplier's card stands under the payment he is added for: that payment, and his card. */
+const whose = (c: FixCard, open: FixCard[]) => [...open.filter((x) => x.draft.kind !== "supplierAdd").slice(-1), c];
+/** Then «من البنك» is about the payment, and an amount alone may be about either. */
+function notHis(c: FixCard, r: Reading, open: FixCard[]): FixCard | "ask" | null {
+  const [pay, his] = whose(c, open);
+  if (c.draft.kind !== "supplierAdd" || !his || r.fix.sup) return null;
+  if (r.fix.accountId || r.fix.category) return pay;
+  return r.fix.amount !== undefined || r.fix.add !== undefined ? "ask" : null;
+}
 
 /**
  * What a message means for the cards in the chat. `own`: how it reads on its
@@ -503,6 +526,9 @@ export function readFix(text: string, own: Parsed, cards: FixCard[], s: AppState
     if (!c || own.type === "draft" || own.type === "query" || own.type === "askSupplier") return { kind: "none" };
     const r = readCard(text, c.draft, s);
     if (r.left.length || r.verb || !some(r)) return { kind: "none" };
+    const other = notHis(c, r, open);
+    if (other === "ask") return { kind: "ask", ids: whose(c, open).map((x) => x.id) };
+    if (other) return finish(other, readCard(text, other.draft, s), text, s);
     // «المبلغ 6000» names the card's own field.
     if (r.fix.amount !== undefined && !/(^| )المبلغ( |$)/.test(norm(text))) return NO_AMOUNT.includes(c.draft.kind) || sameMoney(r.fix.amount, c.draft.amount) ? { kind: "none" } : { kind: "ask", ids: [c.id], fresh: r.fix.amount };
     return finish(c, r, text, s);
@@ -536,6 +562,9 @@ export function readFix(text: string, own: Parsed, cards: FixCard[], s: AppState
       const group = open.filter((x) => x.many);
       if (last.many && group.length > 1) return { kind: "ask", ids: (about.length > 1 ? about.map((x) => x.c) : group).map((x) => x.id) };
       c = last;
+      const other = notHis(c, probe, open);
+      if (other === "ask") return { kind: "ask", ids: whose(c, open).map((x) => x.id) };
+      c = other ?? c;
     }
   }
   return finish(c, readCard(text, c.draft, s), text, s);
@@ -553,7 +582,7 @@ function finish(c: FixCard, r: Reading, text: string, s: AppState): FixRead {
 }
 
 /** The card's note is the message it came from: the correction goes under it, so the two don't disagree. */
-export const withWords = (d: MoneyDraft, text: string): MoneyDraft => ({ ...d, note: d.note ? `${d.note.slice(0, 200 - Math.min(80, text.trim().length) - 1)}\n${text.trim().slice(0, 80)}` : d.note });
+export const withWords = (d: MoneyDraft, text: string): MoneyDraft => ({ ...d, note: d.note && d.kind !== "supplierAdd" ? `${d.note.slice(0, 200 - Math.min(80, text.trim().length) - 1)}\n${text.trim().slice(0, 80)}` : d.note });
 
 /** The account and the day named beside the amount a card was waiting for («5000 من البنك»). */
 export function alsoSaid(d: MoneyDraft, text: string, s: AppState): MoneyDraft {
@@ -585,7 +614,11 @@ export function describeFix(a: MoneyDraft, b: MoneyDraft, s: AppState, lang: "ar
   const name = (list: Named[], id: string | null) => list.find((x) => x.id === id)?.name.trim() ?? "";
   const rows: [MoneyTKey, (d: MoneyDraft) => string][] = [
     ["kind", (d) => tm(`k_${d.kind}`)],
-    ["amount", (d) => (d.amount > 0 ? fmtMoney(d.amount) : "")],
+    ["sup_name", (d) => d.sup?.name ?? ""],
+    ["sup_phone", (d) => d.sup?.phone ?? ""],
+    ["sup_kind", (d) => (d.sup ? tm(`sup_${d.sup.kind}`) : "")],
+    ["sup_address", (d) => d.sup?.address ?? ""],
+    b.kind === "supplierAdd" ? ["sup_opening", (d) => fmtMoney(d.amount)] : ["amount", (d) => (d.amount > 0 ? fmtMoney(d.amount) : "")],
     ["account", (d) => name(s.accounts, d.accountId)],
     ["date", (d) => fmtDate(d.date)],
     ["category", (d) => (d.kind === "expense" || d.kind === "custodySpend" ? d.category : "")],

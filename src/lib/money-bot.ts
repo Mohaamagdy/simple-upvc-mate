@@ -11,6 +11,7 @@ import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } fro
 import { linePlan } from "./materials";
 import { forOthersProblem } from "./production";
 import { receivablesAging } from "./aging";
+import { fillSupplier, readNewSupplier, saysNewSupplier, saysSupplier, similarSuppliers, withoutName, withoutOwed, type NewSupplier } from "./money-supplier";
 
 /**
  * The money assistant's brain, all of it local: a message such as
@@ -37,7 +38,9 @@ export type MoneyKind =
   | "materials"
   | "issue"
   | "asset"
-  | "otherIncome";
+  | "otherIncome"
+  /** A supplier we don't have yet; amount = his opening balance (money-supplier). */
+  | "supplierAdd";
 /** completed = installed and handed over: revenue and the last payment fall due then. */
 export type Stage = "in_production" | "ready_for_installation" | "completed";
 
@@ -102,6 +105,10 @@ export interface MoneyDraft {
    * invoice. Saved on the customer / supplier and applied later.
    */
   prepay?: boolean;
+  /** supplierAdd */
+  sup?: NewSupplier;
+  /** supplier / purchase / asset: the name said (or read by the AI) when it is none of ours. */
+  said?: string;
 }
 
 export type Section = "cash" | "recv" | "pay" | "adv" | "liq";
@@ -147,7 +154,8 @@ export type Query =
   | { q: "jobCost"; customerId: string | null; ambiguous: string[] };
 
 export type Parsed =
-  | { type: "draft"; draft: MoneyDraft }
+  /** `then`: an operation said with a new supplier, that waits for him («… ودفعنا له 5000»). */
+  | { type: "draft"; draft: MoneyDraft; then?: MoneyDraft }
   | { type: "position"; sections: Section[] }
   | { type: "query"; query: Query }
   | { type: "unknown"; amount: number }
@@ -527,6 +535,8 @@ const pickSupplier = (s: AppState, text: string) => {
   return m.length === 1 ? { id: m[0].id, ambiguous: [] as string[] } : { id: null, ambiguous: m.map((x) => x.id) };
 };
 
+/** A word for goods or work («للزجاج»), not a name. */
+export const isTrade = (x: string) => variants(x).some((v) => TRADE.has(v));
 /** What a supplier sells, said beside his name («وليد زجاج») though it isn't in it. */
 const TRADE = new Set(
   "زجاج ازاز قزاز الوميتال المونيوم الومنيوم حديد اكسسوار اكسسوارات خشب رخام سلك بليسيه كاوتش قطاع قطاعات بروفايل خامات مفصلات كوالين ستاير سيليكون مسامير نقل".split(" "),
@@ -546,7 +556,6 @@ export function bareSupplier(text: string, amount: number, s: AppState): string[
   const w = words(text);
   if (w.filter((x) => /\d/.test(x)).length !== 1) return [];
   const rest = w.filter((x) => !/\d/.test(x) && !BARE_FILLER.test(x));
-  const isTrade = (x: string) => variants(x).some((v) => TRADE.has(v));
   const core = rest.filter((x) => !isTrade(x));
   const inName = (list: string[], name: string) => {
     const nw = words(name);
@@ -814,13 +823,18 @@ function findQuery(t: string, text: string, s: AppState): Query | null {
 /** What the money message is, and its draft. `hint` forces a kind (from the AI). */
 export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "position" | ""): Parsed {
   const t = norm(text);
+  // «سجل مورد جديد …», before «سجل» is read as asking for a history.
+  const added = hint ? null : readNewSupplier(text, s);
+  if (added) return { type: "draft", ...added };
   const others = isForOthers(t) || ((!hint || hint === "otherIncome" || hint === "collect") && isLabourIncome(t, text, s)) ? forOthersWork(text) : null;
   const amount = others ? others.amount : findAmount(text);
 
   let kind: MoneyKind | null = null;
   let stage: Stage = "in_production";
   let prepay = false;
-  let supplier = pickSupplier(s, text);
+  // «لمورد جديد النور»: none of ours, though we may have a name like his.
+  const newSup = saysNewSupplier(t);
+  let supplier = newSup ? { id: null, ambiguous: [] as string[] } : pickSupplier(s, text);
   const employee = pickOne(text, s.employees.filter((e) => e.active), (x) => x.name);
   const activeObl = s.fixedObligations.filter((o) => o.active);
   const obligation = pickOne(text, activeObl, (x) => x.name);
@@ -853,7 +867,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   } else if (has(t, RE_START)) kind = "stage";
   else if (has(t, RE_ISSUE)) kind = "issue";
   else if (has(t, RE_ISSUE_VERB) && stockLines.length && !supplier.id && pickCustomer(s, text).id) kind = "issue";
-  else if (has(t, RE_MATERIALS) && (hasLines || /\n/.test(text)) && !supplier.id) kind = "materials";
+  // «دفعنا 5000 للمورد الشرق للخامات»: a word of his name, not materials to reserve.
+  else if (has(t, RE_MATERIALS) && (hasLines || /\n/.test(text)) && !supplier.id && !(saysSupplier(t) && has(t, /(دفعنا|دفعت|سددنا|سددت|حولنا|حولت)/))) kind = "materials";
   else if (amount > 0 && has(t, RE_CUSTODY)) {
     kind = has(t, RE_CUSTODY_BACK) ? "custodyBack" : has(t, /(من|في)\s+(ال)?عهد/) && has(t, RE_CUSTODY_SPEND) ? "custodySpend" : "custodyOut";
   } else if (buysAsset) kind = "asset";
@@ -864,17 +879,19 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   else if (amount > 0 && (has(t, RE_BONUS) || (has(t, RE_DEDUCT) && employee.id))) kind = "payrollAdj";
   // «زجاج شغلانة أحمد من مورد الزجاج بـ 4000»: a supplier's bill charged to a job, not into stock.
   else if ((supplier.id || supplier.ambiguous.length) && jobNamed && !has(t, /(دفعنا|سددنا|حولنا|سداد|سددت|دفعت)/) && pickCustomer(s, text).id) kind = "purchase";
-  else if ((supplier.id || supplier.ambiguous.length || /المورد/.test(t)) && has(t, RE_PURCHASE) && !/(دفعنا|سددنا|حولنا)\s+\d/.test(t)) kind = "purchase";
+  else if ((supplier.id || supplier.ambiguous.length || newSup || /المورد/.test(t)) && has(t, RE_PURCHASE) && !/(دفعنا|سددنا|حولنا)\s+\d/.test(t)) kind = "purchase";
   // An advance from a customer or to a supplier, before a job / an invoice (0072).
   else if (amount > 0 && has(t, RE_PREPAY) && !has(t, RE_ADVANCE)) {
-    kind = supplier.id || supplier.ambiguous.length || /(للمورد|المورد)/.test(t) ? "supplier" : "collect";
+    kind = supplier.id || supplier.ambiguous.length || newSup || /(للمورد|المورد)/.test(t) ? "supplier" : "collect";
     prepay = true;
   } else if (amount > 0 && has(t, RE_ADVANCE)) kind = "advance";
   else if (amount > 0 && has(t, RE_COLLECT)) kind = "collect";
   // "العميل أحمد دفع 3000": a customer named, paying us.
   else if (amount > 0 && (has(t, RE_THEY_PAID) || has(t, RE_CAME_FROM)) && !supplier.id && !supplier.ambiguous.length && pickCustomer(s, text).id) kind = "collect";
   else if (amount > 0 && (supplier.id || supplier.ambiguous.length) && (has(t, RE_PAY) || /مورد/.test(t))) kind = "supplier";
-  else if (amount > 0 && /(للمورد|المورد)/.test(t)) kind = "supplier";
+  else if (amount > 0 && (newSup || /(للمورد|المورد)/.test(t))) kind = "supplier";
+  // «دفعنا 5000 لمورد النور», who is not in the app; «300 نقل لمورد …» stays an expense.
+  else if (amount > 0 && saysSupplier(t) && has(t, RE_PAY) && !namedCategory(t, s.expenseCategories)) kind = "supplier";
   else if (amount > 0 && has(t, RE_PAY)) kind = "expense";
   else if (amount <= 0 && has(t, RE_QUERY)) return { type: "position", sections: querySections(t) };
 
@@ -911,6 +928,8 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
     case "supplier":
       d.supplierId = supplier.id;
       ambiguous.push(...supplier.ambiguous);
+      // «… للمورد النور وليه عندنا 12000»: what we owed a man we don't have is not what we paid him.
+      if (!supplier.id && !supplier.ambiguous.length) d.amount = withoutOwed(text)?.amount ?? d.amount;
       break;
     case "advance":
       d.employeeId = employee.id;
@@ -1015,7 +1034,7 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
     case "purchase": {
       d.supplierId = supplier.id;
       ambiguous.push(...supplier.ambiguous);
-      d.lines = parseLines(text, s, true).filter((l) => l.price > 0 || l.mode === "item");
+      d.lines = parseLines(withoutName(text, supplier.id ? s.suppliers.find((x) => x.id === supplier.id)?.name : undefined), s, true).filter((l) => l.price > 0 || l.mode === "item");
       const paid = t.match(/(?:دفعنا|ودفعنا|مدفوع|اتدفع|دفعت)\s*(?:منها|منهم)?\s*(\d+(?:\.\d+)?)\s*(الف|الاف)?/);
       d.paidNow = paid ? Number(paid[1]) * (paid[2] ? 1000 : 1) : 0;
       // A total with no item lines (e.g. "فاتورة الأهرام 12 ألف") is kept as one line.
@@ -1190,9 +1209,11 @@ export type Missing =
   | "assetMin"
   | "assetInstallment"
   | "forOthersBoth"
-  | "forOthersDate";
+  | "forOthersDate"
+  | "supName"
+  | "supSame";
 
-const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset"];
+const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset", "supplierAdd"];
 
 /** The card for this customer: with the job or quotation his money, stage or materials go on. */
 export function withCustomer(d: MoneyDraft, customerId: string, s: AppState): MoneyDraft {
@@ -1215,6 +1236,7 @@ export function withCustomer(d: MoneyDraft, customerId: string, s: AppState): Mo
  * null when the message adds nothing the card needs.
  */
 export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount = 0): MoneyDraft | null {
+  if (d.kind === "supplierAdd") return fillSupplier(d, text);
   const missing = new Set(draftProblems(d, s));
   if (!missing.size) return null;
   const t = norm(text);
@@ -1294,6 +1316,11 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
 
 export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   const out: Missing[] = [];
+  if (d.kind === "supplierAdd") {
+    if (!d.sup?.name.trim()) out.push("supName");
+    if (similarSuppliers(d, s).length) out.push("supSame");
+    return out;
+  }
   const needsMoney = !NO_MONEY.includes(d.kind) && d.kind !== "purchase";
   if ((needsMoney || d.kind === "payrollAdj" || d.kind === "obligationAdd") && !(d.amount > 0)) out.push("amount");
   const anyAccount = s.accounts.some((a) => a.active && a.kind !== "custody");
@@ -1601,5 +1628,7 @@ export function fromAi(ai: AiMoney & { end: boolean }, text: string, s: AppState
     const m = matchNames(ai.party, s.suppliers, (x) => x.name);
     if (m.length === 1) d.supplierId = m[0].id;
   }
+  // Somebody we don't have: his name as read, for adding him from this card.
+  if ((d.kind === "purchase" || d.kind === "supplier" || d.kind === "asset") && !d.supplierId && ai.party) d.said = nameOnly(ai.party);
   return p;
 }

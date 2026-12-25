@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Printer, RotateCcw, SendHorizontal, Sun, Wallet, X, Zap } from "lucide-react";
+import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Plus, Printer, RotateCcw, SendHorizontal, Sun, Wallet, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
@@ -20,6 +20,7 @@ import {
   addObligation,
   addPayment,
   addCustomerAdvance,
+  addSupplier,
   addSupplierAdvance,
   addPayrollEntry,
   addPurchase,
@@ -35,13 +36,16 @@ import {
   deletePayment,
   deletePayrollEntry,
   deletePurchase,
+  deleteSupplier,
   deleteSupplierPayment,
   deleteTransfer,
   issueReserved,
   refreshAll,
   reserveMaterial,
+  setSupplierOpening,
   updateCompany,
   updatePayrollEntry,
+  updateSupplier,
 } from "@/lib/db";
 import { canUseAi, latinDigits, shrinkImage } from "@/lib/quote-ai";
 import {
@@ -83,6 +87,7 @@ import {
 } from "@/lib/money-bot";
 import { alreadySaved, dated, isWorkValue, readPart, slipDraft, slipTarget, splitMoney, textTarget, withSlip, type PairCard, type Part } from "@/lib/money-paste";
 import { alsoSaid, describeFix, fixFromAi, readFix, withWords, type FixCard, type FixRead } from "@/lib/money-edit";
+import { answerSimilar, applySupplier, sameSaid, similarSuppliers, supplierFor, wantsSupplier, withSupplier, type NewSupplier } from "@/lib/money-supplier";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
 import { DEFAULT_LIFE_MONTHS } from "@/lib/fixed-assets";
 import type { AssetCategory } from "@/lib/types";
@@ -148,6 +153,8 @@ type Card = {
   slip?: "new" | "joined";
   /** Made with others from one paste, and not corrected since: «لا، 6000» does not say which of them. */
   many?: boolean;
+  /** A new supplier's card: the payment or bill that waits for him, which goes on once he is saved. */
+  forCard?: string;
 };
 type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
 type Msg = {
@@ -214,7 +221,9 @@ const nextMonth = () => {
 };
 /** The order picker's "advance, no job yet" choice (0072). */
 const PREPAY = "__prepay__";
-const NO_ACCOUNT_KINDS: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "obligationAdd", "custodySpend"];
+/** The supplier picker's "not on the list" choice. */
+const NEW_SUPPLIER = "__new__";
+const NO_ACCOUNT_KINDS: MoneyKind[] = ["stage", "materials", "issue", "payrollAdj", "obligationAdd", "custodySpend", "supplierAdd"];
 
 function MoneyBotPage() {
   const lang = useLang();
@@ -398,6 +407,76 @@ function MoneyBotPage() {
     return true;
   };
 
+  // ---------- a supplier we don't have yet (money-supplier) ----------
+
+  /** The card waiting for a supplier that a new one named `name` is for: the last one made, if it can be him. */
+  const waitingFor = (name: string): Msg | undefined => {
+    const m = [...msgsRef.current].reverse().find((x) => x.card?.status === "open" && x.card.draft.kind !== "supplierAdd" && Date.now() - (x.card.at ?? 0) < PENDING_MS);
+    return m?.card && wantsSupplier(m.card.draft) && sameSaid(m.card.draft, name) ? m : undefined;
+  };
+  /** His card, once for the same payment or bill; an operation said with him has its own card above it. */
+  const newSupplierMsgs = (d: MoneyDraft, then?: MoneyDraft, text?: string): Msg[] => {
+    if (then) {
+      const op = cardMsg(then, tm("sup_thenWaits"));
+      return [op, cardMsg(d, text ?? tm("sup_card"), wantsSupplier(then) ? { forCard: op.id } : {})];
+    }
+    const waits = waitingFor(d.sup?.name ?? "");
+    if (!waits) return [cardMsg(d, text ?? tm("sup_card"))];
+    // «مورد جديد» alone: his name is in the payment.
+    const known = supplierFor(waits.card!.draft, s);
+    const draft = d.sup?.name ? d : applySupplier(known, { phone: d.sup?.phone || undefined, amount: d.amount || undefined });
+    return [cardMsg(draft, text ?? tm("sup_cardFor"), { forCard: waits.id })];
+  };
+  const showSupplier = (cards: Msg[]) => {
+    pending.current = null;
+    const waits = cards[cards.length - 1].card?.forCard;
+    setMsgs((m) => [...m.filter((x) => !(waits && x.card?.status === "open" && x.card.forCard === waits)), ...cards]);
+    scrollDown();
+  };
+  /** «مورد جديد» pressed on a card. */
+  const addSupplierFor = (id: string) => {
+    const card = msgsRef.current.find((m) => m.id === id)?.card;
+    if (card?.status !== "open") return;
+    // Not on the list: whoever was picked before is not him.
+    if (card.draft.supplierId) setCard(id, (c) => ({ ...c, draft: { ...c.draft, supplierId: null, prepay: false } }));
+    showSupplier([cardMsg(supplierFor(card.draft, s), tm("sup_cardFor"), { forCard: id })]);
+  };
+  /** He is saved, or was there already: the operation that waited for him goes on, at the end of the chat. */
+  const goOn = (supplierId: string, forCard?: string) => {
+    const st = getState();
+    setMsgs((m) => {
+      const old = m.find((x) => x.id === forCard);
+      if (old?.card?.status !== "open" || !wantsSupplier(old.card.draft)) return m;
+      const draft = withSupplier(old.card.draft, supplierId, st);
+      const name = st.suppliers.find((x) => x.id === supplierId)?.name.trim() ?? "";
+      const text = fill(tm(draft.prepay && !old.card.draft.prepay ? "sup_goPrepay" : "sup_go"), { name });
+      return [...m.filter((x) => x !== old), { ...old, text, card: { ...old.card, draft, many: undefined } }];
+    });
+    scrollDown();
+  };
+  /** The question on his card answered: `who` is a supplier we have, or "new". */
+  const answerSame = (id: string, who: string) => {
+    const card = msgsRef.current.find((m) => m.id === id)?.card;
+    if (card?.status !== "open" || !card.draft.sup) return;
+    if (who === "new") {
+      const ids = similarSuppliers(card.draft, s).map((x) => x.id);
+      return setCard(id, (c) => ({ ...c, draft: { ...c.draft, sup: { ...c.draft.sup!, notSame: [...c.draft.sup!.notSame, ...ids] } } }));
+    }
+    setCard(id, (c) => ({ ...c, status: "cancelled" }));
+    const waits = msgsRef.current.find((m) => m.id === card.forCard)?.card;
+    if (waits?.status === "open" && wantsSupplier(waits.draft)) goOn(who, card.forCard);
+    else botSays(fill(tm("sup_already"), { name: s.suppliers.find((x) => x.id === who)?.name.trim() ?? "" }));
+  };
+  /** The same question answered by typing: «هو ده», «لأ، جديد». */
+  const typedSame = (said: string): boolean => {
+    const last = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    if (last?.card?.status !== "open" || last.card.draft.kind !== "supplierAdd") return false;
+    const who = answerSimilar(said, similarSuppliers(last.card.draft, s));
+    if (!who) return false;
+    answerSame(last.id, who);
+    return true;
+  };
+
   // ---------- a message about a card already in the chat (money-edit) ----------
 
   /** The cards a correction can be about, oldest first. */
@@ -443,6 +522,7 @@ function MoneyBotPage() {
   /** What a card is, on a button: «سلفة موظف 500 · إسلام يحيى». */
   const cardLabel = (d: MoneyDraft) => {
     const who =
+      d.sup?.name ||
       d.person ||
       [...s.customers, ...s.suppliers, ...s.employees].find((x) => x.id === (d.kind === "advance" || d.kind === "salary" ? d.employeeId : d.kind === "supplier" || d.kind === "purchase" ? d.supplierId : d.customerId))?.name.trim() ||
       (d.kind === "expense" ? d.category : "");
@@ -558,7 +638,7 @@ function MoneyBotPage() {
       const filled = fillDraft(last.card.draft, said, s, heardAmount);
       if (filled) {
         // «5000 من البنك امبارح»: the account and the day said with it too.
-        const moved: Msg = { ...last, text: tm("filledCard"), card: { ...last.card, draft: alsoSaid(filled, said, s) } };
+        const moved: Msg = { ...last, text: tm("filledCard"), card: { ...last.card, draft: filled.kind === "supplierAdd" ? filled : alsoSaid(filled, said, s) } };
         setMsgs((m) => [...m.filter((x) => x.id !== last.id), moved]);
         scrollDown();
         return true;
@@ -627,6 +707,10 @@ function MoneyBotPage() {
         continue;
       }
       let d = p.draft;
+      if (d.kind === "supplierAdd") {
+        out.push(...newSupplierMsgs(d, p.then, `${no}. ${tm("sup_card")}`));
+        continue;
+      }
       // «دفعة من العميل …» with no amount: a card that waits for it (or for the cheque's photo).
       const id = textTarget(cards.filter((c) => !used.has(c.id)), d);
       if (id) {
@@ -634,6 +718,12 @@ function MoneyBotPage() {
         d = withSlip(d, cards.find((c) => c.id === id)!.draft);
         joined.push({ id, draft: d, text: `${no}. ${tm("joinedSlip")}` });
       } else out.push(cardMsg(d, d.amount > 0 || !draftProblems(d, s).includes("amount") ? no : `${no}. ${tm("manyNoAmount")}`, { ai: viaAi, many: n > 1 || undefined }));
+    }
+    // A new supplier and a payment to him in the same paste, in either order.
+    for (const x of out) {
+      if (!x.card?.draft.sup?.name || x.card.forCard) continue;
+      const op = out.find((y) => y.card && wantsSupplier(y.card.draft) && !out.some((z) => z.card?.forCard === y.id) && sameSaid(y.card.draft, x.card!.draft.sup!.name));
+      if (op) x.card.forCard = op.id;
     }
     if (n > 1) say({ id: newId(), from: "bot", text: fill(tm("manyFound"), { n }) });
     setMsgs((m) => [...m, ...out]);
@@ -679,7 +769,7 @@ function MoneyBotPage() {
     if (!recorded && !shot) {
       const pe = parsePriceEdit(body, quoteConfig(s.company));
       if (pe) return say(priceMsg(pe));
-      if (typedFix(body)) return;
+      if (typedSame(body) || typedFix(body)) return;
       const { parts, left } = splitMoney(body, s);
       if (parts.length + left.length > 1) {
         // A correction written with new operations: it is about a card from before them.
@@ -710,9 +800,12 @@ function MoneyBotPage() {
       if (applyFixRead(fix, body)) return;
       if (fix.kind === "unclear") {
         const card = msgsRef.current.find((m) => m.id === fix.id)?.card;
+        // His name and phone stay here: the AI is not asked about a new supplier's card.
+        if (card?.draft.kind === "supplierAdd") return botSays(tm("sup_unclear"));
         if (!ai || !card || norm(body).split(" ").length < 2) return botSays(tm("fix_unclear"));
         about = { id: fix.id, draft: card.draft, sure: true };
-      } else if (local.type === "draft") return joinText(local.draft) ? undefined : reply(answer(local), body);
+      } else if (local.type === "draft" && local.draft.kind === "supplierAdd") return showSupplier(newSupplierMsgs(local.draft, local.then));
+      else if (local.type === "draft") return joinText(local.draft) ? undefined : reply(answer(local), body);
       if (!about && local.type === "askSupplier") return reply(answer(local, false, part.date), body);
       // «دفعة من العميل ديجي برينت» after the cheque's photo: the photo has the amount.
       if (!about && local.type === "unknown" && !(local.amount > 0)) {
@@ -736,7 +829,7 @@ function MoneyBotPage() {
     if (!ai) return;
     // The AI is shown the open card right above the message (its numbers, no names), to say if the message is about it.
     if (!about && !shot) {
-      const top = fixCards().find((c) => c.last && c.open);
+      const top = fixCards().find((c) => c.last && c.open && c.draft.kind !== "supplierAdd");
       if (top) about = { id: top.id, draft: top.draft, sure: false };
     }
     // A photo sent with its text: several operations in the text are read first, then the photo finds its card.
@@ -775,12 +868,13 @@ function MoneyBotPage() {
     const said = [body, res.heard].filter(Boolean).join(" ");
     const heardPrice = recorded ? parsePriceEdit(said, quoteConfig(s.company)) : null;
     if (heardPrice) return say(priceMsg(heardPrice));
-    if (recorded && !shot && typedFix(said)) return;
+    if (recorded && !shot && (typedSame(said) || typedFix(said))) return;
     const local = recorded ? parseMoney(said, s) : ({ type: "unknown", amount: 0 } as Parsed);
     if (recorded && !shot) {
       const fix = readFix(said, local, fixCards(), s, { cued: true });
       if (applyFixRead(fix, said)) return;
       const card = fix.kind === "unclear" ? fixCards().find((c) => c.id === fix.id) : undefined;
+      if (card?.draft.kind === "supplierAdd") return botSays(tm("sup_unclear"));
       if (card) about = { id: card.id, draft: card.draft, sure: true };
     }
     if (about && (res.follow === "edit" || (about.sure && res.follow === "unclear"))) {
@@ -790,6 +884,7 @@ function MoneyBotPage() {
     }
     if (recorded && !shot && local.type !== "draft" && followable(local, said) && followUp(said, res.amount)) return;
     if (recorded && !shot && applyFixRead(readFix(said, local, fixCards(), s, { cued: false }), said)) return;
+    if (local.type === "draft" && local.draft.kind === "supplierAdd") return showSupplier(newSupplierMsgs(local.draft, local.then));
     const ans = answer(local.type !== "unknown" ? local : fromAi(shot ? { ...res, intent: res.intent || "purchase" } : res, said, s), true);
     if (shot && ans.card) photos.current.set(ans.id, { data: shot.data, mimeType: shot.mimeType });
     reply(ans, said);
@@ -830,7 +925,28 @@ function MoneyBotPage() {
     let after: Msg | null = null;
     let print: PrintRef | undefined;
     let undo: UndoRef | undefined;
+    let supplierId: string | null = null;
     switch (d.kind) {
+      case "supplierAdd": {
+        const n = d.sup!;
+        const row = { name: n.name.trim(), phone: n.phone.trim(), address: n.address.trim(), notes: d.note.trim(), kind: n.kind };
+        // Saved a moment ago with his balance refused: the same supplier, never a second one.
+        supplierId = d.supplierId;
+        if (supplierId) await updateSupplier(supplierId, row);
+        else supplierId = await addSupplier(row);
+        if (d.amount > 0 || getState().purchases.some((p) => p.supplierId === supplierId && p.isOpening)) {
+          try {
+            await setSupplierOpening(supplierId, d.amount, d.date);
+          } catch (e) {
+            const saved = supplierId;
+            setCard(id, (c) => ({ ...c, draft: { ...d, supplierId: saved } }));
+            throw new Error(fill(tm("sup_openingFailed"), { err: e instanceof Error ? e.message : String(e) }));
+          }
+        }
+        undo = { t: "supplier", id: supplierId };
+        result = fill(tm(d.amount > 0 ? "r_supplierAddOpening" : "r_supplierAdd"), { name: row.name, amount: fmtMoney(d.amount) });
+        break;
+      }
       case "expense":
         print = { doc: "expense", id: await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId }) };
         result = fill(tm("r_expense"), { amount: fmtMoney(d.amount), category: d.category });
@@ -1110,6 +1226,7 @@ function MoneyBotPage() {
     photos.current.delete(id);
     setCard(id, (c) => ({ ...c, status: "done", draft: d, print }));
     setMsgs((m) => [...m, { id: newId(), from: "bot", text: `✓ ${result}` }, ...(after ? [after] : [])]);
+    if (supplierId) goOn(supplierId, msgsRef.current.find((m) => m.id === id)?.card?.forCard);
     scrollDown();
   };
 
@@ -1149,6 +1266,15 @@ function MoneyBotPage() {
           for (const pid of r.payments) if (st.supplierPayments.some((x) => x.id === pid)) await deleteSupplierPayment(pid);
           await deletePurchase(r.id);
           break;
+        case "supplier": {
+          const bills = [...st.purchases, ...st.pendingPurchases].filter((x) => x.supplierId === r.id);
+          if (bills.some((x) => !x.isOpening || x.paid > 0) || [...st.supplierPayments, ...st.pendingSupplierPayments].some((x) => x.supplierId === r.id)) throw new Error(tm("sup_hasMoves"));
+          if (bills.length) await setSupplierOpening(r.id, 0, todayISO());
+          await deleteSupplier(r.id);
+          // The database lets only partners delete, and says nothing when it refuses.
+          if (getState().suppliers.some((x) => x.id === r.id)) throw new Error(tm("sup_noDelete"));
+          break;
+        }
       }
     } catch (err) {
       const m = err instanceof Error ? err.message : String(err);
@@ -1296,6 +1422,8 @@ function MoneyBotPage() {
             onCancel={() => setCard(m.id, (c) => ({ ...c, status: "cancelled" }))}
             onConfirm={(d) => commit(m.id, d)}
             onPrint={printDoc}
+            onNewSupplier={() => addSupplierFor(m.id)}
+            onSame={(who) => answerSame(m.id, who)}
           />
         </>,
         false,
@@ -1532,6 +1660,8 @@ function DraftCard({
   onCancel,
   onConfirm,
   onPrint,
+  onNewSupplier,
+  onSame,
 }: {
   card: Card;
   s: AppState;
@@ -1541,6 +1671,8 @@ function DraftCard({
   onCancel: () => void;
   onConfirm: (d: MoneyDraft) => Promise<void>;
   onPrint: (ref: PrintRef) => void;
+  onNewSupplier: () => void;
+  onSame: (who: string) => void;
 }) {
   const t = useT();
   const [saving, setSaving] = useState(false);
@@ -1553,7 +1685,9 @@ function DraftCard({
 
   if (card.status !== "open") {
     const who =
-      d.kind === "supplier" || d.kind === "purchase"
+      d.kind === "supplierAdd"
+        ? (d.sup?.name ?? "")
+        : d.kind === "supplier" || d.kind === "purchase"
         ? name(s.suppliers, d.supplierId)
         : d.kind === "advance" || d.kind === "payrollAdj"
           ? name(s.employees, d.employeeId)
@@ -1574,7 +1708,7 @@ function DraftCard({
                       : d.kind === "otherIncome"
                         ? t(oiLabel(d.oiKind))
                         : name(s.customers, d.customerId);
-    const money = d.kind === "purchase" ? purchaseTotal(d) : d.amount;
+    const money = d.kind === "purchase" ? purchaseTotal(d) : d.kind === "supplierAdd" ? 0 : d.amount;
     return (
       <div data-money-card={card.undone ? "undone" : card.status} className="flex flex-wrap items-center gap-2">
         {card.status === "done" && !card.undone ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-muted-foreground" />}
@@ -1617,6 +1751,7 @@ function DraftCard({
   const amb = d.ambiguous ?? [];
   const ambList = <T extends { id: string; name: string }>(list: T[]) => (amb.length ? list.filter((x) => amb.includes(x.id)) : list);
   const accounts = s.accounts.filter((a) => a.active && a.kind !== "custody");
+  const newName = wantsSupplier(d) ? (supplierFor(d, s).sup?.name ?? "") : "";
   const alloc = d.kind === "supplier" && d.supplierId && !d.prepay ? allocate(s, d.supplierId, d.amount) : null;
   const owed = d.kind === "supplier" && d.supplierId ? openPurchases(s, d.supplierId).reduce((a, p) => a + p.total - p.paid, 0) : 0;
   const order = s.orders.find((o) => o.id === d.orderId);
@@ -1638,6 +1773,34 @@ function DraftCard({
       setSaving(false);
     }
   };
+
+  const buttons = (label: MoneyTKey) => (
+    <div className="flex justify-end gap-2 pt-1">
+      <Button variant="outline" size="sm" onClick={onCancel} disabled={locked}>
+        {tm("cancel")}
+      </Button>
+      <Button size="sm" data-confirm onClick={() => confirm()} disabled={locked || problems.length > 0}>
+        {saving ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <Check className="h-4 w-4 me-1" />}
+        {saving ? tm("saving") : tm(label)}
+      </Button>
+    </div>
+  );
+  const problemList = problems.length > 0 && (
+    <ul data-problems className={`space-y-0.5 ${warnCls}`}>
+      {problems.map((p) => (
+        <li key={p}>• {tm(`p_${p}`)}</li>
+      ))}
+    </ul>
+  );
+
+  if (d.kind === "supplierAdd" && d.sup)
+    return (
+      <div data-money-card="open" data-kind={d.kind} className="space-y-2.5 whitespace-normal">
+        <SupplierFieldsForm d={d} sup={d.sup} s={s} tm={tm} locked={locked} set={set} onSame={onSame} />
+        {problemList}
+        {buttons("sup_confirm")}
+      </div>
+    );
 
   return (
     <div data-money-card="open" data-kind={d.kind} className="space-y-2.5 whitespace-normal">
@@ -1852,16 +2015,30 @@ function DraftCard({
       )}
 
       {(d.kind === "supplier" || d.kind === "purchase" || (d.kind === "asset" && d.assetPay === "supplier")) && (
-        <Field label={tm("supplier")}>
-          <select data-f="supplier" className={fieldCls} value={d.supplierId ?? ""} disabled={locked} onChange={(e) => set({ supplierId: e.target.value || null, ambiguous: undefined })}>
-            {!d.supplierId && <option value="">{tm("choose")}</option>}
-            {ambList(s.suppliers).map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <>
+          <Field label={tm("supplier")}>
+            <select
+              data-f="supplier"
+              className={fieldCls}
+              value={d.supplierId ?? ""}
+              disabled={locked}
+              onChange={(e) => (e.target.value === NEW_SUPPLIER ? onNewSupplier() : set({ supplierId: e.target.value || null, ambiguous: undefined }))}
+            >
+              {!d.supplierId && <option value="">{tm("choose")}</option>}
+              {ambList(s.suppliers).map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+              <option value={NEW_SUPPLIER}>＋ {tm("sup_add")}</option>
+            </select>
+          </Field>
+          {!d.supplierId && (
+            <Button type="button" size="sm" variant="outline" className="h-auto whitespace-normal py-1.5 text-start" data-new-supplier disabled={locked} onClick={onNewSupplier}>
+              <Plus className="h-4 w-4 me-1 shrink-0" /> {newName ? fill(tm("sup_addNamed"), { name: newName }) : tm("sup_add")}
+            </Button>
+          )}
+        </>
       )}
       {d.kind === "supplier" && (
         <label className="flex items-center gap-2 text-sm">
@@ -2128,24 +2305,87 @@ function DraftCard({
         </p>
       )}
 
-      {problems.length > 0 && (
-        <ul data-problems className={`space-y-0.5 ${warnCls}`}>
-          {problems.map((p) => (
-            <li key={p}>• {tm(`p_${p}`)}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex justify-end gap-2 pt-1">
-        <Button variant="outline" size="sm" onClick={onCancel} disabled={locked}>
-          {tm("cancel")}
-        </Button>
-        <Button size="sm" data-confirm onClick={() => confirm()} disabled={locked || problems.length > 0}>
-          {saving ? <Loader2 className="h-4 w-4 me-1 animate-spin" /> : <Check className="h-4 w-4 me-1" />}
-          {saving ? tm("saving") : tm("confirm")}
-        </Button>
-      </div>
+      {problemList}
+      {buttons("confirm")}
     </div>
+  );
+}
+
+/** A new supplier: what will be saved, and whoever we already have like him. */
+function SupplierFieldsForm({
+  d,
+  sup,
+  s,
+  tm,
+  locked,
+  set,
+  onSame,
+}: {
+  d: MoneyDraft;
+  sup: NewSupplier;
+  s: AppState;
+  tm: (k: MoneyTKey) => string;
+  locked: boolean;
+  set: (patch: Partial<MoneyDraft>) => void;
+  onSame: (who: string) => void;
+}) {
+  const put = (patch: Partial<NewSupplier>) => set({ sup: { ...sup, ...patch } });
+  const like = useMemo(() => similarSuppliers(d, s), [d, s]);
+  // Shown when they were said, and kept while they are being retyped.
+  const [seen, setSeen] = useState({ address: false, note: false });
+  if ((sup.address && !seen.address) || (d.note && !seen.note)) setSeen({ address: seen.address || !!sup.address, note: seen.note || !!d.note });
+  return (
+    <>
+      <Field label={tm("sup_name")}>
+        <input data-f="supName" className={fieldCls} dir="auto" value={sup.name} disabled={locked} onChange={(e) => put({ name: e.target.value })} />
+      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label={tm("sup_phone")}>
+          <input data-f="supPhone" type="text" inputMode="tel" dir="ltr" className={fieldCls} value={sup.phone} disabled={locked} onChange={(e) => put({ phone: latinDigits(e.target.value), phoneLost: undefined })} />
+        </Field>
+        <Field label={tm("sup_kind")}>
+          <select data-f="supKind" className={fieldCls} value={sup.kind} disabled={locked} onChange={(e) => put({ kind: e.target.value as NewSupplier["kind"] })}>
+            <option value="materials">{tm("sup_materials")}</option>
+            <option value="service">{tm("sup_service")}</option>
+          </select>
+        </Field>
+      </div>
+      {sup.phoneLost && !sup.phone && <p className={warnCls}>{tm("sup_phoneLost")}</p>}
+      {(sup.address || seen.address) && (
+        <Field label={tm("sup_address")}>
+          <input data-f="supAddress" className={fieldCls} dir="auto" value={sup.address} disabled={locked} onChange={(e) => put({ address: e.target.value })} />
+        </Field>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Field label={tm("sup_opening")}>
+          <input data-f="supOpening" type="text" inputMode="decimal" dir="ltr" className={fieldCls} value={d.amount ? String(d.amount) : ""} placeholder="0" disabled={locked} onChange={(e) => set({ amount: numIn(e.target.value) })} />
+        </Field>
+        {d.amount > 0 && (
+          <Field label={tm("sup_openingDate")}>
+            <input data-f="date" type="date" max={todayISO()} className={fieldCls} value={d.date} disabled={locked} onChange={(e) => set({ date: e.target.value || d.date })} />
+          </Field>
+        )}
+      </div>
+      {sup.owesUs && <p className={warnCls}>{tm("sup_owesUs")}</p>}
+      {(d.note || seen.note) && (
+        <Field label={tm("note")}>
+          <input data-f="note" className={fieldCls} dir="auto" value={d.note} disabled={locked} onChange={(e) => set({ note: e.target.value })} />
+        </Field>
+      )}
+      {like.length > 0 && (
+        <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:border-amber-800 dark:bg-amber-950/40" data-similar>
+          <p>{tm(like[0].byPhone ? "sup_similarPhone" : "sup_similar")}</p>
+          {like.map((x) => (
+            <Button key={x.id} type="button" size="sm" variant="outline" className="h-auto w-full justify-start whitespace-normal py-1.5 text-start" data-same={x.id} disabled={locked} onClick={() => onSame(x.id)}>
+              {[fill(tm("sup_isHim"), { name: x.name }), x.phone, x.owed > 0 ? fill(tm("sup_owed"), { amount: fmtMoney(x.owed) }) : ""].filter(Boolean).join(" · ")}
+            </Button>
+          ))}
+          <Button type="button" size="sm" variant="outline" className="h-auto w-full justify-start py-1.5" data-same="new" disabled={locked} onClick={() => onSame("new")}>
+            {tm("sup_isNew")}
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
