@@ -158,7 +158,7 @@ export type Parsed =
 
 // ---------- months ----------
 
-const MONTH_NAMES = [
+export const MONTH_NAMES = [
   ["يناير"],
   ["فبراير"],
   ["مارس"],
@@ -222,10 +222,10 @@ export const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const words = (s: string) => norm(s).split(" ").filter(Boolean);
+export const words = (s: string) => norm(s).split(" ").filter(Boolean);
 
 /** The ways a word can appear with a stuck-on preposition: لأحمد، للأهرام، وأحمد. */
-function variants(w: string): string[] {
+export function variants(w: string): string[] {
   const out = [w];
   if (w.length > 4 && w.startsWith("ال")) out.push(w.slice(2));
   if (w.length > 3 && /^[وفب]/.test(w)) out.push(w.slice(1));
@@ -235,7 +235,7 @@ function variants(w: string): string[] {
   return out;
 }
 
-const WEAK_FIRST = new Set(["شركه", "مؤسسه", "مصنع", "معرض", "الحاج", "حاج", "م", "ا", "مكتب", "محل", "دكتور", "د", "استاذ", "مهندس"]);
+export const WEAK_FIRST = new Set(["شركه", "مؤسسه", "مصنع", "معرض", "الحاج", "حاج", "م", "ا", "مكتب", "محل", "دكتور", "د", "استاذ", "مهندس"]);
 
 /**
  * Records whose name appears in the text. The best match wins: the whole name
@@ -327,7 +327,7 @@ export function sureParty<T>(text: string, items: T[], name: (x: T) => string): 
   });
 }
 
-const THOUSAND = /^(الف|الاف|االف|k|ك)$/;
+export const THOUSAND = /^(الف|الاف|االف|k|ك)$/;
 
 /**
  * The money amount in the text: "5000", "5,000", "٥ آلاف", "2.5 الف", "ألف",
@@ -417,7 +417,7 @@ const RE_PRODUCTION_Q = /(انتاج\S*|انتجنا|صنعنا|اتصنع|مت�
 const RE_SHORT_Q = /(النواقص|ناقص ايه|ايه الناقص|الناقص|نطلب ايه|اقتراح طلبيه|طلبيه المورد|نشتري ايه|محتاجين نشتري)/;
 const RE_WAIT_Q = /(مين مستني|مستنيين|منتظرين|مستني بضاعه)/;
 
-const CATEGORY_WORDS: [RegExp, RegExp][] = [
+export const CATEGORY_WORDS: [RegExp, RegExp][] = [
   [/(نقل|نقله|نقلات|مواصلات|توصيل|شحن|عربيه|تروسيكل|ونش|اوبر|تاكسي|كاوتش)/, /(مواصلات|نقل)/],
   [/(كهربا|كهرباء|كهربه|نور)/, /كهرب/],
   [/(ايجار|الايجار)/, /ايجار/],
@@ -1194,6 +1194,20 @@ export type Missing =
 
 const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset"];
 
+/** The card for this customer: with the job or quotation his money, stage or materials go on. */
+export function withCustomer(d: MoneyDraft, customerId: string, s: AppState): MoneyDraft {
+  const list =
+    d.kind === "collect" ? owingOrders(s, customerId) : d.kind === "stage" ? stageOrders(s, customerId, d.stage) : d.kind === "materials" || d.kind === "issue" ? materialOrders(s, customerId) : [];
+  const onJob = d.kind === "collect" && list.length > 0;
+  return {
+    ...d,
+    customerId,
+    ambiguous: undefined,
+    ...(onJob && d.prepay ? { prepay: false } : {}),
+    orderId: d.prepay && !onJob ? null : list.length === 1 || onJob ? list[0].id : null,
+  };
+}
+
 /**
  * A follow-up message for a card that still misses something («دفعة للصفوة»
  * then «5000 من الخزنة»): fills what the card is missing, and only that.
@@ -1248,13 +1262,7 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
   if (missing.has("customer")) {
     const c = pickCustomer(s, text);
     if (c.id) {
-      out.customerId = c.id;
-      out.ambiguous = undefined;
-      const list =
-        d.kind === "collect" ? owingOrders(s, c.id) : d.kind === "stage" ? stageOrders(s, c.id, d.stage) : d.kind === "materials" || d.kind === "issue" ? materialOrders(s, c.id) : [];
-      const onJob = d.kind === "collect" && list.length > 0;
-      if (onJob && d.prepay) out.prepay = false;
-      out.orderId = d.prepay && !onJob ? null : list.length === 1 || onJob ? list[0].id : null;
+      Object.assign(out, withCustomer(out, c.id, s));
       changed = true;
     }
   }
@@ -1479,7 +1487,13 @@ export interface AiMoney {
   from: string;
   to: string;
   date: string;
+  /** With a card: is the message about it? And the account it names, as said. (Older function versions send neither.) */
+  follow?: "edit" | "new" | "unclear";
+  account?: string;
 }
+
+/** The open card as the AI is shown it: what it is and its numbers, no names. */
+export const cardForAi = (d: MoneyDraft) => ({ kind: d.kind, amount: d.amount, date: d.date, today: todayISO(), ...(d.kind === "expense" || d.kind === "custodySpend" ? { category: d.category } : {}), ...(d.kind === "advance" ? { months: d.months } : {}) });
 
 /** A name off a cheque or a transfer: no account, phone or reference number, no payment address. */
 export const nameOnly = (x: unknown) =>
@@ -1513,6 +1527,7 @@ export async function readMoney(input: {
   audio?: { data: string; mimeType: string };
   image?: { data: string; mimeType: string };
   categories: string[];
+  card?: ReturnType<typeof cardForAi>;
 }): Promise<(AiMoney & { end: boolean }) | { error: AiError }> {
   try {
     const body = { ...input, text: maskPhones(input.text) };
@@ -1546,6 +1561,7 @@ export async function readMoney(input: {
       from: nameOnly(data?.from),
       to: nameOnly(data?.to),
       date: /^\d{4}-\d{2}-\d{2}$/.test(String(data?.date)) ? String(data.date) : "",
+      ...(input.card && ["edit", "new", "unclear"].includes(String(data?.follow)) ? { follow: data.follow as AiMoney["follow"], account: String(data?.account ?? "").trim() } : {}),
     };
   } catch {
     return { error: "network" };

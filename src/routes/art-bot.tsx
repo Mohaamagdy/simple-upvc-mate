@@ -12,6 +12,7 @@ import {
   aiLists,
   canUseAi,
   findSerial,
+  draftMissing,
   hasDigits,
   latinDigits,
   draftPriced,
@@ -37,7 +38,6 @@ import {
   VoiceButton,
   customerChoice,
   customerFromChoice,
-  draftMissing,
   type CustomerInput,
 } from "@/components/QuoteAiImport";
 import { Button } from "@/components/ui/button";
@@ -53,13 +53,17 @@ import { OpeningResult, refLabel, type OpeningMsg } from "@/components/ArtBotMea
 import { MEASURE_T } from "@/lib/i18n-measure";
 import { MAX_TRIALS, addTrial, computeOpening, imageSize, readOpening, trialThumb } from "@/lib/measure";
 import { defaultListFor, listPricePerM2 } from "@/lib/quote";
+import { applyOps, describeEdit, draftForAi, editWithNoDraft, opsFromAi, readAnswer, readEdit, sizeText, type Ask, type EditRead, type Hints } from "@/lib/quote-edit";
 import { RETRYABLE, settle, useGather, withRetry } from "@/lib/bot-flow";
 
 /**
  * Art Bot: a WhatsApp-like page where a quotation starts. The sales person
  * pastes the customer's message(s) or photographs the measurements sheet; each
  * one is read by the quote-from-text edge function and its lines are added to
- * one draft, reviewed under the chat. "Make quotation" adds the customer if
+ * one draft, reviewed under the chat. A message about the lines already there
+ * («التاني مفصلي قلاب», «كله دبل ما عدا الأخير») changes them instead
+ * (quote-edit: understood here; only an unclear one goes to the AI, with the
+ * draft's lines and never the chat). "Make quotation" adds the customer if
  * new and opens the quotation editor with the lines in it (priced from the
  * price lists there; nothing is saved until "Save").
  *
@@ -91,13 +95,30 @@ type Msg = {
   opening?: OpeningMsg;
   /** A failed read that can be sent again (while its message is still kept in memory). */
   retry?: boolean;
+  /** A question about a change to the draft: the message it is about, and the draft it was asked on. */
+  ask?: { ask: Ask; text: string; hints: Hints; sig: string; done?: boolean };
 };
 type Pic = { data: string; mimeType: string; preview: string };
 /** A photo to send; a sheet can carry up to MAX_BOT_IMAGES − 1 more pictures of the same order. */
 type Shot = Pic & { mode: "sheet" | "opening"; more?: Pic[] };
 /** One message as sent: typed text, a voice note, a measurements-sheet photo, or several of them at once. */
-type Item = { body: string; clip?: Voice; shot?: Shot | null; voiceId: string; voiceLabel: string };
+type Item = {
+  body: string;
+  clip?: Voice;
+  shot?: Shot | null;
+  voiceId: string;
+  voiceLabel: string;
+  /** The answer to a question about this message. */
+  hints?: Hints;
+  /** About the draft but not clear here: read by the AI with the draft's lines. */
+  follow?: boolean;
+};
 type Saved = { msgs: Msg[]; drafts: DraftLine[]; cust: CustomerInput; header?: DraftHeader | null; batch?: string };
+
+/** Lines offered as buttons in a question, at most (any line can be typed). */
+const MAX_CHOICES = 8;
+/** What a question about the draft was asked on: another draft since means asking again. */
+const sigOf = (drafts: DraftLine[]) => drafts.map((d) => `${d.width}x${d.height} ${d.type}`).join("|");
 
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) =>
@@ -138,6 +159,10 @@ function ArtBotPage() {
   // What queued messages read: the latest, even between two messages of one run.
   const headerRef = useRef(header);
   headerRef.current = header;
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
   const custRef = useRef(cust);
   custRef.current = cust;
   const textRef = useRef(text);
@@ -384,8 +409,84 @@ function ArtBotPage() {
     gather.push(item, true);
   };
 
+  const botSays = (m: Partial<Msg>) => {
+    setMsgs((all) => [...all, { id: newId(), from: "bot", text: "", ...m }]);
+    scrollDown();
+  };
+  /** Changes the draft and says what changed on each line. */
+  const editDraft = (r: Extract<EditRead, { kind: "edit" }>): string => {
+    const was = { drafts: draftsRef.current, header: headerRef.current ?? toHeader(null, cfg) };
+    const now = applyOps(was.drafts, headerRef.current, cfg, r.ops, r.header);
+    const said = describeEdit(was, now, lang, !!cfg.sizesInMetres);
+    if (!said) return tq("edNoChange");
+    draftsRef.current = now.drafts;
+    setDrafts(now.drafts);
+    if (r.header) {
+      headerRef.current = now.header;
+      setHeader(now.header);
+    }
+    return `${tq("edDone")}\n${said}`;
+  };
+  const askText = (a: Ask): string => {
+    const n = draftsRef.current.length;
+    if (a.q === "mode") return tq("edAskMode");
+    if (a.q === "dim") return fill(tq("edAskDim"), { v: a.value });
+    if (a.q === "count") return fill(tq(a.said < a.have ? "edAskCount" : "edAskMany"), { said: a.said, have: a.have });
+    const size = `\u2066${a.size ?? ""}\u2069`;
+    return fill(tq(a.why === "size" ? "edAskSize" : a.why === "noSize" ? "edAskNoSize" : a.why === "range" ? "edAskRange" : "edAskWhich"), { n: a.why === "size" ? a.lines.length : n, size });
+  };
+  /** The buttons under a question. */
+  const choices = (a: Ask): { label: string; hints: Hints }[] => {
+    if (a.q === "mode") return [{ label: tq("edModeEdit"), hints: { mode: "edit" } }, { label: tq("edModeNew"), hints: { mode: "new" } }];
+    if (a.q === "count") return a.said < a.have ? [{ label: tq("edInOrder"), hints: { inOrder: true } }] : [];
+    if (a.q === "dim") return a.options.map((dim) => ({ label: tq(({ width: "edWidth", height: "edHeight", count: "edCount", price: "edPrice" } as const)[dim]), hints: { dim } }));
+    const line = (i: number) => {
+      const d = drafts[i];
+      const about = d ? [a.why === "size" ? "" : sizeText(d, !!cfg.sizesInMetres), d.type || d.location].filter(Boolean).join(" ") : "";
+      return { label: `${fill(tq("edLine"), { n: i + 1 })}${about ? ` (${about})` : ""}`, hints: { which: { [a.key]: [i] } } };
+    };
+    return [
+      ...(a.lines.length <= MAX_CHOICES ? a.lines.map(line) : []),
+      ...(a.all ? [{ label: tq(a.why === "size" ? "edAllThese" : "edAll"), hints: { which: { [a.key]: a.lines } } }] : []),
+      ...(a.why === "noSize" ? [{ label: tq("edModeNew"), hints: { mode: "new" as const } }] : []),
+    ];
+  };
+  /** The message a question was about, to be read again with its answer. */
+  const answered = (id: string, hints: Hints): Item | null => {
+    const q = msgsRef.current.find((m) => m.id === id)?.ask;
+    if (!q || q.done) return null;
+    patchMsg(id, { ask: { ...q, done: true } });
+    // The draft was changed by hand since: a line picked then may be another line now.
+    const same = q.sig === sigOf(draftsRef.current);
+    const all: Hints = same ? { ...q.hints, ...hints, which: { ...q.hints.which, ...hints.which } } : { mode: hints.mode ?? q.hints.mode };
+    return { body: q.text, voiceId: "", voiceLabel: "", hints: all };
+  };
+  const answerAsk = (id: string, hints: Hints) => {
+    const item = answered(id, hints);
+    if (item) gather.push(item, true);
+  };
+  /** A message about the lines on the draft: done here, or asked. False = it is something else ("unclear": for the AI). */
+  const followUp = (body: string, hints: Hints = {}): boolean | "unclear" => {
+    if (!draftsRef.current.length) {
+      if (!editWithNoDraft(body, cfg)) return false;
+      botSays({ text: tq("edNoDraft"), error: true });
+      return true;
+    }
+    const r = readEdit(body, draftsRef.current, cfg, hints);
+    if (r.kind === "edit") botSays({ text: editDraft(r) });
+    else if (r.kind === "ask") botSays({ text: askText(r.ask), ask: { ask: r.ask, text: body, hints, sig: sigOf(draftsRef.current) } });
+    return r.kind === "unclear" ? "unclear" : r.kind !== "none";
+  };
+  /** Typed instead of pressed: the answer to the question just asked. */
+  const typedAnswer = (body: string): Item | null => {
+    const last = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    const hints = last?.ask && !last.ask.done ? readAnswer(last.ask.ask, body, draftsRef.current, cfg) : null;
+    return hints ? answered(last!.id, hints) : null;
+  };
+
   /**
-   * Everything sent in one go: a follow-up ("كلمت أحمد") is handled on its own;
+   * Everything sent in one go: a message about the draft's lines changes them;
+   * a follow-up ("كلمت أحمد") is handled on its own;
    * the other texts are read together with the first voice note or photo
    * (one customer's message split in several), and any further voice note or
    * photo after it on its own.
@@ -393,10 +494,28 @@ function ArtBotPage() {
   runner.current = async (batch) => {
     const texts: string[] = [];
     const media: Item[] = [];
-    for (const it of batch) {
-      if (!it.clip && !it.shot) {
+    // A photo is a new sheet: what is written with it is about the photo.
+    const aboutDraft = !batch.some((it) => it.shot);
+    const typed = batch.filter((it) => !it.clip && !it.shot && !it.hints);
+    // «جرار», «ثابت», «قلاب» sent one after another: one description.
+    if (aboutDraft && typed.length > 1 && typed.length === batch.length && draftsRef.current.length) {
+      const all = typed.map((it) => it.body).join("\n");
+      if (readEdit(all, draftsRef.current, cfg).kind === "edit" && followUp(all)) return;
+    }
+    for (const one of batch) {
+      const it = (aboutDraft && !one.clip && !one.hints && typedAnswer(one.body)) || one;
+      if (it.hints) {
+        const done = followUp(it.body, it.hints);
+        if (done !== true) await readItem({ ...it, follow: done === "unclear" });
+      } else if (!it.clip && !it.shot) {
+        const about = aboutDraft && followUp(it.body);
+        if (about === true) {
+          await settle();
+          continue;
+        }
         const p = parseSales(it.body, customers, custRef.current.existingId ?? null);
         if (p) showSales(p);
+        else if (about === "unclear") await readItem({ ...it, follow: true });
         else texts.push(it.body);
       } else media.push(it);
     }
@@ -428,8 +547,11 @@ function ArtBotPage() {
         setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botPicked"), { name: `#${serial.no} ${c.name}` }) }]);
       } else setMsgs((m) => [...m, { id: newId(), from: "bot", text: fill(tq("botNoSerial"), { no: serial.no }), error: true }]);
     }
+    // What the draft's lines are, for a message about them that only the AI can read, or a voice note.
+    const draft = (item.follow || clip) && !shot && draftsRef.current.length ? draftForAi(draftsRef.current) : undefined;
+    const sentOn = sigOf(draftsRef.current);
     // No numbers, no photo, no voice: nothing to measure, so no AI call (saves tokens).
-    if (!shot && !clip && !hasDigits(sent)) {
+    if (!shot && !clip && !draft && !hasDigits(sent)) {
       if (!serial) setMsgs((m) => [...m, { id: newId(), from: "bot", text: tq("botNoDigits"), error: true }]);
       scrollDown();
       return;
@@ -441,6 +563,7 @@ function ArtBotPage() {
         images: shot ? [shot, ...(shot.more ?? [])].map((x) => ({ data: x.data, mimeType: x.mimeType })) : [],
         audio: clip ? { data: clip.data, mimeType: clip.mimeType } : undefined,
         ...aiLists(cfg),
+        draft,
       }),
     );
     setBusy(false);
@@ -461,6 +584,24 @@ function ArtBotPage() {
         setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
         return showSales(p);
       }
+    }
+    const about: string[] = [];
+    if (draft) {
+      // Said clearly: understood here, like the same words typed.
+      if (clip && res.heard && !body && ["edit", "ask"].includes(readEdit(res.heard, draftsRef.current, cfg).kind)) {
+        setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
+        followUp(res.heard);
+        return;
+      }
+      // The lines were changed by hand while it was reading: its line numbers may be off.
+      const ops = sentOn === sigOf(draftsRef.current) ? opsFromAi(res.edits, draftsRef.current, cfg) : [];
+      // Taking every line off is «مسودة جديدة», never the AI's word.
+      const left = draftsRef.current.length - new Set(ops.filter((o) => o.remove).flatMap((o) => o.lines)).size;
+      // A profile or colour for the whole order, with no new windows, is the draft's.
+      const { profile, profileColor } = res.header;
+      const head = !res.lines.length && (profile || profileColor) ? { ...(aiLists(cfg).profiles.includes(profile) ? { profile } : {}), ...(aiLists(cfg).profileColors.includes(profileColor) ? { profileColor } : {}) } : {};
+      if ((ops.length && left > 0) || Object.keys(head).length) about.push(`${tq("botEdAi")} ${editDraft({ kind: "edit", ops: left > 0 ? ops : [], ...(Object.keys(head).length ? { header: head } : {}) })}`);
+      if (res.question) about.push(res.question);
     }
     // The first message with sizes sets the draft's profile/colour; a later
     // message that names another one keeps it on its own lines.
@@ -484,11 +625,13 @@ function ArtBotPage() {
     }
     // Show under the voice note what was understood from it.
     if (clip && res.heard) setMsgs((m) => m.map((x) => (x.id === voiceId ? { ...x, text: `${voiceLabel}\n«${res.heard}»` } : x)));
-    const parts: string[] = [];
+    const parts: string[] = about.map((x) => `${x}\n`);
     if (d.length) parts.push(fill(tq("botGot"), { n: d.length }));
     if (res.items.length) parts.push(fill(tq("botGotItems"), { n: res.items.length }));
     if (d.some(draftPriced)) parts.push(tq("botGotPrices"));
-    if (!d.length && !res.items.length) parts.push(tq("aiNoLines"));
+    if (item.follow && !d.length && money.transport) parts.push(`${tq("aiTransport")}: ${money.transport}.`);
+    if (item.follow && !d.length && money.discount) parts.push(`${tq("discount")}: ${money.discount}${money.discountType === "pct" ? "%" : ""}.`);
+    if (!d.length && !res.items.length && !parts.length) parts.push(tq(item.follow ? "edUnclear" : "aiNoLines"));
     // A serial said in a voice note.
     const saidNo = !pickedNo && res.customer.customerNo ? customers.find((x) => x.customerNo === res.customer.customerNo) : undefined;
     if (saidNo) {
@@ -500,8 +643,11 @@ function ArtBotPage() {
     } else if (!pickedNo && res.customer.customerNo) parts.push(fill(tq("botNoSerial"), { no: res.customer.customerNo }));
     if (res.customer.name && !pickedNo && !custRef.current.existingId) parts.push(fill(tq("botGotCustomer"), { name: res.customer.name }));
     if (masked) parts.push(tq("botMasked"));
-    setMsgs((m) => [...m, { id: newId(), from: "bot", text: parts.join(" "), error: !d.length && !res.customer.name }]);
-    if (d.length) setDrafts((x) => [...x, ...d]);
+    setMsgs((m) => [...m, { id: newId(), from: "bot", text: parts.join(" ").trim(), error: !d.length && !about.length && !res.customer.name }]);
+    if (d.length) {
+      draftsRef.current = [...draftsRef.current, ...d];
+      setDrafts((x) => [...x, ...d]);
+    }
     if (!pickedNo) setCust((c) => (c.existingId ? c : { ...c, name: c.name || res.customer.name, address: c.address || res.customer.address }));
     scrollDown();
   };
@@ -604,6 +750,21 @@ function ArtBotPage() {
           </div>
         </>,
         true,
+      )
+    ) : m.ask && !m.ask.done ? (
+      botRow(
+        m.id,
+        "ask",
+        <>
+          {m.text}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {choices(m.ask.ask).map((c) => (
+              <Button key={c.label} type="button" size="sm" variant="outline" data-ask={c.label} onClick={() => answerAsk(m.id, c.hints)}>
+                {c.label}
+              </Button>
+            ))}
+          </div>
+        </>,
       )
     ) : m.from === "bot" ? (
       botRow(m.id, "bot", m.text, m.error)

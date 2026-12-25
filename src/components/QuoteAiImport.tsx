@@ -7,15 +7,17 @@ import { HANDLE_TYPES, MESH_TYPES, TURN_TYPES, areaByHand, isMeshExtra, isTiltTu
 import {
   aiLists,
   allGlassColors,
+  draftMissing,
   draftPriced,
   draftSpec,
   findSerial,
   hasDigits,
   isLooseDraft,
   normalizeMobile,
-  priceFromTotal,
+  patchDraft,
   profileColorsOf,
   readQuoteLines,
+  setDraftType,
   MAX_BOT_IMAGES,
   shrinkImage,
   clipboardImage,
@@ -372,9 +374,6 @@ export function AiItemsBox({ items, onChange }: { items: QuoteExtraItem[]; onCha
   );
 }
 
-/** A line is complete when it has sizes, a type, the glass and its colour (a panel has none); blackout on its own needs only sizes. */
-export const draftMissing = (d: DraftLine) =>
-  !(d.width > 0 && d.height > 0) || (!isLooseDraft(d) && (!d.type || !d.glass || (d.glass !== "panel" && !d.glassColor)));
 /** The type list's choice meaning "no window: blackout on its own" (shown once the mesh is blackout). */
 const NO_WINDOW = "__no_window__";
 
@@ -399,45 +398,13 @@ export function AiLinesEditor({
   const tq = (k: QuoteTKey) => QUOTE_T[lang][k];
   const glassColors = allGlassColors(cfg);
   const metres = !!cfg.sizesInMetres;
-  const patch = (i: number, p: Partial<DraftLine>) =>
-    onChange(
-      drafts.map((d, idx) => {
-        if (idx !== i) return d;
-        const n = { ...d, ...p };
-        if (n.glass === "single" || n.glass === "panel") n.georgian = false;
-        if (n.glass === "panel") n.glassColor = "";
-        // Another mesh is never sold without its window; and a price read for one mesh is not another's.
-        if ("mesh" in p && p.mesh !== d.mesh && (d.mesh === "blackout" || d.mesh === "plisseBlackout" || p.mesh === "blackout" || p.mesh === "plisseBlackout")) {
-          n.plissePrice = undefined;
-          if (n.mesh !== "blackout") n.noWindow = undefined;
-        }
-        // Filled in by hand: no longer needs checking once complete.
-        if (d.unsure && !draftMissing(n) && ("type" in p || "noWindow" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
-        return n;
-      }),
-    );
+  const put = (i: number, n: DraftLine) => onChange(drafts.map((d, idx) => (idx === i ? n : d)));
+  const patch = (i: number, p: Partial<DraftLine>) => put(i, patchDraft(drafts[i], p));
   /** Changing the type fills that type's usual specs where still empty. */
-  const setType = (i: number, type: string) => {
-    const d = drafts[i];
-    if (type === NO_WINDOW)
-      return patch(i, { type: "", noWindow: true, price: undefined, rowTotal: undefined, area: undefined, handle: "none", handleCount: undefined, turn: "none", tiltTurnPrice: undefined, handlePrice: undefined, turnPrice: undefined });
-    const rule = cfg.typeDefaults[type] ?? {};
-    const glass = d.glass || rule.glass || "";
-    // m² by hand only on a sash-in-sash window, while no factor is set.
-    const area = areaByHand(cfg, type) ? d.area : undefined;
-    // A price that gives the row's written total follows the m² this type is billed on.
-    const fromTotal = d.rowTotal && d.price === priceFromTotal(cfg, d, d.rowTotal) ? priceFromTotal(cfg, { ...d, type, area }, d.rowTotal) : undefined;
-    patch(i, {
-      type,
-      noWindow: undefined,
-      ...(fromTotal ? { price: fromTotal } : {}),
-      glass,
-      glassColor: glass === "panel" ? "" : d.glassColor || (rule.glassColor && glassColors.includes(rule.glassColor) ? rule.glassColor : ""),
-      area,
-      mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
-      turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
-    });
-  };
+  const setType = (i: number, type: string) =>
+    type === NO_WINDOW
+      ? patch(i, { type: "", noWindow: true, price: undefined, rowTotal: undefined, area: undefined, handle: "none", handleCount: undefined, turn: "none", tiltTurnPrice: undefined, handlePrice: undefined, turnPrice: undefined })
+      : put(i, setDraftType(drafts[i], type, cfg));
   const sel = (value: string, options: Opt[], on: (v: string) => void, placeholder = true) => (
     <select className={`${box} ${placeholder && !value ? "text-muted-foreground" : ""}`} value={value} onChange={(e) => on(e.target.value)}>
       {placeholder && !value && (

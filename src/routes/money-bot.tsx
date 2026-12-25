@@ -48,6 +48,7 @@ import {
   advanceInstallment,
   allocate,
   blankDraft,
+  cardForAi,
   custodyAccountOf,
   custodyBalance,
   custodyMoves,
@@ -81,6 +82,7 @@ import {
   type Section,
 } from "@/lib/money-bot";
 import { alreadySaved, dated, isWorkValue, readPart, slipDraft, slipTarget, splitMoney, textTarget, withSlip, type PairCard, type Part } from "@/lib/money-paste";
+import { alsoSaid, describeFix, fixFromAi, readFix, withWords, type FixCard, type FixRead } from "@/lib/money-edit";
 import { addMonths, dueRows, obligationCategory } from "@/lib/obligations";
 import { DEFAULT_LIFE_MONTHS } from "@/lib/fixed-assets";
 import type { AssetCategory } from "@/lib/types";
@@ -144,6 +146,8 @@ type Card = {
   at?: number;
   /** From a cheque / transfer photo: new = no text explained it yet, joined = photo and text are both on it. */
   slip?: "new" | "joined";
+  /** Made with others from one paste, and not corrected since: «لا، 6000» does not say which of them. */
+  many?: boolean;
 };
 type CustodySnap = { person: string; balance: number; moves: { date: string; label: string; amount: number }[] }[];
 type Msg = {
@@ -170,6 +174,8 @@ type Msg = {
   preview?: string;
   /** «55800 وليد زجاج» with nothing owed to him: paid to him, or his bill? */
   ask?: { supplierId: string; amount: number; text: string; date: string; done?: boolean };
+  /** A correction that fits several cards, or («6000» alone) may be an operation of its own. */
+  fix?: { text: string; ids: string[]; fresh?: number; done?: boolean };
   /** A failed read that can be sent again (its message is kept in memory). */
   retry?: boolean;
 };
@@ -392,6 +398,89 @@ function MoneyBotPage() {
     return true;
   };
 
+  // ---------- a message about a card already in the chat (money-edit) ----------
+
+  /** The cards a correction can be about, oldest first. */
+  const fixCards = (): FixCard[] => {
+    const lastBot = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    return msgsRef.current
+      .filter((m) => m.card && m.card.status !== "cancelled" && !m.card.undone)
+      .map((m) => ({ id: m.id, draft: m.card!.draft, open: m.card!.status === "open", last: m === lastBot, many: m.card!.many }));
+  };
+  /** The corrected card moves down to the end of the chat, with what it was and what it is now. */
+  const editCard = (id: string, draft: MoneyDraft, viaAi = false) => {
+    pending.current = null;
+    setMsgs((m) => {
+      const old = m.find((x) => x.id === id);
+      if (old?.card?.status !== "open") return m;
+      const next = withAccount(draft);
+      const what = describeFix(old.card.draft, next, s, lang);
+      const text = what ? `${tm("fix_done")}${viaAi ? ` ${tm("aiUsed")}` : ""}\n${what}` : tm("fix_same");
+      return [...m.filter((x) => x !== old), { ...old, text, card: { ...old.card, draft: next, many: undefined } }];
+    });
+    scrollDown();
+  };
+  /** Does what a correction says, or asks. false: it is not one, or its words are not known here. */
+  const applyFixRead = (f: FixRead, said: string): boolean => {
+    if (f.kind === "none" || f.kind === "unclear") return false;
+    pending.current = null;
+    if (f.kind === "edit") editCard(f.id, f.draft);
+    else if (f.kind === "ask") say({ id: newId(), from: "bot", text: f.fresh ? fill(tm("fix_fresh"), { amount: fmtMoney(f.fresh) }) : tm("fix_which"), fix: { text: said, ids: f.ids, fresh: f.fresh } });
+    else botSays(f.kind === "future" ? fill(tm("fix_future"), { date: fmtDate(f.date) }) : tm(f.kind === "saved" ? "fix_saved" : "fix_byHand"));
+    return true;
+  };
+  /** The answer to «which card?»: `card`, or null for an operation of its own. */
+  const answerFix = (id: string, f: NonNullable<Msg["fix"]>, card: string | null) => {
+    setMsgs((m) => m.map((x) => (x.id === id && x.fix ? { ...x, fix: { ...x.fix, done: true } } : x)));
+    if (card) {
+      if (!applyFixRead(readFix(f.text, parseMoney(f.text, s), fixCards(), s, { cued: true, card }), f.text)) botSays(tm("fix_unclear"));
+      return;
+    }
+    // «6000» of an operation of its own: the next message says what it was.
+    botSays(fill(tm("fix_what"), { amount: fmtMoney(f.fresh ?? 0) }));
+    pending.current = { text: f.text, at: Date.now() };
+  };
+  /** What a card is, on a button: «سلفة موظف 500 · إسلام يحيى». */
+  const cardLabel = (d: MoneyDraft) => {
+    const who =
+      d.person ||
+      [...s.customers, ...s.suppliers, ...s.employees].find((x) => x.id === (d.kind === "advance" || d.kind === "salary" ? d.employeeId : d.kind === "supplier" || d.kind === "purchase" ? d.supplierId : d.customerId))?.name.trim() ||
+      (d.kind === "expense" ? d.category : "");
+    return [`${tm(`k_${d.kind}`)}${d.amount > 0 ? ` ${fmtMoney(d.amount)}` : ""}`, who].filter(Boolean).join(" · ");
+  };
+  /** The question's choices, its cards that are still open. */
+  const fixChoices = (f: NonNullable<Msg["fix"]>): { label: string; card: string | null }[] => {
+    const open = msgsRef.current.filter((m) => f.ids.includes(m.id) && m.card?.status === "open");
+    if (f.fresh) return [...open.map((m) => ({ label: tm("fix_edit"), card: m.id })), { label: tm("fix_new"), card: null }];
+    return open.map((m, i) => ({ label: `${i + 1}. ${cardLabel(m.card!.draft)}`, card: m.id }));
+  };
+  /** The question answered by typing: «الجديدة», «عدّل الكارت», «2», «التاني», a name or an amount on one of the cards. */
+  const typedFix = (said: string): boolean => {
+    const last = [...msgsRef.current].reverse().find((m) => m.from === "bot");
+    const f = last?.fix;
+    if (!last || !f || f.done) return false;
+    const choices = fixChoices(f);
+    const w = norm(said);
+    let pick: (typeof choices)[number] | undefined;
+    if (w.split(" ").length > 4) return false;
+    if (f.fresh) pick = /(جديد|لوحدها|عمليه تاني)/.test(w) ? choices.find((c) => !c.card) : /^(عدل|عدله|عدلها|عدل الكارت|الكارت|نفس الكارت|نفسه|غيره|اه|ايوه)$/.test(w) ? choices.find((c) => c.card) : undefined;
+    else {
+      const n = [/^(1|الاول|الاولي|اول واحد)$/, /^(2|التاني|التانيه|الثاني|تاني واحد)$/, /^(3|التالت|التالته|الثالث|تالت واحد)$/, /^(4|الرابع|الرابعه)$/, /^(5|الخامس|الخامسه)$/, /^(6|السادس|السادسه)$/].findIndex((re) => re.test(w));
+      if (n >= 0) pick = choices[n];
+      else if (/^(الاخير|الاخيره|اخر واحد)$/.test(w)) pick = choices[choices.length - 1];
+      else {
+        const hits = choices.filter((c) => {
+          const x = norm(c.label).split(" ").slice(1);
+          return w.split(" ").every((p) => x.some((y) => y === p || y === `ال${p}` || `ل${y}` === p || y.replace(/[,.]00$|,/g, "") === p));
+        });
+        if (hits.length === 1) pick = hits[0];
+      }
+    }
+    if (!pick) return false;
+    answerFix(last.id, f, pick.card);
+    return true;
+  };
+
   const answer = (p: Parsed, viaAi = false, date?: string): Msg => {
     if (p.type === "position") return { id: newId(), from: "bot", text: "", pos: position(s, p.sections) };
     if (p.type === "query") return queryMsg(p.query);
@@ -468,7 +557,8 @@ function MoneyBotPage() {
     if (last?.card?.status === "open") {
       const filled = fillDraft(last.card.draft, said, s, heardAmount);
       if (filled) {
-        const moved: Msg = { ...last, text: tm("filledCard"), card: { ...last.card, draft: filled } };
+        // «5000 من البنك امبارح»: the account and the day said with it too.
+        const moved: Msg = { ...last, text: tm("filledCard"), card: { ...last.card, draft: alsoSaid(filled, said, s) } };
         setMsgs((m) => [...m.filter((x) => x.id !== last.id), moved]);
         scrollDown();
         return true;
@@ -543,7 +633,7 @@ function MoneyBotPage() {
         used.add(id);
         d = withSlip(d, cards.find((c) => c.id === id)!.draft);
         joined.push({ id, draft: d, text: `${no}. ${tm("joinedSlip")}` });
-      } else out.push(cardMsg(d, d.amount > 0 || !draftProblems(d, s).includes("amount") ? no : `${no}. ${tm("manyNoAmount")}`, { ai: viaAi }));
+      } else out.push(cardMsg(d, d.amount > 0 || !draftProblems(d, s).includes("amount") ? no : `${no}. ${tm("manyNoAmount")}`, { ai: viaAi, many: n > 1 || undefined }));
     }
     if (n > 1) say({ id: newId(), from: "bot", text: fill(tm("manyFound"), { n }) });
     setMsgs((m) => [...m, ...out]);
@@ -583,12 +673,22 @@ function MoneyBotPage() {
   const readItem = async (item: Item) => {
     const { voice: recorded, shot, voiceId, voiceLabel } = item;
     let body = item.body;
+    /** The open card this message may be about; `sure`: it said it is a correction. */
+    let about: { id: string; draft: MoneyDraft; sure: boolean } | null = null;
     // Typed: understood here first, free. Only what is not understood goes to the AI.
     if (!recorded && !shot) {
       const pe = parsePriceEdit(body, quoteConfig(s.company));
       if (pe) return say(priceMsg(pe));
+      if (typedFix(body)) return;
       const { parts, left } = splitMoney(body, s);
-      if (parts.length > 1 || left.length) return readMany(parts, left);
+      if (parts.length + left.length > 1) {
+        // A correction written with new operations: it is about a card from before them.
+        const rest = left.filter((x) => {
+          const f = readFix(x.text, readPart(x, s), fixCards(), s, { cued: true });
+          return f.kind !== "edit" || !applyFixRead(f, x.text);
+        });
+        return parts.length || rest.length ? readMany(parts, rest) : undefined;
+      }
       const [part] = parts;
       body = part.text;
       if (!body) return;
@@ -602,16 +702,28 @@ function MoneyBotPage() {
         }
       }
       const local = readPart(part, s);
-      if (local.type === "draft") return joinText(local.draft) ? undefined : reply(answer(local), body);
-      if (local.type === "askSupplier") return reply(answer(local, false, part.date), body);
+      // «لا، 6000 مش 5000»: a correction of the card, before it is read as anything else.
+      // «خليها 5000» right after «المبلغ كام؟» answers that question instead.
+      const asked = pending.current && !pending.current.ask && ![...msgsRef.current].reverse().find((m) => m.from === "bot")?.card;
+      if (asked && !/(^| )(مش|بدل)( |$)/.test(norm(body)) && followable(local, body) && followUp(body)) return;
+      const fix = readFix(body, local, fixCards(), s, { cued: true });
+      if (applyFixRead(fix, body)) return;
+      if (fix.kind === "unclear") {
+        const card = msgsRef.current.find((m) => m.id === fix.id)?.card;
+        if (!ai || !card || norm(body).split(" ").length < 2) return botSays(tm("fix_unclear"));
+        about = { id: fix.id, draft: card.draft, sure: true };
+      } else if (local.type === "draft") return joinText(local.draft) ? undefined : reply(answer(local), body);
+      if (!about && local.type === "askSupplier") return reply(answer(local, false, part.date), body);
       // «دفعة من العميل ديجي برينت» after the cheque's photo: the photo has the amount.
-      if (local.type === "unknown" && !(local.amount > 0)) {
+      if (!about && local.type === "unknown" && !(local.amount > 0)) {
         const probe = parseMoney(`${body} 1`, s);
         if (probe.type === "draft" && probe.draft.amount === 1 && joinText({ ...probe.draft, amount: 0, note: body.slice(0, 200) })) return;
       }
-      if (followable(local, body) && followUp(body)) return;
+      if (!about && followable(local, body) && followUp(body)) return;
+      // «من البنك», «ده كان امبارح» right under a card.
+      if (!about && applyFixRead(readFix(body, local, fixCards(), s, { cued: false }), body)) return;
       // «دفعنا للصفوة»: everything but the amount. Ask for it; the next message completes it.
-      if (local.type === "unknown" && !(local.amount > 0)) {
+      if (!about && local.type === "unknown" && !(local.amount > 0)) {
         const probe = parseMoney(`${body} 1`, s);
         if (probe.type === "draft" && probe.draft.amount === 1) {
           pending.current = { text: body, at: Date.now(), date: part.date };
@@ -619,9 +731,14 @@ function MoneyBotPage() {
         }
       }
       // No amount at all (a greeting, a question we don't know): not worth an AI call.
-      if (local.type !== "unknown" || !ai || !(local.amount > 0)) return reply(answer(local), body);
+      if (!about && (local.type !== "unknown" || !ai || !(local.amount > 0))) return reply(answer(local), body);
     }
     if (!ai) return;
+    // The AI is shown the open card right above the message (its numbers, no names), to say if the message is about it.
+    if (!about && !shot) {
+      const top = fixCards().find((c) => c.last && c.open);
+      if (top) about = { id: top.id, draft: top.draft, sure: false };
+    }
     // A photo sent with its text: several operations in the text are read first, then the photo finds its card.
     let slipPart: Part | null = null;
     if (shot && body) {
@@ -642,6 +759,7 @@ function MoneyBotPage() {
         audio: recorded ? { data: recorded.data, mimeType: recorded.mimeType } : undefined,
         image: shot ? { data: shot.data, mimeType: shot.mimeType } : undefined,
         categories: s.expenseCategories,
+        ...(about ? { card: cardForAi(about.draft) } : {}),
       }),
     );
     setBusy(false);
@@ -657,8 +775,21 @@ function MoneyBotPage() {
     const said = [body, res.heard].filter(Boolean).join(" ");
     const heardPrice = recorded ? parsePriceEdit(said, quoteConfig(s.company)) : null;
     if (heardPrice) return say(priceMsg(heardPrice));
+    if (recorded && !shot && typedFix(said)) return;
     const local = recorded ? parseMoney(said, s) : ({ type: "unknown", amount: 0 } as Parsed);
+    if (recorded && !shot) {
+      const fix = readFix(said, local, fixCards(), s, { cued: true });
+      if (applyFixRead(fix, said)) return;
+      const card = fix.kind === "unclear" ? fixCards().find((c) => c.id === fix.id) : undefined;
+      if (card) about = { id: card.id, draft: card.draft, sure: true };
+    }
+    if (about && (res.follow === "edit" || (about.sure && res.follow === "unclear"))) {
+      const d = res.follow === "edit" ? fixFromAi(res, about.draft, s) : null;
+      if (d) return editCard(about.id, withWords(d, said), true);
+      if (about.sure || local.type !== "draft") return botSays(tm("fix_unclear"));
+    }
     if (recorded && !shot && local.type !== "draft" && followable(local, said) && followUp(said, res.amount)) return;
+    if (recorded && !shot && applyFixRead(readFix(said, local, fixCards(), s, { cued: false }), said)) return;
     const ans = answer(local.type !== "unknown" ? local : fromAi(shot ? { ...res, intent: res.intent || "purchase" } : res, said, s), true);
     if (shot && ans.card) photos.current.set(ans.id, { data: shot.data, mimeType: shot.mimeType });
     reply(ans, said);
@@ -1184,6 +1315,23 @@ function MoneyBotPage() {
             <Button type="button" size="sm" variant="outline" data-ask="bill" onClick={() => answerAsk(m.id, a, true)}>
               {tm("ask_bill")}
             </Button>
+          </div>
+        </>,
+      );
+    }
+    if (m.fix && !m.fix.done) {
+      const f = m.fix;
+      return botRow(
+        m.id,
+        "fix",
+        <>
+          {m.text}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {fixChoices(f).map((c) => (
+              <Button key={c.card ?? "new"} type="button" size="sm" variant="outline" className="h-auto whitespace-normal py-1.5 text-start" data-fix={c.card ?? "new"} onClick={() => answerFix(m.id, f, c.card)}>
+                {c.label}
+              </Button>
+            ))}
           </div>
         </>,
       );

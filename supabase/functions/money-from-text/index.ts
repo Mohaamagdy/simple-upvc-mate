@@ -13,6 +13,9 @@ import { backupJson, type AiPart } from "../_shared/backup-ai.ts";
  * amount and the name AS SAID: the app matches the name against its own
  * customers/suppliers/employees, so no list of names is ever sent to the AI.
  * Nothing is saved from here; the user confirms every entry in the app.
+ * A message sent under an open card may be about it («خليها على شهرين»): the
+ * app sends that card too (its kind, numbers and dates, no names), and the
+ * answer says if the message changes it. Without a card nothing differs.
  *
  * - The AI key (GEMINI_API_KEY, a Supabase secret) never reaches the browser.
  * - When Gemini is busy or out of quota, Groq and then Cloudflare read it
@@ -95,6 +98,38 @@ const PHOTO = `Photo. First decide what it is and say it in doc:
 For a cheque or a transfer: amount is the sum paid, without fees. On a cheque read both the figure and the sum in words (تفقيط) and give the amount only if they agree and you can read it surely; otherwise 0. The amount is never a cheque number, an account number, a phone or a reference. from is the name of who pays (on a cheque the account holder printed on it), to is the name of who is paid (on a cheque the name after "ادفعوا لأمر"). A name printed in English is also given in Arabic letters after it. date is the date written on the cheque or of the transfer. items is empty and party is the same as from.
 Never write an account, card, phone, cheque, national ID or reference number, or a payment address such as name@bank, in any field.`;
 
+/** With an open card: also says if the message is about it. */
+const CARD_SCHEMA = {
+  ...SCHEMA,
+  properties: {
+    ...SCHEMA.properties,
+    date: { type: "STRING", description: "The entry's new day as YYYY-MM-DD if the message gives one, else empty" },
+    follow: { type: "STRING", enum: ["edit", "new", "unclear"], description: "Is the message a change to the open entry, a new entry, or not clear" },
+    account: { type: "STRING", description: "Name of the cash box, bank or wallet the money moved through, exactly as said, else empty" },
+  },
+  required: [...SCHEMA.required, "follow", "account"],
+};
+
+type OpenCard = { kind: string; amount: number; date: string; today: string; category?: string; months?: number };
+const DAY = /^20\d{2}-\d{2}-\d{2}$/;
+/** The card as sent, only what is expected of it. */
+function openCard(x: any): OpenCard | null {
+  if (!x || typeof x !== "object" || !/^[a-zA-Z]{2,20}$/.test(String(x.kind)) || !DAY.test(String(x.date)) || !DAY.test(String(x.today))) return null;
+  const amount = Number(x.amount);
+  const months = Math.round(Number(x.months) || 0);
+  return {
+    kind: String(x.kind),
+    amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+    date: String(x.date),
+    today: String(x.today),
+    ...(x.category ? { category: String(x.category).slice(0, 40) } : {}),
+    ...(months > 0 && months <= 60 ? { months } : {}),
+  };
+}
+const cardPrompt = (c: OpenCard) => `Right before this message an entry was put on the screen, not confirmed yet: ${JSON.stringify({ ...c, today: undefined })}. Today is ${c.today}.
+follow: edit if the message corrects or completes that entry (another amount, day, person, account, category or number of months), new if it tells of another entry of its own or asks a question, unclear if you cannot tell or the change is not one of these.
+When follow is edit, fill only what the message changes: amount is the new full amount (0 if it is not changed; "زودها 500" on 5000 is 5500), party the new name, account, category, months, date the new day. Leave everything it does not change empty or 0. When follow is new, read the message as usual.`;
+
 /** A name with no number or payment address in it, whatever the model wrote. */
 const nameOnly = (x: unknown) =>
   String(x ?? "").split(/\s+/).filter((w) => w && !/[\d٠-٩۰-۹@*]/.test(w)).join(" ").slice(0, 80);
@@ -131,7 +166,10 @@ Deno.serve(async (req: Request) => {
     if (!key) return json({ error: "no_key" }, 500);
     const model = Deno.env.get("GEMINI_MODEL") || "gemini-flash-latest";
 
+    const card = hasImage ? null : openCard(body.card);
+    const schema = card ? CARD_SCHEMA : SCHEMA;
     const parts: unknown[] = [{ text: prompt(cats) }];
+    if (card) parts.push({ text: cardPrompt(card) });
     if (text) parts.push({ text: `Message:\n${text}` });
     if (hasAudio) parts.push({ text: "Voice note:" }, { inline_data: { mime_type: audio!.mimeType, data: audio!.data } });
     if (hasImage) parts.push({ text: PHOTO }, { inline_data: { mime_type: image!.mimeType, data: image!.data } });
@@ -174,7 +212,7 @@ Deno.serve(async (req: Request) => {
                 temperature: 0,
                 maxOutputTokens: hasImage ? 4096 : 1024,
                 responseMimeType: "application/json",
-                responseSchema: SCHEMA,
+                responseSchema: schema,
                 ...(t ? { thinkingConfig: t } : {}),
               },
             }),
@@ -204,7 +242,7 @@ Deno.serve(async (req: Request) => {
     let raw = "";
     if (!res || res.status === 429 || RETRY.includes(res.status) || (usedModel !== model && res.status === 404)) {
       if (res?.status === 404) console.error("gemini: fallback model not found", usedModel);
-      const g = await backupJson(parts as AiPart[], SCHEMA, { maxTokens: hasImage ? 4096 : 1024 });
+      const g = await backupJson(parts as AiPart[], schema, { maxTokens: hasImage ? 4096 : 1024 });
       if ("error" in g) {
         if (g.error !== "no_key") console.warn("backup ai", g.error);
         if (!res) return json({ error: timedOut ? "busy" : "ai_error" }, timedOut ? 503 : 502);
@@ -233,7 +271,8 @@ Deno.serve(async (req: Request) => {
     const slip = doc === "cheque" || doc === "transfer";
     const said = INTENTS.includes(String(p.intent)) ? String(p.intent) : "other";
     const intent = slip && said === "purchase" ? "collect" : said;
-    console.log("money", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, doc, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
+    const follow = card ? (["edit", "new"].includes(String(p.follow)) ? String(p.follow) : "unclear") : "";
+    console.log("money", JSON.stringify({ model: usedModel, thinking: used, ms: Date.now() - started, intent, audio: hasAudio, image: hasImage, ...(card ? { follow } : {}), doc, tokens: out?.usageMetadata?.totalTokenCount ?? 0 }));
     const amount = Number(p.amount);
     return json({
       intent,
@@ -255,7 +294,8 @@ Deno.serve(async (req: Request) => {
       doc,
       from: slip ? nameOnly(p.from) : "",
       to: slip ? nameOnly(p.to) : "",
-      date: slip && /^20\d{2}-\d{2}-\d{2}$/.test(String(p.date)) ? String(p.date) : "",
+      date: (slip || follow === "edit") && DAY.test(String(p.date)) ? String(p.date) : "",
+      ...(card ? { follow, account: String(p.account ?? "").trim().slice(0, 80) } : {}),
     });
   } catch (e) {
     console.error(e);

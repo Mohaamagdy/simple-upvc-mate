@@ -305,6 +305,45 @@ export const draftSpec = (d: DraftLine, header: DraftHeader) => ({
   profileColor: d.profileColor || header.profileColor,
 });
 
+/** A line is complete when it has sizes, a type, the glass and its colour (a panel has none); blackout on its own needs only sizes. */
+export const draftMissing = (d: DraftLine) =>
+  !(d.width > 0 && d.height > 0) || (!isLooseDraft(d) && (!d.type || !d.glass || (d.glass !== "panel" && !d.glassColor)));
+
+/** A change to a draft line, with what follows from it (the review and the bot's follow-up messages share it). */
+export function patchDraft(d: DraftLine, p: Partial<DraftLine>): DraftLine {
+  const n = { ...d, ...p };
+  if (n.glass === "single" || n.glass === "panel") n.georgian = false;
+  if (n.glass === "panel") n.glassColor = "";
+  // Another mesh is never sold without its window; and a price read for one mesh is not another's.
+  if ("mesh" in p && p.mesh !== d.mesh && (d.mesh === "blackout" || d.mesh === "plisseBlackout" || p.mesh === "blackout" || p.mesh === "plisseBlackout")) {
+    n.plissePrice = undefined;
+    if (n.mesh !== "blackout") n.noWindow = undefined;
+  }
+  // Filled in by hand: no longer needs checking once complete.
+  if (d.unsure && !draftMissing(n) && ("type" in p || "noWindow" in p || "glass" in p || "glassColor" in p)) n.unsure = false;
+  return n;
+}
+
+/** Another window type: its usual specs are filled where still empty, the rest stays. */
+export function setDraftType(d: DraftLine, type: string, cfg: QuoteConfig): DraftLine {
+  const rule = cfg.typeDefaults[type] ?? {};
+  const glass = d.glass || rule.glass || "";
+  // m² by hand only on a sash-in-sash window, while no factor is set.
+  const area = areaByHand(cfg, type) ? d.area : undefined;
+  // A price that gives the row's written total follows the m² this type is billed on.
+  const fromTotal = d.rowTotal && d.price === priceFromTotal(cfg, d, d.rowTotal) ? priceFromTotal(cfg, { ...d, type, area }, d.rowTotal) : undefined;
+  return patchDraft(d, {
+    type,
+    noWindow: undefined,
+    ...(fromTotal ? { price: fromTotal } : {}),
+    glass,
+    glassColor: glass === "panel" ? "" : d.glassColor || (rule.glassColor && allGlassColors(cfg).includes(rule.glassColor) ? rule.glassColor : ""),
+    area,
+    mesh: d.mesh === "none" && rule.mesh ? rule.mesh : d.mesh,
+    turn: d.turn === "none" && rule.turn ? rule.turn : d.turn,
+  });
+}
+
 /** Customer details read from a message. The phone is never sent: the sales person types it. */
 export interface AiCustomer {
   name: string;
@@ -364,8 +403,20 @@ export async function readQuoteLines(input: {
   glassColors: string[];
   profiles: string[];
   profileColors: string[];
+  /** The draft's lines, when the message may be about them: the answer can then change them. */
+  draft?: unknown[];
 }): Promise<
-  | { lines: unknown[]; items: QuoteExtraItem[]; customer: AiCustomer; header: { profile: string; profileColor: string }; prices: AiPrices; heard: string }
+  | {
+      lines: unknown[];
+      items: QuoteExtraItem[];
+      customer: AiCustomer;
+      header: { profile: string; profileColor: string };
+      prices: AiPrices;
+      heard: string;
+      /** Changes to the draft's lines, and what the AI could not tell (older function versions send none). */
+      edits: unknown[];
+      question: string;
+    }
   | { error: AiError }
 > {
   try {
@@ -397,6 +448,8 @@ export async function readQuoteLines(input: {
       prices: toPrices(data?.prices),
       // What was understood from a voice note (a phone number said aloud is hidden here too).
       heard: maskPhones(String(data?.heard ?? "").trim()),
+      edits: input.draft?.length && Array.isArray(data?.edits) ? data.edits : [],
+      question: input.draft?.length ? String(data?.question ?? "").trim() : "",
     };
   } catch {
     return { error: "network" };
