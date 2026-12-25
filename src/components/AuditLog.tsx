@@ -49,6 +49,7 @@ const TABLES: Record<string, { ar: string; en: string }> = {
   accounts: { ar: "الحسابات", en: "Accounts" },
   account_transfers: { ar: "التحويلات", en: "Transfers" },
   capital_movements: { ar: "حركات رأس المال", en: "Capital movements" },
+  partner_setup: { ar: "نسب الشركاء", en: "Partners' split" },
   purchases: { ar: "المشتريات", en: "Purchases" },
   purchase_items: { ar: "بنود المشتريات", en: "Purchase lines" },
   inventory_items: { ar: "المخزون", en: "Inventory" },
@@ -87,6 +88,9 @@ const FIELDS: Record<string, { ar: string; en: string }> = {
   phone: { ar: "التليفون", en: "Phone" },
   address: { ar: "العنوان", en: "Address" },
   currency: { ar: "العملة", en: "Currency" },
+  start_month: { ar: "شهر البداية", en: "Start month" },
+  partners: { ar: "الشركاء", en: "Partners" },
+  partner_name: { ar: "الشريك", en: "Partner" },
 };
 
 // Bookkeeping columns that change with every edit and say nothing to a reader.

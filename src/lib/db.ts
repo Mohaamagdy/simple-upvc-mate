@@ -17,6 +17,7 @@ import type {
   AttendanceDay,
   AppUser,
   CapitalMovement,
+  PartnerSetup,
   CashCount,
   Customer,
   CustomerActivity,
@@ -167,6 +168,21 @@ const mapCapital = (r: any): CapitalMovement => ({
   date: r.date,
   note: r.note,
 });
+
+/** No row yet = null. What the page wrote is read back field by field, so an odd row can't break a sum. */
+const mapPartnerSetup = (r: any): PartnerSetup | null =>
+  r
+    ? {
+        startMonth: String(r.start_month),
+        partners: (Array.isArray(r.partners) ? r.partners : []).map((p: any) => ({
+          id: String(p.id),
+          name: String(p.name ?? "").trim(),
+          share: Number(p.share) || 0,
+          opening: Number(p.opening) || 0,
+          aliases: Array.isArray(p.aliases) ? p.aliases.map(String) : [],
+        })),
+      }
+    : null;
 
 const mapAttachment = (r: any): OrderAttachment => ({
   id: r.id,
@@ -557,6 +573,8 @@ async function refreshForTechnician(): Promise<void> {
     fixedAssets: [],
     transfers: [],
     capitalMovements: [],
+    partnerSetup: undefined,
+    partnerNames: [],
     inventory: [],
     jobItems: [],
     purchases: [],
@@ -606,7 +624,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe, split, splitNames,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -653,6 +671,9 @@ export async function refreshAll(): Promise<void> {
     // Two stages (0075): the column is there once the database has it. Until
     // then everything is saved approved, as before.
     supabase.from("supplier_payments").select("status").limit(1),
+    // The partners' split (0079): partners get the row, the accountant the names. Tolerant the same way.
+    supabase.from("partner_setup").select("start_month, partners").limit(1),
+    supabase.rpc("partner_names"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -838,6 +859,8 @@ export async function refreshAll(): Promise<void> {
     closedMonths: (closed.data ?? []).map((r: any) => ({ month: r.month, closedAt: r.closed_at, closedBy: r.closed_by ?? null })),
     transfers: (trfs.data ?? []).map(mapTransfer),
     capitalMovements: (caps.data ?? []).map(mapCapital),
+    partnerSetup: split.error ? undefined : mapPartnerSetup((split.data ?? [])[0]),
+    partnerNames: splitNames.error ? [] : ((splitNames.data ?? []) as string[]).filter(Boolean),
     inventory: (inv.data ?? []).map(mapInventory).filter((i) => !i.perJob),
     jobItems: (inv.data ?? []).map(mapInventory).filter((i) => i.perJob),
     purchases,
@@ -2339,9 +2362,9 @@ export async function deleteTransfer(id: string) {
   await refreshAll();
 }
 
-export async function addCapitalMovement(c: Omit<CapitalMovement, "id">) {
+export async function addCapitalMovement(c: Omit<CapitalMovement, "id">): Promise<string> {
   const { data: u } = await supabase.auth.getUser();
-  const { error } = await supabase.from("capital_movements").insert({
+  const { data, error } = await supabase.from("capital_movements").insert({
     account_id: c.accountId,
     partner_name: c.partnerName,
     direction: c.direction,
@@ -2349,6 +2372,21 @@ export async function addCapitalMovement(c: Omit<CapitalMovement, "id">) {
     date: c.date,
     note: c.note,
     created_by: u?.user?.id ?? null,
+  }).select("id").single();
+  fail(error);
+  await refreshAll();
+  return data!.id as string;
+}
+
+/** The profit split (0079): one row, saved whole. The database lets only partners do it. */
+export async function savePartnerSetup(x: PartnerSetup) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("partner_setup").upsert({
+    id: 1,
+    start_month: x.startMonth,
+    partners: x.partners,
+    updated_at: new Date().toISOString(),
+    updated_by: u?.user?.id ?? null,
   });
   fail(error);
   await refreshAll();

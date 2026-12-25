@@ -594,6 +594,25 @@ export interface CapitalMovement {
   note: string;
 }
 
+/** One partner in the profit split (0079). */
+export interface PartnerShare {
+  id: string;
+  name: string;
+  /** Percent of the profit: the partners' add up to 100. */
+  share: number;
+  /** On the first day of the start month: + owed to him, − he owes. */
+  opening: number;
+  /** Other ways his name was typed on old movements; the movements stay as they are. */
+  aliases: string[];
+}
+
+/** Partners only: the database gives it to nobody else (0079). */
+export interface PartnerSetup {
+  /** YYYY-MM: profit and drawings count from its first day. */
+  startMonth: string;
+  partners: PartnerShare[];
+}
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -988,6 +1007,10 @@ export interface AppState {
   fixedAssets: FixedAsset[];
   transfers: AccountTransfer[];
   capitalMovements: CapitalMovement[];
+  /** The profit split (0079): null = not entered yet (or not a partner), undefined = the database doesn't have it yet. */
+  partnerSetup?: PartnerSetup | null;
+  /** The partners' names, for the list on a drawing. */
+  partnerNames?: string[];
   inventory: InventoryItem[];
   /** Per-job items (glass types): kept apart so no stock count, shortage or reservation sees them (0064). */
   jobItems: InventoryItem[];

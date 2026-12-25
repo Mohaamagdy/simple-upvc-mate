@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Plus, Printer, RotateCcw, SendHorizontal, Sun, Wallet, X, Zap } from "lucide-react";
+import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Plus, Printer, RotateCcw, SendHorizontal, Sun, TrendingUp, Users, Wallet, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
@@ -28,9 +28,11 @@ import {
   addOrderMaterial,
   addSupplierPayment,
   addTransfer,
+  addCapitalMovement,
   advanceOrder,
   custodyAccountFor,
   deleteAdvance,
+  deleteCapitalMovement,
   deleteExpense,
   deleteObligation,
   deletePayment,
@@ -98,6 +100,10 @@ import { orderCost } from "@/lib/finance";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { LiquidityCard } from "@/components/LiquidityCard";
+import { AskCard, PartnerPdfButton } from "@/components/MoneyForecast";
+import { PartnerField } from "@/components/PartnerField";
+import { readAsk, type AskQuery } from "@/lib/money-ask";
+import { FC_T } from "@/lib/i18n-forecast";
 import { BriefCard, CloseCard, DocsCard, JobCostCard, ShareButton, UndoCard } from "@/components/MoneyBotExtras";
 import {
   findDoc,
@@ -176,6 +182,8 @@ type Msg = {
   docs?: { title: string; rows: DocRow[] };
   /** Month closing card for this month (YYYY-MM). */
   close?: string;
+  /** What is coming, and the partners' shares: the question only, answered from the data each time it is drawn. */
+  view?: AskQuery;
   /** A price-list edit ("في ليستة الجملة سعر الأبيض بقى 450"). */
   price?: PriceCardState;
   preview?: string;
@@ -212,6 +220,7 @@ const KINDS: MoneyKind[] = [
   "stage",
   "asset",
   "otherIncome",
+  "drawing",
 ];
 const newId = () => Math.random().toString(36).slice(2);
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
@@ -257,6 +266,7 @@ function MoneyBotPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const allowed = profile?.role === "partner" || profile?.role === "accountant";
   const ai = canUseAi(profile);
+  const isPartner = profile?.role === "partner";
 
   useEffect(() => {
     if (!key || loadedKey === key) return;
@@ -337,7 +347,8 @@ function MoneyBotPage() {
     if (q.q === "historyAmbiguous") return { id, from: "bot", text: `${tm("historyWhich")}\n${q.names.map((n) => `• ${n}`).join("\n")}` };
     if (q.q === "close") return { id, from: "bot", text: "", close: q.month };
     if (q.q === "jobCost") return { id, from: "bot", text: "", jobCost: { customerId: q.customerId, ambiguous: q.ambiguous } };
-    return { id, from: "bot", text: "", live: q.q };
+    if (q.q === "brief" || q.q === "shortages" || q.q === "waiting") return { id, from: "bot", text: "", live: q.q };
+    return { id, from: "bot", text: "", view: q };
   };
 
   const priceMsg = (edit: PriceEdit): Msg => ({ id: newId(), from: "bot", text: tm("pr_ready"), price: { edit, status: "open" } });
@@ -767,6 +778,9 @@ function MoneyBotPage() {
     let about: { id: string; draft: MoneyDraft; sure: boolean } | null = null;
     // Typed: understood here first, free. Only what is not understood goes to the AI.
     if (!recorded && !shot) {
+      // «لو اشتريت خامات بـ 100 ألف؟»: a question, before its amount is read as an operation or a price.
+      const ask = readAsk(body, s);
+      if (ask) return reply(queryMsg(ask), body);
       const pe = parsePriceEdit(body, quoteConfig(s.company));
       if (pe) return say(priceMsg(pe));
       if (typedSame(body) || typedFix(body)) return;
@@ -947,6 +961,10 @@ function MoneyBotPage() {
         result = fill(tm(d.amount > 0 ? "r_supplierAddOpening" : "r_supplierAdd"), { name: row.name, amount: fmtMoney(d.amount) });
         break;
       }
+      case "drawing":
+        undo = { t: "drawing", id: await addCapitalMovement({ accountId: d.accountId!, partnerName: d.person.trim(), direction: "out", amount: d.amount, date: d.date, note: d.note }) };
+        result = fill(tm("r_drawing"), { name: d.person.trim(), amount: fmtMoney(d.amount), account: name(st.accounts, d.accountId) });
+        break;
       case "expense":
         print = { doc: "expense", id: await addExpense({ date: d.date, category: d.category, amount: d.amount, description: d.note, accountId: d.accountId, orderId: d.orderId }) };
         result = fill(tm("r_expense"), { amount: fmtMoney(d.amount), category: d.category });
@@ -1254,6 +1272,11 @@ function MoneyBotPage() {
         case "advance":
           await deleteAdvance(r.id);
           break;
+        case "drawing":
+          await deleteCapitalMovement(r.id);
+          // As with a supplier: only partners delete, and the database refuses in silence.
+          if (getState().capitalMovements.some((x) => x.id === r.id)) throw new Error(tm("drawNoDelete"));
+          break;
         case "obligation":
           await deleteObligation(r.id);
           break;
@@ -1343,7 +1366,30 @@ function MoneyBotPage() {
     if (m.custody) return botRow(m.id, "custody", <CustodyCard snap={m.custody} tm={tm} />, false, true);
     if (m.prod) return botRow(m.id, "production", <ProductionCard r={m.prod.cur} prev={m.prod.prev} tm={tm} />, false, true);
     if (m.docs) return botRow(m.id, "docs", <DocsCard s={s} tm={tm} title={m.docs.title} rows={m.docs.rows} onPrint={printDoc} />, false, true);
-    if (m.close) return botRow(m.id, "close", <CloseCard s={s} tm={tm} month={m.close} />, false, true);
+    if (m.close)
+      return botRow(
+        m.id,
+        "close",
+        <CloseCard s={s} tm={tm} month={m.close} extra={isPartner && s.partnerSetup ? (month) => <PartnerPdfButton s={s} month={month} /> : undefined} />,
+        false,
+        true,
+      );
+    if (m.view)
+      return botRow(
+        m.id,
+        "view",
+        <AskCard
+          q={m.view}
+          s={s}
+          partner={isPartner}
+          onAsk={(q) => {
+            setMsgs((ms) => [...ms, { id: newId(), from: "bot", text: "", view: q }]);
+            scrollDown();
+          }}
+        />,
+        false,
+        true,
+      );
     if (m.undo) {
       const u = m.undo;
       return botRow(
@@ -1496,13 +1542,15 @@ function MoneyBotPage() {
     });
   };
 
-  const quick: { k: string; label: MoneyTKey; icon: ReactNode; text: MoneyTKey }[] = [
-    { k: "brief", label: "q_brief", icon: <Sun className="h-4 w-4 me-1" />, text: "q_briefText" },
-    { k: "position", label: "position", icon: <Landmark className="h-4 w-4 me-1" />, text: "position" },
-    { k: "production", label: "q_production", icon: <Factory className="h-4 w-4 me-1" />, text: "q_productionText" },
-    { k: "shortages", label: "q_shortages", icon: <PackageSearch className="h-4 w-4 me-1" />, text: "q_shortagesText" },
-    { k: "custody", label: "q_custody", icon: <ClipboardList className="h-4 w-4 me-1" />, text: "q_custodyText" },
-    { k: "close", label: "q_close", icon: <CalendarCheck className="h-4 w-4 me-1" />, text: "q_closeText" },
+  const quick: { k: string; label: string; icon: ReactNode; text: string }[] = [
+    { k: "brief", label: tm("q_brief"), icon: <Sun className="h-4 w-4 me-1" />, text: tm("q_briefText") },
+    { k: "position", label: tm("position"), icon: <Landmark className="h-4 w-4 me-1" />, text: tm("position") },
+    { k: "forecast", label: FC_T[lang].q_forecast, icon: <TrendingUp className="h-4 w-4 me-1" />, text: FC_T[lang].q_forecastText },
+    ...(isPartner ? [{ k: "partners", label: FC_T[lang].q_partners, icon: <Users className="h-4 w-4 me-1" />, text: FC_T[lang].q_partnersText }] : []),
+    { k: "production", label: tm("q_production"), icon: <Factory className="h-4 w-4 me-1" />, text: tm("q_productionText") },
+    { k: "shortages", label: tm("q_shortages"), icon: <PackageSearch className="h-4 w-4 me-1" />, text: tm("q_shortagesText") },
+    { k: "custody", label: tm("q_custody"), icon: <ClipboardList className="h-4 w-4 me-1" />, text: tm("q_custodyText") },
+    { k: "close", label: tm("q_close"), icon: <CalendarCheck className="h-4 w-4 me-1" />, text: tm("q_closeText") },
   ];
 
   return (
@@ -1546,8 +1594,8 @@ function MoneyBotPage() {
         <div className={BOT_COLUMN}>
         <div className="mb-2 flex gap-2 overflow-x-auto [scrollbar-width:none]">
           {quick.map((q) => (
-            <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} onClick={() => send(undefined, tm(q.text))}>
-              {q.icon} {tm(q.label)}
+            <Button key={q.k} type="button" variant="outline" size="sm" className="shrink-0 rounded-full" data-quick={q.k} onClick={() => send(undefined, q.text)}>
+              {q.icon} {q.label}
             </Button>
           ))}
           {shortcuts.map((sc) => (
@@ -1697,7 +1745,7 @@ function DraftCard({
               : name(s.employees, d.employeeId)
             : d.kind === "expense"
               ? d.category
-              : d.kind.startsWith("custody")
+              : d.kind.startsWith("custody") || d.kind === "drawing"
                 ? d.person
                 : d.kind === "obligationPay"
                   ? name(s.fixedObligations, d.obligationId)
@@ -1909,6 +1957,13 @@ function DraftCard({
           {tm("completedHint")}
           {order.total - order.paid > 0.005 ? ` ${tm("outstanding")}: ${fmtMoney(order.total - order.paid)}` : ""}
         </p>
+      )}
+
+      {d.kind === "drawing" && (
+        <Field label={tm("partner")}>
+          <PartnerField value={d.person} onChange={(person) => set({ person, ambiguous: undefined })} disabled={locked} choose={tm("choose")} className={fieldCls} />
+          <span className="block text-xs text-muted-foreground">{tm("drawHint")}</span>
+        </Field>
       )}
 
       {d.kind === "otherIncome" && (

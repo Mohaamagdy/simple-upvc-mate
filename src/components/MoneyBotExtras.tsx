@@ -3,7 +3,7 @@
  * documents found by number or by person, the undo confirmation and the
  * month closing. Kept out of the page file, which is long enough.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileSpreadsheet, MessageCircle, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -195,7 +195,7 @@ export function UndoCard({
   );
 }
 
-export function CloseCard({ s, tm, month: initial }: { s: AppState; tm: TM; month: string }) {
+export function CloseCard({ s, tm, month: initial, extra }: { s: AppState; tm: TM; month: string; extra?: (month: string) => ReactNode }) {
   const t = useT();
   const lang = useLang();
   const [month, setMonth] = useState(initial);
@@ -217,13 +217,14 @@ export function CloseCard({ s, tm, month: initial }: { s: AppState; tm: TM; mont
       {line(t("netMovement"), mc.totalIn - mc.totalOut, true)}
       {line(t("monthClosing"), mc.closingCash)}
       <p className="text-xs text-muted-foreground">{t("monthCloseHint")}</p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" data-close-print onClick={() => !printReport(mc.model, lang) && toast.error(t("popupBlocked"))}>
           <Printer className="h-4 w-4 me-1" /> {tm("print")}
         </Button>
         <Button size="sm" variant="outline" onClick={() => exportReportXlsx(mc.model, lang)}>
           <FileSpreadsheet className="h-4 w-4 me-1" /> {t("exportExcel")}
         </Button>
+        {extra?.(month)}
       </div>
     </div>
   );

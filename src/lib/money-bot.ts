@@ -11,6 +11,8 @@ import { addMonths, dueRows, liquidity, paidFor, thisMonth, type Liquidity } fro
 import { linePlan } from "./materials";
 import { forOthersProblem } from "./production";
 import { receivablesAging } from "./aging";
+import { readAsk, type AskQuery } from "./money-ask";
+import { partnerNames, splitNames } from "./partners";
 import { fillSupplier, readNewSupplier, saysNewSupplier, saysSupplier, similarSuppliers, withoutName, withoutOwed, type NewSupplier } from "./money-supplier";
 
 /**
@@ -39,6 +41,8 @@ export type MoneyKind =
   | "issue"
   | "asset"
   | "otherIncome"
+  /** A partner took money out for himself (capital_movements): never an expense, so the profit stays whole. */
+  | "drawing"
   /** A supplier we don't have yet; amount = his opening balance (money-supplier). */
   | "supplierAdd";
 /** completed = installed and handed over: revenue and the last payment fall due then. */
@@ -79,7 +83,7 @@ export interface MoneyDraft {
   oblKind: ObligationKind;
   dueDay: number;
   endMonth: string | null;
-  /** custody holder (a person's name) */
+  /** custody holder, or the partner on a drawing (a person's name) */
   person: string;
   adj: "bonus" | "deduction";
   /** salary: pay every employee still unpaid this month */
@@ -151,7 +155,9 @@ export type Query =
   /** قفلة الشهر */
   | { q: "close"; month: string }
   /** «تكلفة شغلانة أحمد»: what a customer's jobs cost so far, before labor (round 7). */
-  | { q: "jobCost"; customerId: string | null; ambiguous: string[] };
+  | { q: "jobCost"; customerId: string | null; ambiguous: string[] }
+  /** What is coming, and the partners' shares (money-ask). */
+  | AskQuery;
 
 export type Parsed =
   /** `then`: an operation said with a new supplier, that waits for him («… ودفعنا له 5000»). */
@@ -570,6 +576,21 @@ export function bareSupplier(text: string, amount: number, s: AppState): string[
   return found.map((x) => x.id);
 }
 
+/** «أحمد سحب 5000», «سحب شخصي 3000 لأحمد»: a partner's drawing. */
+const RE_DRAW = /(^|\s)[وف]?(سحب|سحبت|سحبوا|سحبنا|مسحوبات|مسحوب)(\s|$)/;
+const RE_PARTNER_WORD = /(شريك|شركا|شخصي|(^|\s)(ال)?ارباح(\s|$))/;
+/** Who drew, or null when it is not a drawing: money moved between our own accounts («سحبنا 5000 من البنك») names nobody. */
+function drawingOf(t: string, text: string, s: AppState): { person: string; ambiguous: string[] } | null {
+  if (!RE_DRAW.test(t) || RE_CUSTODY.test(t) || RE_ADVANCE.test(t)) return null;
+  const names = partnerNames(s).map((name) => ({ name }));
+  const m = matchNames(text, names, (x) => x.name);
+  if (m.length) return m.length === 1 ? { person: m[0].name, ambiguous: [] } : { person: "", ambiguous: m.map((x) => x.name) };
+  if (RE_PARTNER_WORD.test(t)) return { person: "", ambiguous: [] };
+  // No partner was ever named here: a drawing by someone who is none of ours is asked about on the card.
+  const known = [...s.employees, ...s.customers, ...s.suppliers];
+  return !names.length && /(^|\s)[وف]?(سحب|سحبت)(\s|$)/.test(t) && !matchNames(text, known, (x) => x.name).length && !/(^|\s)(من|الي|في)\s+(ال)?(بنك|خزنه|خزينه|محفظه|حساب|ماكينه)/.test(t) ? { person: "", ambiguous: [] } : null;
+}
+
 /** Scrap sold, or another income outside sales ("بعنا إسكراب بـ 3000 كاش"). */
 const RE_SCRAP = /(اسكراب|سكراب|اسكرب|خرده|scrap)/;
 const RE_OTHER_INCOME = /(اسكراب|سكراب|اسكرب|خرده|scrap|ايراد(ات)?\s+(اخر|اخري|تانيه|تاني)|دخل\s+(اخر|تاني))/;
@@ -748,6 +769,8 @@ function closeMonth(): string {
 
 /** Requests that are about saved movements, checked before any amount is read ("إيصال 15" is not 15 pounds). */
 function findSpecial(t: string, text: string, s: AppState): Query | null {
+  const ask = readAsk(text, s);
+  if (ask) return ask;
   const u = t.match(RE_UNDO);
   if (u && RE_UNDO_WHAT.test(u[2])) {
     const w = u[2];
@@ -765,6 +788,8 @@ function findSpecial(t: string, text: string, s: AppState): Query | null {
                 ? "advance"
                 : /مرتب/.test(w)
                   ? "salary"
+                  : /سحب/.test(w)
+                    ? "drawing"
                   : /التزام|قسط|ايجار/.test(w)
                     ? "obligation"
                     : null;
@@ -856,8 +881,10 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   const assetWord = amount >= ASSET_MIN_COST && has(t, RE_ASSET_WORD) && !has(t, RE_MONTHLY);
   const buysAsset = assetWord && has(t, RE_BUY) && !has(t, /(صيانه|تصليح|اصلاح|غيار)/);
   // Before the hint and the production words: «خلصنا تصنيع للغير» is not a job's stage.
+  const draw = !hint && amount > 0 ? drawingOf(t, text, s) : null;
   if (others) kind = "otherIncome";
   else if (hint) kind = hint;
+  else if (draw) kind = "drawing";
   else if (has(t, RE_END)) {
     kind = "stage";
     stage = "ready_for_installation";
@@ -925,6 +952,10 @@ export function parseMoney(text: string, s: AppState, hint?: MoneyKind | "positi
   const named = findMonth(text, "past");
 
   switch (kind) {
+    case "drawing":
+      d.person = draw?.person ?? "";
+      ambiguous.push(...(draw?.ambiguous ?? []));
+      break;
     case "supplier":
       d.supplierId = supplier.id;
       ambiguous.push(...supplier.ambiguous);
@@ -1211,7 +1242,8 @@ export type Missing =
   | "forOthersBoth"
   | "forOthersDate"
   | "supName"
-  | "supSame";
+  | "supSame"
+  | "partner";
 
 const NO_MONEY: MoneyKind[] = ["stage", "materials", "issue", "salary", "payrollAdj", "obligationAdd", "asset", "supplierAdd"];
 
@@ -1304,6 +1336,14 @@ export function fillDraft(d: MoneyDraft, text: string, s: AppState, heardAmount 
       changed = true;
     }
   }
+  if (missing.has("partner")) {
+    const m = matchNames(text, partnerNames(s).map((name) => ({ name })), (x) => x.name);
+    if (m.length === 1) {
+      out.person = m[0].name;
+      out.ambiguous = undefined;
+      changed = true;
+    }
+  }
   if (missing.has("category")) {
     const c = s.expenseCategories.find((x) => x && t.includes(norm(x)));
     if (c) {
@@ -1385,6 +1425,10 @@ export function draftProblems(d: MoneyDraft, s: AppState): Missing[] {
   if (d.kind === "otherIncome" && d.oiKind === "for_others") {
     const p = forOthersProblem(d);
     if (p) out.push(p);
+  }
+  if (d.kind === "drawing") {
+    const names = splitNames(s);
+    if (!d.person.trim() || (names.length > 0 && !names.includes(d.person))) out.push("partner");
   }
   if (d.kind === "obligationPay" && !d.obligationId) out.push("obligation");
   if (d.kind === "obligationAdd" && !d.oblName.trim()) out.push("oblName");

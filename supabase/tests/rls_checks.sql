@@ -42,6 +42,9 @@ begin
   insert into public.orders (customer_id, date, status, total) values (c_own, current_date, 'approved', 1000) returning id into o_appr;
   insert into public.orders (customer_id, date, status, total) values (c_other, current_date, 'approved', 1000) returning id into o_other;
 
+  -- The partners' split (0079): kept as it is where one is entered, a test one otherwise.
+  insert into public.partner_setup (id, start_month, partners) values (1, '2026-01', '[{"id":"x","name":"RLS","share":100,"opening":0,"aliases":[]}]') on conflict (id) do nothing;
+
   -- ===================== SALES =====================
   perform set_config('request.jwt.claims', json_build_object('sub', s, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
@@ -56,6 +59,7 @@ begin
   select count(*) into n from public.accounts; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales sees accounts; '; end if;
   select count(*) into n from public.expenses; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales sees expenses; '; end if;
   select count(*) into n from public.audit_log; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales sees audit log; '; end if;
+  select (select count(*) from public.partner_setup) + (select count(*) from public.partner_names()) into n; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales sees the partners split; '; end if;
   select count(*) into n from public.cash_counts; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL sales sees cash counts; '; end if;
 
   insert into public.customers (name, customer_no) values ('RLS-SALES-NEW', 1) returning customer_no into num;
@@ -172,6 +176,10 @@ begin
   delete from public.payments where id = pay; get diagnostics n = row_count;
   if n = 0 then ok := ok + 1; else bad := bad || 'FAIL accountant deleted a payment; '; end if;
   select count(*) into n from public.audit_log; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL accountant reads audit log; '; end if;
+  select count(*) into n from public.partner_setup; if n = 0 then ok := ok + 1; else bad := bad || 'FAIL accountant reads the partners split; '; end if;
+  select count(*) into n from public.partner_names(); if n > 0 then ok := ok + 1; else bad := bad || 'FAIL accountant gets no partner names; '; end if;
+  update public.partner_setup set start_month = '2025-01'; get diagnostics n = row_count;
+  if n = 0 then ok := ok + 1; else bad := bad || 'FAIL accountant changed the partners split; '; end if;
   execute 'reset role';
 
   -- ---------- put the counters back ----------

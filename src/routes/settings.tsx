@@ -18,6 +18,7 @@ import { confirmDialog } from "@/lib/confirm";
 import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
 import { AuditLogCard } from "@/components/AuditLog";
+import { PartnerSetupCard } from "@/components/PartnerSetupCard";
 import { RowMenu } from "@/components/RowMenu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +68,7 @@ function Settings() {
           kind="inventory"
         />
         {/* Partners only — the database refuses anyone else anyway (0020). */}
+        {profile?.role === "partner" && <PartnerSetupCard />}
         {profile?.role === "partner" && <AuditLogCard />}
       </div>
     </div>

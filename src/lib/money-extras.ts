@@ -37,7 +37,8 @@ export type UndoRef =
   /** paid = rows that existed and were marked paid; created = rows the card added. */
   | { t: "salary"; paid: string[]; created: string[] }
   | { t: "purchase"; id: string; payments: string[] }
-  | { t: "supplier"; id: string };
+  | { t: "supplier"; id: string }
+  | { t: "drawing"; id: string };
 
 export interface UndoEntry {
   /** The chat message (card) it came from. */
@@ -88,6 +89,8 @@ export function undoStillThere(s: AppState, r: UndoRef): boolean {
       return s.purchases.some((x) => x.id === r.id);
     case "supplier":
       return s.suppliers.some((x) => x.id === r.id);
+    case "drawing":
+      return s.capitalMovements.some((x) => x.id === r.id);
   }
 }
 
@@ -98,6 +101,7 @@ export const UNDO_FAMILY: Record<string, MoneyKind[]> = {
   supplier: ["supplier", "purchase", "supplierAdd"],
   custody: ["custodyOut", "custodyBack", "custodySpend"],
   advance: ["advance"],
+  drawing: ["drawing"],
   salary: ["salary"],
   purchase: ["purchase"],
   obligation: ["obligationAdd", "obligationPay"],

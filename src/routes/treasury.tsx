@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Pencil, Plus, Printer, Trash2, Wallet } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { getState, useStore } from "@/lib/store";
 import {
   addAccount,
   addCapitalMovement,
@@ -28,6 +28,8 @@ import {
 } from "@/lib/treasury";
 import type { Account, AccountKind } from "@/lib/types";
 import { AccountSelect } from "@/components/AccountSelect";
+import { splitNames } from "@/lib/partners";
+import { PartnerField } from "@/components/PartnerField";
 import { CashCountDialog, CashCountHistory, LastCount } from "@/components/CashCount";
 import { AccountStatementDialog, KIND_LABEL } from "@/components/AccountStatement";
 import { EmptyState, PageHeader, StatCard } from "@/components/ui-bits";
@@ -636,6 +638,11 @@ function CapitalDialog({
       toast.error(t("chooseAccount"));
       return;
     }
+    // Once the split is entered, a movement with no partner would come off nobody's share.
+    if (splitNames(getState()).length && !partnerName) {
+      toast.error(t("partner"));
+      return;
+    }
     try {
       await addCapitalMovement({
         accountId,
@@ -680,9 +687,11 @@ function CapitalDialog({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>{t("partner")}</Label>
-              <Input
+              <PartnerField
                 value={partnerName}
-                onChange={(e) => setPartnerName(e.target.value)}
+                onChange={setPartnerName}
+                choose={t("partner")}
+                className="flex h-10 w-full rounded-md border border-input bg-field px-3 py-2 text-sm focus:bg-card"
               />
             </div>
             <div>

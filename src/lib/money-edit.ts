@@ -16,6 +16,7 @@ import {
   type Parsed,
 } from "./money-bot";
 import { applySupplier, supplierFields, type SupplierFields } from "./money-supplier";
+import { partnerNames } from "./partners";
 import { latinDigits } from "./quote-ai";
 import { addDaysISO, fmtDate, fmtMoney, todayISO } from "./format";
 import { MONEY_T, type MoneyTKey } from "./i18n-money";
@@ -118,6 +119,7 @@ const KIND_WORDS: [RegExp, MoneyKind[]][] = [
   [/^(دفعنا|دفعت|سددنا|سداد|حولنا)$/, ["supplier", "expense", "obligationPay"]],
   [/^(عهده|عهدته)$/, ["custodyOut", "custodySpend", "custodyBack"]],
   [/^(فاتوره)$/, ["purchase"]],
+  [/^(سحب|سحبت|مسحوبات)$/, ["drawing"]],
 ];
 
 type Named = { id: string; name: string };
@@ -142,11 +144,13 @@ function partiesOf(d: MoneyDraft, s: AppState): Named[] {
     case "custodySpend":
     case "custodyBack":
       return custodyPeople(s).map((n) => ({ id: n, name: n }));
+    case "drawing":
+      return partnerNames(s).map((n) => ({ id: n, name: n }));
     default:
       return [];
   }
 }
-const partyNow = (d: MoneyDraft) => (d.kind.startsWith("custody") ? d.person : d.kind === "supplier" || d.kind === "purchase" || d.kind === "asset" ? d.supplierId : d.kind === "advance" || d.kind === "salary" ? d.employeeId : d.customerId) || null;
+const partyNow = (d: MoneyDraft) => (d.kind.startsWith("custody") || d.kind === "drawing" ? d.person : d.kind === "supplier" || d.kind === "purchase" || d.kind === "asset" ? d.supplierId : d.kind === "advance" || d.kind === "salary" ? d.employeeId : d.customerId) || null;
 
 /** The longest run of words from `i` that is a name on the list. Several names fit: null, with its length. */
 function nameAt(w: string[], i: number, list: Named[]): { id: string | null; len: number } | null {
@@ -465,7 +469,7 @@ export function applyFix(d: MoneyDraft, f: CardFix, s: AppState): MoneyDraft | n
     out.orderId = orderId;
   }
   if (f.party) {
-    if (d.kind.startsWith("custody")) out = { ...out, person: f.party, ambiguous: undefined };
+    if (d.kind.startsWith("custody") || d.kind === "drawing") out = { ...out, person: f.party, ambiguous: undefined };
     else if (d.kind === "supplier" || d.kind === "purchase" || d.kind === "asset") out = { ...out, supplierId: f.party, ambiguous: undefined };
     else if (d.kind === "advance" || d.kind === "salary") out = { ...out, employeeId: f.party, ambiguous: undefined };
     else if (d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue") out = withCustomer(out, f.party, s);
@@ -625,7 +629,8 @@ export function describeFix(a: MoneyDraft, b: MoneyDraft, s: AppState, lang: "ar
     ["customer", (d) => name(s.customers, d.customerId)],
     ["supplier", (d) => name(s.suppliers, d.supplierId)],
     ["employee", (d) => name(s.employees, d.employeeId)],
-    ["person", (d) => d.person],
+    ["person", (d) => (d.kind === "drawing" ? "" : d.person)],
+    ["partner", (d) => (d.kind === "drawing" ? d.person : "")],
     ["order", (d) => (d.prepay ? tm("prepayOption") : (s.orders.find((o) => o.id === d.orderId)?.number ?? ""))],
     ["months", (d) => (d.kind === "advance" ? String(d.months) : "")],
     // The correction's own words under the note are not a change to show.

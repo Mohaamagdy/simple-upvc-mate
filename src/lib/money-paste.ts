@@ -307,7 +307,7 @@ export function dated(p: Parsed, part: Part): Parsed {
 // ---------- a photo and its text are one operation ----------
 
 /** Money in or out of the workshop, on one card with one amount. */
-const MONEY_KINDS: MoneyKind[] = ["collect", "otherIncome", "supplier", "advance", "expense", "custodyOut", "custodyBack", "obligationPay"];
+const MONEY_KINDS: MoneyKind[] = ["collect", "otherIncome", "supplier", "advance", "expense", "custodyOut", "custodyBack", "obligationPay", "drawing"];
 
 /** A card in the chat, as the pairing needs it. */
 export interface PairCard {
@@ -443,6 +443,7 @@ export function alreadySaved(d: MoneyDraft, s: AppState, anyKind = false): strin
   }
   if (d.kind === "advance" || anyKind) add(s.advances.filter((a) => anyKind || a.employeeId === d.employeeId));
   if (d.kind === "otherIncome" || anyKind) add(s.otherIncome.filter((o) => anyKind || o.kind === d.oiKind));
+  if (d.kind === "drawing") add(s.capitalMovements.filter((c) => c.direction === "out" && c.partnerName.trim() === d.person.trim()));
   if (d.kind === "expense") add(s.expenses.filter((e) => e.category === d.category), 0);
   return hits.sort().pop() ?? null;
 }
