@@ -118,6 +118,7 @@ export function partnerReport(s: AppState, month: string, lang: "ar" | "en"): Re
             [t("sl_low", { date: fmtDate(limit.low.date) }), limit.low.amount],
             [t("sl_reserve"), -limit.reserve],
             ...(limit.laterMaterials > 0 ? [[t("sl_later"), -limit.laterMaterials] as [string, number]] : []),
+            ...(limit.estimate > 0 ? [[t("sl_estimate"), -limit.estimate] as [string, number]] : []),
             [t("sl_room"), limit.cashRoom],
             [t("sl_amount"), limit.amount],
             ...(limit.amount > 0 ? limit.parts.map((p) => [p.partner.name, p.amount] as [string, number]) : []),

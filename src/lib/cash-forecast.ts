@@ -24,6 +24,10 @@ import { addDaysISO, cairoDay, todayISO } from "./format";
  * again (their bill is in what we owe), an advance to a supplier or from a
  * customer lowers what is left, an advance installment lowers the salary, and
  * an expense of a kind that is a fixed obligation is not in the average.
+ *
+ * A job with no material cost entered has only an estimate (the customer's
+ * money not spent on it yet). It is not in the weeks or the shortfall: it is
+ * given on its own, and held back from what the partners can share out.
  */
 
 export const FORECAST_WEEKS = 8;
@@ -45,8 +49,6 @@ export interface CashEvent {
   month?: string;
   supplierId?: string;
   orderId?: string;
-  /** Materials nobody priced: the customer's money not spent yet stands for them. */
-  estimate?: boolean;
 }
 
 export interface CashWeek {
@@ -100,8 +102,10 @@ export interface CashForecast {
   /** Delivered after the 8 weeks: what comes then, and the materials bought then. */
   laterIn: number;
   laterMaterials: number;
-  /** No expected material cost entered: `amount` was held for them from the customer's money (0 = nothing). */
+  /** No expected material cost entered: `amount` = the customer's money not spent on it yet (0 = nothing). Not in the weeks. */
   unpriced: JobNote[];
+  /** All of `unpriced`, and the lowest cash if every bit of it is spent when its materials are bought. */
+  estimate: { total: number; low: number };
   /** The materials file has lines with no price: the job's cost is short by them. */
   partlyPriced: JobNote[];
   running: { perMonth: number; months: number; days: number } | null;
@@ -284,24 +288,29 @@ export function forecast(s: AppState, extra: ExtraMove[] = [], today = todayISO(
   const buy = materialsToBuy(s, jobs.filter((o) => !isMade(o)));
   const unpriced: JobNote[] = [];
   const partlyPriced: JobNote[] = [];
+  const estimates: CashEvent[] = [];
   let laterMaterials = 0;
   for (const o of jobs) {
     const m = buy.get(o.id);
     if (!m) continue;
-    let amount = m.buy;
-    if (!m.known) {
-      // Nobody entered what it will cost: the part of his money not spent on it yet is not free.
-      amount = r2(Math.max(0, o.paid - orderCost(s, o.id).spent));
-      unpriced.push({ orderId: o.id, label: jobName(s, o), amount });
-    } else if (m.partly) partlyPriced.push({ orderId: o.id, label: jobName(s, o), amount });
+    const label = jobName(s, o);
     const date = on(o.expectedDate ? addDaysISO(o.expectedDate, -MATERIALS_LEAD_DAYS) : today);
-    if (date > until) laterMaterials += amount;
-    else push({ date, kind: "materials", amount: -amount, label: jobName(s, o), orderId: o.id, ...(m.known ? {} : { estimate: true }) });
+    if (!m.known) {
+      // Nobody entered what it will cost: the part of his money not spent on it yet is not free, but it is no more than a guess.
+      const amount = r2(Math.max(0, o.paid - orderCost(s, o.id).spent));
+      unpriced.push({ orderId: o.id, label, amount });
+      if (date <= until) estimates.push({ date, kind: "materials", amount: -amount, label, orderId: o.id });
+      continue;
+    }
+    if (m.partly) partlyPriced.push({ orderId: o.id, label, amount: m.buy });
+    if (date > until) laterMaterials += m.buy;
+    else push({ date, kind: "materials", amount: -m.buy, label, orderId: o.id });
   }
 
   // ---- out: suppliers ----
+  // All of his bills together: what was overpaid on one comes off the others.
   const owed = new Map<string, number>();
-  for (const p of s.purchases) if (p.total - p.paid > EPS) owed.set(p.supplierId, (owed.get(p.supplierId) ?? 0) + p.total - p.paid);
+  for (const p of s.purchases) owed.set(p.supplierId, (owed.get(p.supplierId) ?? 0) + p.total - p.paid);
   for (const [supplierId, amount] of owed) {
     const left = amount - Math.max(0, supplierAdvanceLeft(s, supplierId));
     push({ date: today, kind: "supplier", amount: -Math.max(0, left), label: s.suppliers.find((x) => x.id === supplierId)?.name.trim() ?? "—", supplierId });
@@ -355,6 +364,7 @@ export function forecast(s: AppState, extra: ExtraMove[] = [], today = todayISO(
     laterIn: r2(laterIn),
     laterMaterials: r2(laterMaterials),
     unpriced,
+    estimate: { total: r2(all(unpriced)), low: walk(cash, [...events, ...estimates], today).low.amount },
     partlyPriced,
     running,
     payDay,

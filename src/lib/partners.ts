@@ -224,6 +224,8 @@ export interface SafeLimit {
   low: CashForecast["low"];
   reserve: number;
   laterMaterials: number;
+  /** Customers' money on jobs with no material cost entered: kept for their materials. */
+  estimate: number;
   cashRoom: number;
   /** The amount split so that what stays owed to each follows his percent. */
   parts: { partner: PartnerShare; amount: number }[];
@@ -232,13 +234,14 @@ export interface SafeLimit {
 
 /**
  * The lower of two: the profit nobody took yet, and the lowest cash of the next
- * 8 weeks after keeping one month of fixed costs and the materials of jobs
- * delivered later still.
+ * 8 weeks after keeping one month of fixed costs, the materials of jobs
+ * delivered later still, and the estimate for the jobs nobody priced (it is not
+ * in the forecast's own numbers).
  */
 export function safeLimit(s: AppState, shares: PartnerShares, f = forecast(s)): SafeLimit {
   const reserve = r2(liquidity(s, f.today.slice(0, 7)).monthlyFixed);
-  const cashRoom = r2(f.low.amount - reserve - f.laterMaterials);
-  const base = { undistributed: shares.undistributed, low: f.low, reserve, laterMaterials: f.laterMaterials, cashRoom, forecast: f };
+  const cashRoom = r2(f.low.amount - reserve - f.laterMaterials - f.estimate.total);
+  const base = { undistributed: shares.undistributed, low: f.low, reserve, laterMaterials: f.laterMaterials, estimate: f.estimate.total, cashRoom, forecast: f };
   // With no rent and no salaries entered nothing would be kept back: a number here would be a trap.
   if (!(reserve > 0)) return { ...base, amount: null, blocked: "fixed", by: null, parts: [] };
   const amount = r2(Math.max(0, Math.min(shares.undistributed, cashRoom)));

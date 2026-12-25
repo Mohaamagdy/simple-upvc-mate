@@ -50,7 +50,7 @@ function Part({ title, children, k }: { title: ReactNode; children: ReactNode; k
 }
 
 const eventName = (e: CashEvent, f: Fc) =>
-  f(e.kind === "materials" && e.estimate ? "k_materialsEst" : `k_${e.kind}`, { name: e.label, month: e.month ?? "" });
+  f(`k_${e.kind}`, { name: e.label, month: e.month ?? "" });
 
 const names = (list: JobNote[], n = 5) => `${list.slice(0, n).map((x) => x.label).join("، ")}${list.length > n ? ` +${list.length - n}` : ""}`;
 
@@ -61,7 +61,7 @@ function Missing({ c, f }: { c: CashForecast; f: Fc }) {
   const lines: string[] = [
     ...(c.undated.length ? [`${f("fc_undated", { amount: sum(c.undated) })} ${names(c.undated)}`] : []),
     ...(c.overdue.length ? [`${f("fc_overdue", { amount: sum(c.overdue) })} ${names(c.overdue)}`] : []),
-    ...(c.unpriced.length ? [`${f("fc_unpriced", { amount: sum(c.unpriced) })} ${names(c.unpriced)}.${bare ? ` ${f("fc_unpricedZero", { n: bare })}` : ""}`] : []),
+    ...(c.unpriced.length ? [`${f("fc_unpriced")} ${names(c.unpriced)}.${bare ? ` ${f("fc_unpricedZero", { n: bare })}` : ""}`] : []),
     ...(c.partlyPriced.length ? [`${f("fc_partly")} ${names(c.partlyPriced)}`] : []),
     ...(c.noObligations ? [f("fc_noObl")] : []),
     ...(c.noEmployees ? [f("fc_noEmp")] : []),
@@ -136,12 +136,37 @@ function Headline({ c, f }: { c: CashForecast; f: Fc }) {
   );
 }
 
+/** Materials nobody priced: an estimate, so on its own and in none of the numbers above it. */
+function Estimate({ c, f, list }: { c: CashForecast; f: Fc; list?: boolean }) {
+  const { total, low } = c.estimate;
+  if (!(total > 0)) return null;
+  return (
+    <div className="space-y-1 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" data-estimate={total}>
+      <p className="font-semibold">{f("es_title", { amount: fmtMoney(total) })}</p>
+      <p>{f("es_what")}</p>
+      <p>{low < 0 ? f("es_gap", { amount: fmtMoney(-low) }) : f("es_low", { low: fmtMoney(low) })}</p>
+      {list && (
+        <details>
+          <summary className="cursor-pointer">{f("es_jobs")}</summary>
+          {c.unpriced
+            .filter((x) => x.amount > 0)
+            .sort((a, b) => b.amount - a.amount)
+            .map((x) => (
+              <Row key={x.orderId} label={x.label} value={fmtMoney(x.amount)} />
+            ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function ForecastCard({ s, f, onAsk }: { s: AppState; f: Fc; onAsk: (q: AskQuery) => void }) {
   const c = useMemo(() => forecast(s), [s]);
   return (
     <div className={box} data-ask="forecast">
       <div className="font-semibold">{f("fc_title")}</div>
       <Headline c={c} f={f} />
+      <Estimate c={c} f={f} list />
       <div>
         <Row label={f("fc_cash")} value={fmtMoney(c.cash)} strong k="cash" />
         {c.custody > 0 && <p className={small}>{f("fc_custody", { amount: fmtMoney(c.custody) })}</p>}
@@ -236,7 +261,8 @@ function WhatIfCard({ s, f, q, partner }: { s: AppState; f: Fc; q: Extract<AskQu
           </tr>
         </tbody>
       </table>
-      {q.dir === "out" && /(خامات|زجاج|قطاع|بروفايل|اكسسوار|حديد|بضاعه)/.test(q.label) && <p className={small}>{f("wi_materials")}</p>}
+      <Estimate c={b} f={f} />
+      {q.dir === "out" && b.events.some((e) => e.kind === "materials") && /(خامات|زجاج|قطاع|بروفايل|اكسسوار|حديد|بضاعه)/.test(q.label) && <p className={small}>{f("wi_materials")}</p>}
       <p className={small}>{f("wi_nothing")}</p>
       {/* Cash that can take it is not profit that may be shared out: the limit answers that. */}
       {q.dir === "out" && /(وزع|ارباح|سحب|شركا)/.test(q.label) && (
@@ -257,9 +283,10 @@ function GapCard({ s, f }: { s: AppState; f: Fc }) {
   const g = useMemo(() => gapPlan(c), [c]);
   if (!g)
     return (
-      <p className={good} data-ask="gapPlan-none">
-        {f("gp_none", { low: fmtMoney(c.low.amount), date: fmtDate(c.low.date) })}
-      </p>
+      <div className={box} data-ask="gapPlan-none">
+        <p className={good}>{f("gp_none", { low: fmtMoney(c.low.amount), date: fmtDate(c.low.date) })}</p>
+        <Estimate c={c} f={f} />
+      </div>
     );
   const text = (d: DueCustomer) =>
     f("wa_text", { name: d.name, amount: fmtMoney(d.amount), orders: d.orders.map((no) => f("wa_order", { no })).join("، "), brand: brandName("ar") });
@@ -267,6 +294,7 @@ function GapCard({ s, f }: { s: AppState; f: Fc }) {
     <div className={box} data-ask="gapPlan">
       <div className="font-semibold">{f("gp_title")}</div>
       <p className={bad}>{f("gp_need", { amount: fmtMoney(g.need), date: fmtDate(c.low.date) })}</p>
+      <Estimate c={c} f={f} />
       <Part title={f("gp_collect")} k="collect">
         {g.collect.length ? (
           <>
@@ -478,6 +506,7 @@ function Safe({ s, f }: { s: AppState; f: Fc }) {
           <Row label={f("sl_low", { date: fmtDate(l.low.date) })} value={fmtMoney(l.low.amount)} />
           <Row label={f("sl_reserve")} value={fmtMoney(-l.reserve)} />
           {l.laterMaterials > 0 && <Row label={f("sl_later")} value={fmtMoney(-l.laterMaterials)} />}
+          {l.estimate > 0 && <Row label={f("sl_estimate")} value={fmtMoney(-l.estimate)} />}
           <Row label={f("sl_room")} value={fmtMoney(l.cashRoom)} strong />
           {l.amount > 0 && (
             <div className="pt-1" data-safe-split>
