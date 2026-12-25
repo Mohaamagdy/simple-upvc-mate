@@ -2,6 +2,7 @@ import type { AppState, Customer, CustomerActivity, NextActionType } from "./typ
 import { agendaOf } from "./sales-bot";
 import { lateParts } from "./aging";
 import { quoteConfig } from "./quote";
+import { supplierNet } from "./finance";
 
 /**
  * The quick examples a new chat offers, taken from the real work: the
@@ -67,9 +68,10 @@ export function moneySuggestions(s: AppState, today = new Date()): string[] {
     out.push(`بدأنا تصنيع عميل ${who}`);
   }
 
-  // The biggest supplier bill still unpaid.
+  // The biggest supplier bill still unpaid, and no more than he is owed over all of them.
+  const net = supplierNet(s);
   const bill = s.purchases
-    .map((p) => ({ p, left: p.total - p.paid }))
+    .map((p) => ({ p, left: Math.min(p.total - p.paid, net.get(p.supplierId) ?? 0) }))
     .filter((x) => x.left >= 1)
     .sort((a, b) => b.left - a.left)[0];
   const sup = bill && s.suppliers.find((x) => x.id === bill.p.supplierId)?.name.trim();

@@ -1,5 +1,5 @@
 import type { AppState, FixedObligation } from "./types";
-import { isOpen } from "./finance";
+import { isOpen, suppliersOwed } from "./finance";
 import { accountBalances } from "./treasury";
 import { payrollNet, suggestedAdvanceDeduction } from "./advances";
 import { monthISO } from "./format";
@@ -103,7 +103,7 @@ export function liquidity(s: AppState, month = thisMonth()): Liquidity {
   const rows = dueRows(s, month).filter((r) => r.left > 0.005);
   const obligationsLeft = rows.reduce((a, r) => a + r.left, 0);
   const sal = salariesLeft(s, month);
-  const payables = s.purchases.reduce((a, p) => a + Math.max(0, p.total - p.paid), 0);
+  const payables = suppliersOwed(s);
   const needed = obligationsLeft + sal + payables;
   const next = addMonths(month, 1);
   const fixedOf = (m: string) => s.fixedObligations.filter((o) => isDueIn(o, m)).reduce((a, o) => a + o.amount, 0) + baseSalaries(s);

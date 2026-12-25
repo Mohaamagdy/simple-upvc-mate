@@ -1,4 +1,5 @@
 import { THOUSAND, WEAK_FIRST, blankDraft, findAmount, isTrade, matchParty, norm, openPurchases, parseMoney, variants, words, type MoneyDraft } from "./money-bot";
+import { supplierOwed } from "./finance";
 import { latinDigits, normalizeMobile } from "./quote-ai";
 import type { AppState, Supplier, SupplierKind } from "./types";
 
@@ -514,7 +515,7 @@ export function similarSuppliers(d: MoneyDraft, s: AppState): Similar[] {
     .filter((x) => x.id !== d.supplierId && !n.notSame.includes(x.id))
     .map((x) => ({ x, h: hit(x) }))
     .filter(({ h }) => h.phone || h.name)
-    .map(({ x, h }) => ({ id: x.id, name: x.name.trim(), phone: x.phone ?? "", byPhone: h.phone, owed: openPurchases(s, x.id).reduce((a, p) => a + p.total - p.paid, 0) }))
+    .map(({ x, h }) => ({ id: x.id, name: x.name.trim(), phone: x.phone ?? "", byPhone: h.phone, owed: supplierOwed(s, x.id) }))
     .sort((a, b) => Number(b.byPhone) - Number(a.byPhone))
     .slice(0, 4);
 }

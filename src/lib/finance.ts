@@ -359,6 +359,29 @@ export function stockLoss(s: AppState, p: Period): number {
     .reduce((total, st) => total - stocktakeVariance(st).valueDiff, 0);
 }
 
+// ---------- what we owe suppliers ----------
+
+/** Each supplier's bills together, less what was paid on them: below zero = he was paid more than all of them. */
+export function supplierNet(s: Pick<AppState, "purchases">): Map<string, number> {
+  const net = new Map<string, number>();
+  for (const p of s.purchases) net.set(p.supplierId, (net.get(p.supplierId) ?? 0) + p.total - p.paid);
+  // Halves of a piaster left by adding decimals are not a debt.
+  for (const [id, x] of net) net.set(id, Math.round(x * 100) / 100);
+  return net;
+}
+
+/**
+ * What we owe suppliers. What one of them was overpaid on a bill comes off his
+ * other bills, and never off what another supplier is owed.
+ */
+export const suppliersOwed = (s: Pick<AppState, "purchases">) => [...supplierNet(s).values()].reduce((a, x) => a + Math.max(0, x), 0);
+
+/** Paid to suppliers over all of their bills: ours, with them. */
+export const suppliersOverpaid = (s: Pick<AppState, "purchases">) => [...supplierNet(s).values()].reduce((a, x) => a + Math.max(0, -x), 0);
+
+/** What one supplier is still owed. */
+export const supplierOwed = (s: Pick<AppState, "purchases">, supplierId: string) => Math.max(0, supplierNet(s).get(supplierId) ?? 0);
+
 // ---------- what the business is worth right now ----------
 
 export interface Equity {
@@ -372,7 +395,7 @@ export interface Equity {
   /** Contract value of jobs signed and not delivered yet (information, not on the balance). */
   backlog: number;
   employeeAdvances: number; // advances employees still owe (0033)
-  /** Paid to suppliers before their invoice and not applied yet (0072): owed to us in goods. */
+  /** Paid to suppliers before their invoice and not applied yet (0072), or over all of their bills: owed to us in goods. */
   supplierAdvances: number;
   /** Machines, vehicles, tools at book value (0050). */
   fixedAssets: number;
@@ -408,7 +431,7 @@ export function equitySnapshot(s: AppState): Equity {
     (a, o) => a + (isEarned(o) ? Math.max(0, o.paid - o.total) : Math.max(0, o.paid)),
     0,
   ) + Math.max(0, unappliedIn);
-  const supplierAdvances = Math.max(
+  const supplierAdvances = suppliersOverpaid(s) + Math.max(
     0,
     s.supplierPayments.filter((p) => !p.purchaseId).reduce((a, p) => a + p.amount, 0) -
       (s.supplierPaymentAllocations ?? []).reduce((a, x) => a + x.amount, 0),
@@ -416,10 +439,7 @@ export function equitySnapshot(s: AppState): Equity {
   const wip = workInProgress(s);
   const backlog = s.orders.filter(isOpen).reduce((a, o) => a + o.total, 0);
 
-  const payables = s.purchases.reduce(
-    (a, p) => a + Math.max(0, p.total - p.paid),
-    0,
-  );
+  const payables = suppliersOwed(s);
 
   // Net of the advance installment: that part is settled, not owed.
   const unpaidSalaries = s.payroll
@@ -658,7 +678,7 @@ export function cashForecast(s: AppState): Forecast {
   // Money already owed out: bills not paid yet and salaries not paid yet.
   // A bill bought for a job already lowered that job's materialToSpend, and the
   // cash has not left yet, so taking it here is not counting it twice.
-  const suppliersDue = s.purchases.reduce((a, p) => a + Math.max(0, p.total - p.paid), 0);
+  const suppliersDue = suppliersOwed(s);
   const salariesDue = s.payroll.filter((r) => !r.paidAt).reduce((a, r) => a + Math.max(0, payrollNet(r)), 0);
   const netExpected = toCollect - materialToSpend - suppliersDue - salariesDue;
 

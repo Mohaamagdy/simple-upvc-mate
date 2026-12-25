@@ -67,7 +67,6 @@ import {
   norm,
   materialOrders,
   materialsPlan,
-  openPurchases,
   orderLabel,
   owingOrders,
   parseMoney,
@@ -96,7 +95,7 @@ import type { AssetCategory } from "@/lib/types";
 import { orderText, shortages, waitingWithStock } from "@/lib/materials";
 import { BAR, GENERAL, barMetres, fmtQty, forJob, isBar, itemLabel, jobProfiles, otherProfile, suggestCode, wholeFor } from "@/lib/stock";
 import { productionReport, type ProductionReport } from "@/lib/production";
-import { orderCost } from "@/lib/finance";
+import { orderCost, supplierOwed } from "@/lib/finance";
 import { AI_ERR, VoiceButton } from "@/components/QuoteAiImport";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { LiquidityCard } from "@/components/LiquidityCard";
@@ -991,7 +990,7 @@ function MoneyBotPage() {
           t: "supplierPayments",
           ids: [...getState().supplierPayments, ...getState().pendingSupplierPayments].filter((x) => x.batchId === batchId).map((x) => x.id),
         };
-        const left = openPurchases(getState(), d.supplierId!).reduce((a, p) => a + p.total - p.paid, 0);
+        const left = supplierOwed(getState(), d.supplierId!);
         result = fill(tm("r_supplier"), { amount: fmtMoney(d.amount), name: name(st.suppliers, d.supplierId), left: fmtMoney(left) });
         break;
       }
@@ -1801,7 +1800,7 @@ function DraftCard({
   const accounts = s.accounts.filter((a) => a.active && a.kind !== "custody");
   const newName = wantsSupplier(d) ? (supplierFor(d, s).sup?.name ?? "") : "";
   const alloc = d.kind === "supplier" && d.supplierId && !d.prepay ? allocate(s, d.supplierId, d.amount) : null;
-  const owed = d.kind === "supplier" && d.supplierId ? openPurchases(s, d.supplierId).reduce((a, p) => a + p.total - p.paid, 0) : 0;
+  const owed = d.kind === "supplier" && d.supplierId ? supplierOwed(s, d.supplierId) : 0;
   const order = s.orders.find((o) => o.id === d.orderId);
   const needsCustomer = d.kind === "collect" || d.kind === "stage" || d.kind === "materials" || d.kind === "issue";
   const showAmount = !["stage", "materials", "issue", "salary", "purchase"].includes(d.kind);

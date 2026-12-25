@@ -1,6 +1,6 @@
 import type { AppState, AssetCategory, ObligationKind, Order, OtherIncomeKind } from "./types";
 import { ASSET_MIN_COST } from "./fixed-assets";
-import { isOpen, isSold } from "./finance";
+import { isOpen, isSold, supplierNet } from "./finance";
 import { wholeFor } from "./stock";
 import { accountBalances } from "./treasury";
 import { outstandingAdvances, payrollNet, installmentFor, suggestedAdvanceDeduction } from "./advances";
@@ -1492,11 +1492,7 @@ export function position(s: AppState, sections: Section[]): Position {
     const owe = o.total - o.paid;
     if (owe > 0.005) byCustomer.set(o.customerId, (byCustomer.get(o.customerId) ?? 0) + owe);
   }
-  const bySupplier = new Map<string, number>();
-  for (const p of s.purchases) {
-    const owe = p.total - p.paid;
-    if (owe > 0.005) bySupplier.set(p.supplierId, (bySupplier.get(p.supplierId) ?? 0) + owe);
-  }
+  const bySupplier = new Map([...supplierNet(s)].filter(([, owe]) => owe > 0.005));
   const top = (m: Map<string, number>, name: (id: string) => string) =>
     [...m.entries()]
       .sort((a, b) => b[1] - a[1])

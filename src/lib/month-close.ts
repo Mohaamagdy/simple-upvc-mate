@@ -180,7 +180,6 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
   // 6. Still open.
   const oblLeft = dueRows(s, month).filter((r) => r.left > 0.005);
   const eq = equitySnapshot(s);
-  const payables = s.purchases.reduce((a, p) => a + Math.max(0, p.total - p.paid), 0);
 
   const hrs = (m: number) => hoursText(m, lang);
   const model: ReportModel = {
@@ -245,7 +244,7 @@ export function monthClose(s: AppState, month: string, t: T, lang: Lang): MonthC
           [t("receivablesDelivered"), r2(eq.receivables)],
           [t("customerAdvances"), r2(eq.customerAdvances)],
           [t("workInProgress"), r2(eq.workInProgress)],
-          [t("payables"), r2(payables)],
+          [t("payables"), r2(eq.payables)],
         ],
         note: t("stillOpenNote"),
       },

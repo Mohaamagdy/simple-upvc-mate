@@ -13,7 +13,7 @@ import { printReceipt } from "@/lib/print-docs";
 import { printHtml, supplierVoucherHtml } from "@/lib/print-vouchers";
 import { shareOf, waLink, type PrintRef } from "@/lib/money-extras";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
-import { isSold } from "@/lib/finance";
+import { isSold, suppliersOwed } from "@/lib/finance";
 import { AccountSelect } from "@/components/AccountSelect";
 import { PaymentRequestRow } from "@/components/PaymentRequests";
 import { PaymentFilesButton, ProofPicker, attachProof } from "@/components/AttachmentsPanel";
@@ -122,10 +122,7 @@ function Payments() {
   const owedByCustomers = s.orders
     .filter(isSold)
     .reduce((a, o) => a + Math.max(0, o.total - o.paid), 0);
-  const owedToSuppliers = s.purchases.reduce(
-    (a, p) => a + Math.max(0, p.total - p.paid),
-    0,
-  );
+  const owedToSuppliers = suppliersOwed(s);
 
   return (
     <div>

@@ -1,5 +1,5 @@
 import type { AppState, Expense, FixedObligation, Order } from "./types";
-import { isOpen, jobPurchaseLines, orderCost, overheadLines } from "./finance";
+import { isOpen, jobPurchaseLines, orderCost, overheadLines, supplierNet } from "./finance";
 import { accountBalances, buildLedger, unassigned } from "./treasury";
 import { employeeAdvanceBalance, payrollNet, suggestedAdvanceDeduction } from "./advances";
 import { addMonths, dueRows, isSalaryCategory, obligationCategory } from "./obligations";
@@ -308,10 +308,7 @@ export function forecast(s: AppState, extra: ExtraMove[] = [], today = todayISO(
   }
 
   // ---- out: suppliers ----
-  // All of his bills together: what was overpaid on one comes off the others.
-  const owed = new Map<string, number>();
-  for (const p of s.purchases) owed.set(p.supplierId, (owed.get(p.supplierId) ?? 0) + p.total - p.paid);
-  for (const [supplierId, amount] of owed) {
+  for (const [supplierId, amount] of supplierNet(s)) {
     const left = amount - Math.max(0, supplierAdvanceLeft(s, supplierId));
     push({ date: today, kind: "supplier", amount: -Math.max(0, left), label: s.suppliers.find((x) => x.id === supplierId)?.name.trim() ?? "—", supplierId });
   }

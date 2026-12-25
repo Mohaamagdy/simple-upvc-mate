@@ -4,7 +4,7 @@
  * voucher by its number and a person's recent movements.
  */
 import type { AppState } from "./types";
-import { isSold } from "./finance";
+import { isSold, supplierOwed } from "./finance";
 import { addMonths, dueRows, salariesLeft } from "./obligations";
 import { shortages, waitingWithStock } from "./materials";
 import { arabicAmountWords, englishAmountWords } from "./amount-words";
@@ -220,7 +220,7 @@ export function shareOf(s: AppState, ref: PrintRef, lang: Lang): { phone: string
       const parts = first.voucherNo ? s.supplierPayments.filter((x) => x.voucherNo === first.voucherNo) : [first];
       const pur = s.purchases.find((x) => x.id === first.purchaseId);
       const sup = pur ? s.suppliers.find((x) => x.id === pur.supplierId) : undefined;
-      const left = sup ? s.purchases.filter((x) => x.supplierId === sup.id).reduce((a, x) => a + Math.max(0, x.total - x.paid), 0) : 0;
+      const left = sup ? supplierOwed(s, sup.id) : 0;
       const total = parts.reduce((a, x) => a + x.amount, 0);
       return {
         phone: sup?.phone ?? null,
