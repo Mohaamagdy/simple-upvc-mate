@@ -6,6 +6,7 @@ import { fmtDate, fmtMoney } from "@/lib/format";
 import { ALL_STAGES, crmAlerts, localDay } from "@/lib/crm";
 import type { Customer } from "@/lib/types";
 import { CustomerDetail, StageBadge, actKey, stageKey } from "@/components/CustomerDetail";
+import { MyTargetCard } from "@/components/SalesTargetCard";
 import { PageHeader, StatCard } from "@/components/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Link } from "@tanstack/react-router";
@@ -120,6 +121,7 @@ export function SalesDashboard() {
         />
       </div>
 
+      <MyTargetCard />
       <ChangeRequestsCard />
 
       {/* ---- today: overdue first ---- */}

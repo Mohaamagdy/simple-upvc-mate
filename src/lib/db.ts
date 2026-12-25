@@ -18,6 +18,7 @@ import type {
   AppUser,
   CapitalMovement,
   PartnerSetup,
+  SalesTarget,
   CashCount,
   Customer,
   CustomerActivity,
@@ -183,6 +184,14 @@ const mapPartnerSetup = (r: any): PartnerSetup | null =>
         })),
       }
     : null;
+
+const mapSalesTarget = (r: any): SalesTarget => ({
+  quarter: String(r.quarter),
+  profit: Number(r.profit) || 0,
+  margin: r.margin == null ? null : Number(r.margin),
+  withRunning: r.with_running !== false,
+  people: (Array.isArray(r.people) ? r.people : []).map((p: any) => ({ id: String(p.id), amount: Number(p.amount) || 0 })),
+});
 
 const mapAttachment = (r: any): OrderAttachment => ({
   id: r.id,
@@ -575,6 +584,8 @@ async function refreshForTechnician(): Promise<void> {
     capitalMovements: [],
     partnerSetup: undefined,
     partnerNames: [],
+    salesTargets: undefined,
+    myTargets: [],
     inventory: [],
     jobItems: [],
     purchases: [],
@@ -624,7 +635,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe, split, splitNames,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe, split, splitNames, targets, ownTargets,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -674,6 +685,9 @@ export async function refreshAll(): Promise<void> {
     // The partners' split (0079): partners get the row, the accountant the names. Tolerant the same way.
     supabase.from("partner_setup").select("start_month, partners").limit(1),
     supabase.rpc("partner_names"),
+    // The quarters' targets (0080): partners get the rows, a salesperson his own amounts. Tolerant the same way.
+    supabase.from("sales_targets").select("quarter, profit, margin, with_running, people").order("quarter"),
+    supabase.rpc("my_sales_targets"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -861,6 +875,8 @@ export async function refreshAll(): Promise<void> {
     capitalMovements: (caps.data ?? []).map(mapCapital),
     partnerSetup: split.error ? undefined : mapPartnerSetup((split.data ?? [])[0]),
     partnerNames: splitNames.error ? [] : ((splitNames.data ?? []) as string[]).filter(Boolean),
+    salesTargets: targets.error ? undefined : (targets.data ?? []).map(mapSalesTarget),
+    myTargets: ownTargets.error ? [] : ((ownTargets.data ?? []) as any[]).map((r) => ({ quarter: String(r.quarter), amount: Number(r.amount) || 0 })),
     inventory: (inv.data ?? []).map(mapInventory).filter((i) => !i.perJob),
     jobItems: (inv.data ?? []).map(mapInventory).filter((i) => i.perJob),
     purchases,
@@ -2385,6 +2401,22 @@ export async function savePartnerSetup(x: PartnerSetup) {
     id: 1,
     start_month: x.startMonth,
     partners: x.partners,
+    updated_at: new Date().toISOString(),
+    updated_by: u?.user?.id ?? null,
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/** A quarter's target (0080), saved whole. The database lets only partners do it. */
+export async function saveSalesTarget(x: SalesTarget) {
+  const { data: u } = await supabase.auth.getUser();
+  const { error } = await supabase.from("sales_targets").upsert({
+    quarter: x.quarter,
+    profit: x.profit,
+    margin: x.margin,
+    with_running: x.withRunning,
+    people: x.people,
     updated_at: new Date().toISOString(),
     updated_by: u?.user?.id ?? null,
   });

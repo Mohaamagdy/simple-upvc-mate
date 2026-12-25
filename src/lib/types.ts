@@ -613,6 +613,19 @@ export interface PartnerSetup {
   partners: PartnerShare[];
 }
 
+/** The quarter's target (0080). Partners only: the database gives it to nobody else. */
+export interface SalesTarget {
+  /** A calendar quarter, 2027-Q1. */
+  quarter: string;
+  profit: number;
+  /** Percent of a sale left after its materials, as typed; null = not typed. */
+  margin: number | null;
+  /** The day-to-day expenses, at their average, are covered too. */
+  withRunning: boolean;
+  /** What each salesperson should sell: { id: AppUser.id }. */
+  people: { id: string; amount: number }[];
+}
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -1011,6 +1024,10 @@ export interface AppState {
   partnerSetup?: PartnerSetup | null;
   /** The partners' names, for the list on a drawing. */
   partnerNames?: string[];
+  /** The quarters' targets (0080): empty for anyone but a partner, undefined = the database doesn't have them yet. */
+  salesTargets?: SalesTarget[];
+  /** A salesperson's own amounts, and nobody else's (0080). */
+  myTargets?: { quarter: string; amount: number }[];
   inventory: InventoryItem[];
   /** Per-job items (glass types): kept apart so no stock count, shortage or reservation sees them (0064). */
   jobItems: InventoryItem[];

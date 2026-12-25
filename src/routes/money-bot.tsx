@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Plus, Printer, RotateCcw, SendHorizontal, Sun, TrendingUp, Users, Wallet, X, Zap } from "lucide-react";
+import { CalendarCheck, Camera, Check, ClipboardList, Copy, Factory, Landmark, Loader2, PackageSearch, Plus, Printer, RotateCcw, SendHorizontal, Sun, Target, TrendingUp, Users, Wallet, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getState, useStore } from "@/lib/store";
@@ -1545,7 +1545,7 @@ function MoneyBotPage() {
     { k: "brief", label: tm("q_brief"), icon: <Sun className="h-4 w-4 me-1" />, text: tm("q_briefText") },
     { k: "position", label: tm("position"), icon: <Landmark className="h-4 w-4 me-1" />, text: tm("position") },
     { k: "forecast", label: FC_T[lang].q_forecast, icon: <TrendingUp className="h-4 w-4 me-1" />, text: FC_T[lang].q_forecastText },
-    ...(isPartner ? [{ k: "partners", label: FC_T[lang].q_partners, icon: <Users className="h-4 w-4 me-1" />, text: FC_T[lang].q_partnersText }] : []),
+    ...(isPartner ? [{ k: "partners", label: FC_T[lang].q_partners, icon: <Users className="h-4 w-4 me-1" />, text: FC_T[lang].q_partnersText }, { k: "target", label: FC_T[lang].q_target, icon: <Target className="h-4 w-4 me-1" />, text: FC_T[lang].q_targetText }] : []),
     { k: "production", label: tm("q_production"), icon: <Factory className="h-4 w-4 me-1" />, text: tm("q_productionText") },
     { k: "shortages", label: tm("q_shortages"), icon: <PackageSearch className="h-4 w-4 me-1" />, text: tm("q_shortagesText") },
     { k: "custody", label: tm("q_custody"), icon: <ClipboardList className="h-4 w-4 me-1" />, text: tm("q_custodyText") },

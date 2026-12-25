@@ -50,6 +50,7 @@ const TABLES: Record<string, { ar: string; en: string }> = {
   account_transfers: { ar: "التحويلات", en: "Transfers" },
   capital_movements: { ar: "حركات رأس المال", en: "Capital movements" },
   partner_setup: { ar: "نسب الشركاء", en: "Partners' split" },
+  sales_targets: { ar: "تارجت الربع", en: "Quarter's target" },
   purchases: { ar: "المشتريات", en: "Purchases" },
   purchase_items: { ar: "بنود المشتريات", en: "Purchase lines" },
   inventory_items: { ar: "المخزون", en: "Inventory" },
@@ -91,12 +92,17 @@ const FIELDS: Record<string, { ar: string; en: string }> = {
   start_month: { ar: "شهر البداية", en: "Start month" },
   partners: { ar: "الشركاء", en: "Partners" },
   partner_name: { ar: "الشريك", en: "Partner" },
+  quarter: { ar: "الربع", en: "Quarter" },
+  profit: { ar: "الربح المطلوب", en: "Profit wanted" },
+  margin: { ar: "اللي بيفضل من البيع %", en: "Left of a sale %" },
+  with_running: { ar: "المصاريف اليومية محسوبة", en: "Day-to-day expenses counted" },
+  people: { ar: "تارجت السيلز", en: "Salespeople's targets" },
 };
 
 // Bookkeeping columns that change with every edit and say nothing to a reader.
 const NOISE = new Set(["id", "created_at", "items"]);
 // What to show for a whole row (insert / delete), in this order.
-const HEADLINE = ["number", "name", "amount", "total", "quantity", "salary", "date", "status", "note", "description"];
+const HEADLINE = ["number", "name", "amount", "total", "quantity", "salary", "quarter", "profit", "date", "status", "note", "description"];
 
 export function AuditLogCard() {
   const t = useT();
@@ -148,6 +154,7 @@ export function AuditLogCard() {
   const show = (key: string, v: unknown): string => {
     if (v === null || v === undefined || v === "") return "—";
     if (key === "account_id") return accounts.find((a) => a.id === v)?.name ?? String(v).slice(0, 8);
+    if (key === "people" && Array.isArray(v)) return v.map((p: { id: string; amount: number }) => `${who(p.id)}: ${p.amount}`).join("، ") || "—";
     if (typeof v === "object") return JSON.stringify(v);
     return String(v);
   };

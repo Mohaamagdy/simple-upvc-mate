@@ -1,7 +1,7 @@
 /**
  * The money assistant's answers about what is coming: the 8-week forecast, a
  * «what if», closing a shortfall, the month's expenses, break-even, and the
- * partners' shares. All are computed from the current data when they are drawn:
+ * partners' shares and the quarter's target. All are computed from the current data when they are drawn:
  * the chat keeps the question, never the numbers.
  */
 import { useMemo, useState, type ReactNode } from "react";
@@ -22,32 +22,8 @@ import { printReport } from "@/lib/report-export";
 import { brandName } from "@/lib/brand";
 import { Button } from "@/components/ui/button";
 import { MonthSelect } from "@/components/MonthSelect";
-
-const small = "text-xs text-muted-foreground";
-const good = "rounded-md bg-emerald-50 px-2 py-1.5 font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400";
-const bad = "rounded-md bg-red-50 px-2 py-1.5 font-semibold text-destructive dark:bg-red-950/40";
-const box = "space-y-3 whitespace-normal";
-const m2 = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
-
-function Row({ label, value, strong, k }: { label: ReactNode; value: ReactNode; strong?: boolean; k?: string }) {
-  return (
-    <div data-row={k} className={`flex items-baseline justify-between gap-3 ${strong ? "font-semibold" : ""}`}>
-      <span className="min-w-0">{label}</span>
-      <span dir="ltr" className="shrink-0 whitespace-nowrap">
-        {value}
-      </span>
-    </div>
-  );
-}
-
-function Part({ title, children, k }: { title: ReactNode; children: ReactNode; k?: string }) {
-  return (
-    <div data-part={k} className="space-y-1 border-t border-border pt-2">
-      <div className="font-semibold">{title}</div>
-      {children}
-    </div>
-  );
-}
+import { bad, box, good, m2, Part, Row, small } from "@/components/AskBits";
+import { TargetCard } from "@/components/SalesTargetCard";
 
 const eventName = (e: CashEvent, f: Fc) =>
   f(`k_${e.kind}`, { name: e.label, month: e.month ?? "" });
@@ -656,6 +632,9 @@ export function AskCard({ q, s, partner, onAsk }: { q: AskQuery; s: AppState; pa
       return <BreakEvenCard s={s} f={f} month={q.month} />;
     case "payoutHow":
       return <p data-ask="payoutHow">{f("ps_payoutHow", { name: s.partnerSetup?.partners[0]?.name || f("ps_someone") })}</p>;
+    case "target":
+      // As below: the database gives the target to partners alone.
+      return partner ? <TargetCard s={s} f={f} quarter={q.quarter} profit={q.profit} /> : <p data-ask="target-only">{f("tg_only")}</p>;
     case "partners":
     case "partnersMonth":
       // The database gives the split to partners alone; this only words the answer.
