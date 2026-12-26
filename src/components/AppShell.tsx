@@ -37,6 +37,7 @@ import { crmAttentionCount } from "@/lib/crm";
 import { leaveLists } from "@/lib/list-view";
 import { pendingChangeRequests, useDrawingSharesWatch } from "@/components/DrawingsApproval";
 import { QUOTE_T } from "@/lib/i18n-quote";
+import { FLOOR_T } from "@/lib/i18n-floor";
 import { BRAND } from "@/lib/brand";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { canUseAi } from "@/lib/quote-ai";
@@ -258,6 +259,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pendingPayments = useStore(
     (s) => s.paymentRequests.filter((p) => p.status === "pending").length,
   );
+  // Materials the supervisor confirmed, waiting for the office (0081).
+  const usedWaiting = useStore((s) => s.usedMaterials.filter((u) => u.status === "pending").length);
   // Overdue + due today + never contacted, among the customers this user sees.
   const crmAttention = useStore((s) => crmAttentionCount(s.customers, s.activities));
   // Customers' change requests on the drawings nobody has acted on yet (0067).
@@ -269,6 +272,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     ...(profile?.role === "accountant" ? ["/settings"] : []),
     // Art Bot: switched off per user by a partner (0036).
     ...(canUseAi(profile) ? [] : ["/art-bot", "/measure-trials"]),
+    // The supervisor runs production, not installation (0081).
+    ...(isTechnician && profile?.production_only ? ["/installation"] : []),
   ];
   const filteredGroups = navGroups
     .map((g) => ({
@@ -371,7 +376,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                       ? { n: crmAttention, cls: "bg-red-500 text-white", label: t("myFollowUps") }
                       : it.key === "payments" && isMoneyUser && pendingPayments > 0
                         ? { n: pendingPayments, cls: "bg-amber-400 text-black", label: t("pendingPayments") }
-                        : null;
+                        : it.key === "production" && isMoneyUser && usedWaiting > 0
+                          ? { n: usedWaiting, cls: "bg-amber-400 text-black", label: FLOOR_T[lang].waiting }
+                          : null;
                   return (
                     <Link
                       key={it.to}

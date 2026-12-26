@@ -53,9 +53,14 @@ import type {
   MaterialReservation,
   AdvanceRepayment,
   CompanyInfo,
+  QuoteConfig,
   Quote,
   UserRole,
   OrderLogEntry,
+  FloorItem,
+  FloorJob,
+  UsedLine,
+  UsedMaterials,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -396,6 +401,30 @@ const mapDrawingShare = (r: any): DrawingShare => ({
   staffUser: r.staff_user ?? null,
 });
 
+const mapUsedMaterials = (r: any): UsedMaterials => ({
+  id: r.id,
+  orderId: r.order_id,
+  status: r.status,
+  lines: (Array.isArray(r.lines) ? r.lines : []).map(
+    (l: any): UsedLine => ({
+      name: l.name ?? "",
+      code: l.code ?? "",
+      color: l.color ?? "",
+      section: l.section ?? "",
+      lengthMm: Number(l.lengthMm ?? 0),
+      unit: l.unit ?? "",
+      qty: Number(l.qty ?? 0),
+      plan: l.plan == null ? null : Number(l.plan),
+      itemId: l.itemId ?? null,
+      source: l.source ?? "added",
+    }),
+  ),
+  confirmedAt: r.confirmed_at,
+  confirmedBy: r.confirmed_by ?? null,
+  settledAt: r.settled_at ?? null,
+  settledBy: r.settled_by ?? null,
+});
+
 const mapEmployee = (r: any): Employee => ({
   id: r.id,
   name: r.name,
@@ -500,6 +529,16 @@ async function selectAll(
   }
 }
 
+/** The function isn't in the database yet (its migration hasn't run there). */
+const isMissingFunction = (e: { code?: string; message?: string } | null | undefined) =>
+  !!e && (e.code === "PGRST202" || e.code === "42883" || /could not find the function/i.test(e.message ?? ""));
+
+/** A quotation of drawings only: the lines without a single price, for the sizes and the drawings sheet. */
+function floorQuote(lines: any): Quote | null {
+  if (!Array.isArray(lines) || !lines.length) return null;
+  return quoteInMm({ profile: "", profileColor: "", priceListId: "", transport: 0, validUntil: "", lines: lines.map((l) => ({ ...l, price: 0, listPrice: 0, priceListId: "" })) } as unknown as Quote);
+}
+
 /**
  * The technician's world: jobs, and nothing else.
  *
@@ -508,17 +547,25 @@ async function selectAll(
  * `production_jobs` view, which contains no prices at all.
  */
 async function refreshForTechnician(): Promise<void> {
-  const [jobs, forOthers, comp, profs] = await Promise.all([
+  const [jobs, forOthers, comp, profs, floorJobs, floorStock, floorCompany] = await Promise.all([
     selectAll("production_jobs", "date"),
     // m² and windows made for others (0078), no money. An error (the function
     // not there yet) means none, never a broken load.
     supabase.rpc("made_for_others"),
     supabase.from("company_settings").select("*").limit(1),
     selectAll("profiles", "created_at"),
+    // Sizes, drawings, the materials file's items and the paper's photo (0081), no price in any.
+    supabase.rpc("floor_jobs"),
+    supabase.rpc("floor_stock"),
+    supabase.rpc("floor_company"),
   ]);
 
-  const firstError = [jobs, comp, profs].find((r) => r.error)?.error;
+  // Before 0081 the three aren't there: the page stays as it was. Any other error is a real one.
+  const noFloor = isMissingFunction(floorJobs.error);
+  const firstError = [jobs, comp, profs, ...(noFloor ? [] : [floorJobs, floorStock, floorCompany])].find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
+  const floorRows = noFloor ? [] : ((floorJobs.data ?? []) as any[]);
+  const floorOf = new Map(floorRows.map((r) => [r.id as string, r]));
 
   // Just enough of an Order for the production screen. The money fields are
   // zero because this user is never given them — not hidden, absent.
@@ -527,8 +574,9 @@ async function refreshForTechnician(): Promise<void> {
     number: r.number,
     customerId: r.customer_id,
     date: r.date,
-    expectedDate: r.expected_date ?? null,
+    expectedDate: floorOf.get(r.id)?.expected_date ?? r.expected_date ?? null,
     items: [],
+    quote: floorQuote(floorOf.get(r.id)?.lines),
     itemCount: r.item_count ?? undefined,
     totalArea: r.total_area != null ? Number(r.total_area) : undefined,
     total: 0,
@@ -538,7 +586,7 @@ async function refreshForTechnician(): Promise<void> {
     notes: r.notes ?? "",
     createdAt: r.created_at,
     statusHistory: [],
-    attachments: [],
+    attachments: ((floorOf.get(r.id)?.files ?? []) as any[]).map(mapAttachment),
     productionStartedAt: r.production_started_at ?? null,
     productionEndedAt: r.production_ended_at ?? null,
     installationStartedAt: r.installation_started_at ?? null,
@@ -561,7 +609,9 @@ async function refreshForTechnician(): Promise<void> {
     });
   }
 
-  const compRow = (comp.data ?? [])[0];
+  // The name and what the drawings need; the row itself (with the price lists) is closed to him since 0081.
+  const floorComp = noFloor ? null : (floorCompany.data as { name?: string; config?: Partial<QuoteConfig> } | null);
+  const compRow = floorComp ? { name: floorComp.name ?? "", phone: "", address: "", currency: "", quote_config: floorComp.config ?? {} } : (comp.data ?? [])[0];
 
   replaceState({
     dataLoaded: true,
@@ -603,6 +653,20 @@ async function refreshForTechnician(): Promise<void> {
     referrers: [],
     materialReservations: [],
     drawingShares: [],
+    usedMaterials: [],
+    floor: noFloor
+      ? undefined
+      : {
+          jobs: floorRows.map(
+            (r): FloorJob => ({
+              id: r.id,
+              drawingsReady: r.drawings_ready !== false,
+              extras: Array.isArray(r.extras) ? r.extras : [],
+              plan: (Array.isArray(r.plan) ? r.plan : []).map((l: any) => ({ ...l, qty: Number(l.qty) || 0 })),
+            }),
+          ),
+          stock: ((floorStock.data ?? []) as any[]).map((r): FloorItem => ({ id: r.id, name: r.name, code: r.code ?? "", unit: r.unit ?? "" })),
+        },
     attendanceDays: [],
     users: (profs.data ?? []).map((r: any): AppUser => ({
       id: r.id,
@@ -612,6 +676,7 @@ async function refreshForTechnician(): Promise<void> {
       createdAt: r.created_at,
       active: r.active !== false,
       aiEnabled: r.ai_enabled !== false,
+      productionOnly: r.production_only ?? undefined,
     })),
     ...(compRow
       ? {
@@ -635,7 +700,7 @@ export async function refreshAll(): Promise<void> {
     cust, supp, ords, hist, atts, pays, inv,
     purch, pItems, sPays, exps, emps, roll, comp, cats,
     accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts,
-    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe, split, splitNames, targets, ownTargets,
+    advs, advPays, obls, ress, attDays, refs, closed, assets, oinc, shares, allocs, sAllocs, payAtts, stageProbe, split, splitNames, targets, ownTargets, used,
   ] = await Promise.all([
     selectAll("customers", "created_at"),
     selectAll("suppliers", "created_at"),
@@ -688,6 +753,8 @@ export async function refreshAll(): Promise<void> {
     // The quarters' targets (0080): partners get the rows, a salesperson his own amounts. Tolerant the same way.
     supabase.from("sales_targets").select("quarter, profit, margin, with_running, people").order("quarter"),
     supabase.rpc("my_sales_targets"),
+    // What the supervisor confirmed at the end of production (0081). Tolerant the same way.
+    selectAll("used_materials", "confirmed_at"),
   ]);
 
   const all = [cust, supp, ords, hist, atts, pays, inv, purch, pItems, sPays, exps, emps, roll, comp, cats, accs, trfs, caps, mats, pAtts, stks, stkLines, profs, acts, cnts, advs, advPays, obls, ress, attDays, refs, closed, assets, oinc];
@@ -898,6 +965,8 @@ export async function refreshAll(): Promise<void> {
     materialReservations: (ress.data ?? []).map(mapReservation),
     // Optional (0067): an app published before its migration still loads.
     drawingShares: (shares.error ? [] : shares.data ?? []).map(mapDrawingShare).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+    usedMaterials: (used.error ? [] : used.data ?? []).map(mapUsedMaterials).reverse(),
+    floor: undefined,
     attendanceDays: (attDays.data ?? []).map(mapAttendanceDay),
     expenseCategories:
       expenseCategories.length > 0 ? expenseCategories : prev.expenseCategories,
@@ -913,6 +982,7 @@ export async function refreshAll(): Promise<void> {
       createdAt: r.created_at,
       active: r.active !== false,
       aiEnabled: r.ai_enabled !== false,
+      productionOnly: r.production_only ?? undefined,
     })),
     ...(company ? { company } : {}),
   });
@@ -1473,6 +1543,54 @@ export async function issueMaterialList(orderId: string, date: string, note: str
     p_note: note,
     p_lines: lines.map((l) => ({ item_id: l.itemId, quantity: l.quantity, unit_cost: l.unitCost ?? null })),
   });
+  fail(error);
+  await refreshAll();
+}
+
+// ---------- the supervisor's end of production (0081) ----------
+
+export interface PaperPhoto {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+/** Store a photo of the paper; it joins the job only when production ends. */
+export async function uploadPaperPhoto(orderId: string, file: File): Promise<PaperPhoto> {
+  const small = await shrinkPhoto(file);
+  // The name on disk is ours: phone cameras give odd ones, and the database expects "used-".
+  const path = `orders/${orderId}/used-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+  const up = await supabase.storage.from("attachments").upload(path, small, { contentType: small.type || "image/jpeg" });
+  fail(up.error);
+  return { path, name: small.name || "photo.jpg", size: small.size, mime: small.type || "image/jpeg" };
+}
+
+/** A photo taken again: the one before it goes. A failure only leaves a small file behind. */
+export async function dropPaperPhotos(photos: PaperPhoto[]) {
+  if (photos.length) await supabase.storage.from("attachments").remove(photos.map((p) => p.path));
+}
+
+/** Photo, quantities and the end of production in one step, or none of it. */
+export async function finishProduction(orderId: string, photos: PaperPhoto[], lines: UsedLine[]) {
+  const { error } = await supabase.rpc("finish_production", { p_order: orderId, p_files: photos, p_lines: lines });
+  fail(error);
+  await refreshAll();
+}
+
+/** The office's approval: issued to the job, off the stock, all or nothing. */
+export async function approveUsedMaterials(id: string, lines: { itemId: string; quantity: number; unitCost?: number }[]) {
+  const { error } = await supabase.rpc("approve_used_materials", {
+    p_id: id,
+    p_lines: lines.map((l) => ({ item_id: l.itemId, quantity: l.quantity, unit_cost: l.unitCost ?? null })),
+  });
+  fail(error);
+  await refreshAll();
+}
+
+/** Issued by hand already, or nothing to issue: it stops waiting and nothing moves. */
+export async function dismissUsedMaterials(id: string) {
+  const { error } = await supabase.rpc("dismiss_used_materials", { p_id: id });
   fail(error);
   await refreshAll();
 }
@@ -2236,8 +2354,14 @@ export async function createUser(u: {
   email: string;
   password: string;
   role: UserRole;
+  /** The supervisor: a technician who only runs production (0081). */
+  productionOnly?: boolean;
 }) {
-  await adminUsers({ action: "create", ...u });
+  const { productionOnly, ...login } = u;
+  const id = await adminUsers({ action: "create", ...login });
+  if (!productionOnly) return;
+  if (!id) throw new Error("User created without an id");
+  await updateUserRole(id, u.role, true);
 }
 
 /**
@@ -2245,7 +2369,7 @@ export async function createUser(u: {
  * function's real message on non-2xx; it lives on error.context (the raw
  * Response), so read it and show the actual reason.
  */
-async function adminUsers(body: Record<string, unknown>) {
+async function adminUsers(body: Record<string, unknown>): Promise<string | undefined> {
   const { data, error } = await supabase.functions.invoke("admin-users", { body });
   if (error) {
     // supabase-js hides the function's real message on non-2xx; it lives on
@@ -2269,12 +2393,17 @@ async function adminUsers(body: Record<string, unknown>) {
   }
   if ((data as any)?.error) throw new Error(translateDbError((data as any).error));
   await refreshAll();
+  return (data as any)?.id as string | undefined;
 }
 
 /** Only a partner can change a role — enforced in the DB by the
  *  guard_profile_update trigger (0016); anyone else's update raises. */
-export async function updateUserRole(id: string, role: UserRole) {
-  const { error } = await supabase.from("profiles").update({ role }).eq("id", id);
+export async function updateUserRole(id: string, role: UserRole, productionOnly?: boolean) {
+  // production_only is sent only where the database has it (0081): undefined = leave the column out.
+  const { error } = await supabase
+    .from("profiles")
+    .update({ role, ...(productionOnly === undefined ? {} : { production_only: productionOnly }) })
+    .eq("id", id);
   fail(error);
   await refreshAll();
 }

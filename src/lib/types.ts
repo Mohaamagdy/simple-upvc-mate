@@ -351,8 +351,8 @@ export interface OrderAttachment {
   storagePath?: string;
   size: number;
   type: string;
-  /** quotation: a quotation uploaded as a file; materials / cutting: job files (0060); drawing: old rows. */
-  kind: "quotation" | "drawing" | "materials" | "cutting" | "glass";
+  /** quotation: a quotation uploaded as a file; materials / cutting: job files (0060); drawing: old rows; used_materials: the photo of the supervisor's paper (0081). */
+  kind: "quotation" | "drawing" | "materials" | "cutting" | "glass" | "used_materials";
   uploadedAt: string;
 }
 
@@ -478,6 +478,51 @@ export interface MaterialList {
   fileName: string;
   readAt: string;
   lines: MaterialListLine[];
+}
+
+/** One item the supervisor confirmed when production ended (0081). */
+export interface UsedLine {
+  name: string;
+  code: string;
+  color: string;
+  section: MaterialListLine["section"] | "";
+  lengthMm: number;
+  unit: string;
+  /** Zero = not used. */
+  qty: number;
+  /** The materials file's quantity; null when the item is not in the file. */
+  plan: number | null;
+  itemId: string | null;
+  source: "file" | "paper" | "added";
+}
+
+/** A job's confirmed materials: nothing leaves the stock until the office approves them. */
+export interface UsedMaterials {
+  id: string;
+  orderId: string;
+  status: "pending" | "approved" | "dismissed";
+  lines: UsedLine[];
+  confirmedAt: string;
+  confirmedBy: string | null;
+  settledAt: string | null;
+  settledBy: string | null;
+}
+
+/** What the production page knows of a job beyond the order itself: no prices (floor_jobs, 0081). */
+export interface FloorJob {
+  id: string;
+  /** False: the drawings still wait to be confirmed, so it can't start. */
+  drawingsReady: boolean;
+  extras: { kind: string; qty?: number; width?: number; height?: number; count?: number; location?: string; notes?: string }[];
+  plan: MaterialListLine[];
+}
+
+/** A warehouse item by name, no price and no balance (floor_stock). */
+export interface FloorItem {
+  id: string;
+  name: string;
+  code: string;
+  unit: string;
 }
 
 /** One change to a quotation / order, from its audit trail (0062 order_log). */
@@ -956,6 +1001,8 @@ export interface AppUser {
   active: boolean;
   /** May use Art Bot (0036). */
   aiEnabled: boolean;
+  /** A technician who only runs production: the supervisor (0081). */
+  productionOnly?: boolean;
 }
 
 export type AssetCategory = "machines" | "vehicles" | "tools" | "furniture";
@@ -1050,6 +1097,10 @@ export interface AppState {
   materialReservations: MaterialReservation[];
   /** Approval links sent to customers (0067), newest first. */
   drawingShares: DrawingShare[];
+  /** Materials confirmed at the end of production (0081), newest first. Partners and the accountant only. */
+  usedMaterials: UsedMaterials[];
+  /** A technician's jobs in detail (0081): undefined for the office, or while the database doesn't have it yet. */
+  floor?: { jobs: FloorJob[]; stock: FloorItem[] };
   attendanceDays: AttendanceDay[];
   expenseCategories: string[];
   inventoryCategories: string[];

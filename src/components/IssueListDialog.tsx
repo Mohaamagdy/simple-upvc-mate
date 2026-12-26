@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { issueMaterialList } from "@/lib/db";
 import { fmtDate, fmtMoney, todayISO } from "@/lib/format";
 import { fmtQty, wholeFor } from "@/lib/stock";
+import { USED_ISSUE_NOTE } from "@/lib/used-materials";
 import type { InventoryItem, Order } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,7 +49,7 @@ export function IssueListDialog({ order, open, onClose }: { order: Order; open: 
   const [missing, setMissing] = useState(0);
   const [busy, setBusy] = useState(false);
   const earlier = useMemo(
-    () => materials.filter((m) => m.orderId === order.id && m.note === FILE_ISSUE_NOTE).sort((a, b) => (a.date < b.date ? -1 : 1)),
+    () => materials.filter((m) => m.orderId === order.id && (m.note === FILE_ISSUE_NOTE || m.note === USED_ISSUE_NOTE)).sort((a, b) => (a.date < b.date ? -1 : 1)),
     [materials, order.id],
   );
 

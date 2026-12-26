@@ -8,6 +8,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { Bot, Check, Download, Eye, FileDown, FileText, ListChecks, PencilRuler, Plus, Printer, ScanText, Share2, Trash2, Upload, X } from "lucide-react";
 import { BomReader } from "@/components/BomReader";
 import { FILE_ISSUE_NOTE, IssueListDialog } from "@/components/IssueListDialog";
+import { UsedForOrder } from "@/components/UsedMaterialsReview";
+import { USED_ISSUE_NOTE } from "@/lib/used-materials";
 import { JobCloseBox } from "@/components/JobCloseCard";
 import { ApprovalBadge, DrawingsApprovalStatus, approvalState } from "@/components/DrawingsApproval";
 import { printAttachment } from "@/lib/print-file";
@@ -935,6 +937,7 @@ const KIND_LABEL: Record<OrderAttachment["kind"], TKey> = {
   materials: "materialsFile",
   cutting: "cuttingFile",
   glass: "glassFile",
+  used_materials: "usedPaper",
 };
 
 /** Print the quotation (prices per line / average) and open the drawings sheet. */
@@ -1180,12 +1183,12 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
   const locked = !!order && jobLockedFor(order, profile?.role);
   // Closed (0066): its cost is frozen for everyone but a partner.
   const costClosed = !!order?.closedAt && profile?.role !== "partner";
-  // The last day its materials file was issued to it in one press (0071), if ever.
+  // The last day its materials were issued to it in one press: its file (0071) or the supervisor's count (0081).
   const fileIssuedOn = useMemo(
     () =>
       id
         ? s.orderMaterials
-            .filter((m) => m.orderId === id && m.note === FILE_ISSUE_NOTE)
+            .filter((m) => m.orderId === id && (m.note === FILE_ISSUE_NOTE || m.note === USED_ISSUE_NOTE))
             .reduce<string | null>((d, m) => (!d || m.date > d ? m.date : d), null)
         : null,
     [s.orderMaterials, id],
@@ -1705,6 +1708,7 @@ export function DocumentSetDetail({ id, onClose, inline = false }: { id: string 
                   </Button>
                 )}
               </div>
+              <UsedForOrder orderId={order.id} />
               <PendingForOrder orderId={order.id} customerName={customer?.name ?? ""} />
               <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
                 {stat(t("jobTotalCost"), fmtMoney(cost.spent))}

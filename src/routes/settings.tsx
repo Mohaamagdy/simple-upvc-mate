@@ -13,7 +13,7 @@ import {
   setUserActive,
   setUserAi,
 } from "@/lib/db";
-import { useT } from "@/lib/i18n";
+import { useLang, useT, type TKey } from "@/lib/i18n";
 import { confirmDialog } from "@/lib/confirm";
 import { useAuth, usernameToEmail, emailToUsername } from "@/lib/auth";
 import { PageHeader } from "@/components/ui-bits";
@@ -40,7 +40,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import type { UserRole } from "@/lib/types";
+import { FLOOR_T } from "@/lib/i18n-floor";
+import type { AppUser, UserRole } from "@/lib/types";
+
+/** The roles as chosen here: the supervisor is a technician who only runs production (0081). */
+type RoleChoice = UserRole | "supervisor";
+const choiceOf = (u: Pick<AppUser, "role" | "productionOnly">): RoleChoice => (u.role === "technician" && u.productionOnly ? "supervisor" : u.role);
+const roleOf = (c: RoleChoice): UserRole => (c === "supervisor" ? "technician" : c);
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -89,9 +95,14 @@ function UsersCard() {
   const [form, setForm] = useState<{
     username: string;
     password: string;
-    role: UserRole;
+    role: RoleChoice;
   }>({ username: "", password: "", role: "accountant" });
   const [busy, setBusy] = useState(false);
+  const lang = useLang();
+  // Only where the database has it (0081): elsewhere the choice would fail.
+  const hasSupervisor = users.some((u) => u.productionOnly !== undefined);
+  const supervisorItem = hasSupervisor && <SelectItem value="supervisor">{FLOOR_T[lang].supervisorRole}</SelectItem>;
+  const roleLabel = (c: RoleChoice) => (c === "supervisor" ? FLOOR_T[lang].supervisorRole : t(`${c}Role` as TKey));
 
   const submit = async () => {
     const username = form.username.trim();
@@ -105,7 +116,8 @@ function UsersCard() {
         name: username,
         email: usernameToEmail(username),
         password: form.password,
-        role: form.role,
+        role: roleOf(form.role),
+        productionOnly: form.role === "supervisor",
       });
       setForm({ username: "", password: "", role: "accountant" });
       setOpen(false);
@@ -117,9 +129,9 @@ function UsersCard() {
     }
   };
 
-  const changeRole = async (id: string, role: UserRole) => {
+  const changeRole = async (id: string, choice: RoleChoice) => {
     try {
-      await updateUserRole(id, role);
+      await updateUserRole(id, roleOf(choice), hasSupervisor ? choice === "supervisor" : undefined);
       toast.success(t("save"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -239,7 +251,7 @@ function UsersCard() {
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">{t("role")}</span>
               {isPartner ? (
-                <Select value={u.role} onValueChange={(v) => void changeRole(u.id, v as UserRole)}>
+                <Select value={choiceOf(u)} onValueChange={(v) => void changeRole(u.id, v as RoleChoice)}>
                   <SelectTrigger className="h-11 w-full">
                     <SelectValue />
                   </SelectTrigger>
@@ -247,18 +259,13 @@ function UsersCard() {
                     <SelectItem value="partner">{t("partnerRole")}</SelectItem>
                     <SelectItem value="accountant">{t("accountantRole")}</SelectItem>
                     <SelectItem value="technician">{t("technicianRole")}</SelectItem>
+                    {supervisorItem}
                     <SelectItem value="sales">{t("salesRole")}</SelectItem>
                   </SelectContent>
                 </Select>
               ) : (
                 <span className="text-sm">
-                  {u.role === "partner"
-                    ? t("partnerRole")
-                    : u.role === "accountant"
-                      ? t("accountantRole")
-                      : u.role === "sales"
-                        ? t("salesRole")
-                        : t("technicianRole")}
+                  {roleLabel(choiceOf(u))}
                 </span>
               )}
             </div>
@@ -304,8 +311,8 @@ function UsersCard() {
                 <td className="p-3">
                   {isPartner ? (
                     <Select
-                      value={u.role}
-                      onValueChange={(v) => void changeRole(u.id, v as UserRole)}
+                      value={choiceOf(u)}
+                      onValueChange={(v) => void changeRole(u.id, v as RoleChoice)}
                     >
                       <SelectTrigger className="h-8 w-56">
                         <SelectValue />
@@ -318,18 +325,13 @@ function UsersCard() {
                         <SelectItem value="technician">
                           {t("technicianRole")}
                         </SelectItem>
+                        {supervisorItem}
                         <SelectItem value="sales">{t("salesRole")}</SelectItem>
                       </SelectContent>
                     </Select>
                   ) : (
                     <span className="text-muted-foreground">
-                      {u.role === "partner"
-                        ? t("partnerRole")
-                        : u.role === "accountant"
-                          ? t("accountantRole")
-                          : u.role === "sales"
-                            ? t("salesRole")
-                            : t("technicianRole")}
+                      {roleLabel(choiceOf(u))}
                     </span>
                   )}
                 </td>
@@ -446,7 +448,7 @@ function UsersCard() {
               <Label>{t("role")}</Label>
               <Select
                 value={form.role}
-                onValueChange={(v) => setForm({ ...form, role: v as UserRole })}
+                onValueChange={(v) => setForm({ ...form, role: v as RoleChoice })}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -455,6 +457,7 @@ function UsersCard() {
                   <SelectItem value="partner">{t("partnerRole")}</SelectItem>
                   <SelectItem value="accountant">{t("accountantRole")}</SelectItem>
                   <SelectItem value="technician">{t("technicianRole")}</SelectItem>
+                  {supervisorItem}
                   <SelectItem value="sales">{t("salesRole")}</SelectItem>
                 </SelectContent>
               </Select>

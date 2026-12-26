@@ -44,6 +44,8 @@ export interface Profile {
   id: string;
   name: string;
   role: UserRole;
+  /** The technicians' supervisor: production only (0081). Missing until the database has it. */
+  production_only?: boolean;
   created_at: string;
   active?: boolean;
   /** May use Art Bot (0036). */

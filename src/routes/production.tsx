@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CheckCircle2, Clock, Play, Printer, Square } from "lucide-react";
 import { useStore } from "@/lib/store";
@@ -20,10 +20,28 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { cuttingFileOf, printAttachment } from "@/lib/print-file";
 import type { Order } from "@/lib/types";
+import { useAuth } from "@/lib/auth";
+import { SupervisorFloor, type FloorView } from "@/components/SupervisorFloor";
+import { UsedWaiting } from "@/components/UsedMaterialsReview";
 
 export const Route = createFileRoute("/production")({
+  validateSearch: (q: Record<string, unknown>): FloorView => ({
+    ...(typeof q.job === "string" && q.job ? { job: q.job } : {}),
+    ...(q.step === "end" || q.step === "count" ? { step: q.step } : {}),
+  }),
   component: Production,
 });
+
+/** The workshop's own page on a technician's phone; the office's page for everyone else (and before 0081). */
+function Production() {
+  const { profile } = useAuth();
+  const floor = useStore((x) => !!x.floor);
+  const view = Route.useSearch();
+  const navigate = useNavigate();
+  if (profile?.role === "technician" && floor)
+    return <SupervisorFloor view={view} go={(v, replace) => void navigate({ to: "/production", search: v, replace })} />;
+  return <OfficeProduction />;
+}
 
 /**
  * The shop floor. Two buttons, no typing.
@@ -33,7 +51,7 @@ export const Route = createFileRoute("/production")({
  *
  * Duration is then a fact, not an estimate.
  */
-function Production() {
+function OfficeProduction() {
   const t = useT();
   const s = useStore((x) => x);
   const [busy, setBusy] = useState<string | null>(null);
@@ -119,6 +137,8 @@ function Production() {
           tone="warning"
         />
       </div>
+
+      <UsedWaiting />
 
       {/* ---- running: the only place End can be pressed ---- */}
       <h2 className="mt-6 mb-3 font-semibold">{t("inProductionNow")}</h2>
